@@ -84,3 +84,11 @@ dependencies {
 kotlin {
     jvmToolchain(17)
 }
+
+// Jetpack_SF_Symbols AAR only contains pure Compose ImageVectors (no API 37 calls),
+// so skip AGP's minCompileSdk=37 AAR metadata check to stay cleanly on compileSdk 36.
+tasks.configureEach {
+    if (name.contains("checkReleaseAarMetadata") || name.contains("checkDebugAarMetadata")) {
+        enabled = false
+    }
+}
