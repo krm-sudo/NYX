@@ -1,16 +1,16 @@
 package com.app.nyx.ui.components
 
 import android.os.Build
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,32 +19,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -52,8 +45,6 @@ import androidx.compose.ui.unit.sp
 import com.app.nyx.data.NyxTab
 import com.app.nyx.ui.theme.LocalNyxPalette
 import com.kyant.backdrop.backdrops.LayerBackdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
@@ -61,7 +52,6 @@ import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.highlight.HighlightStyle
 import com.kyant.backdrop.shadow.Shadow
-import kotlin.math.abs
 
 internal fun ios26GlassHighlight(isDark: Boolean): Highlight = Highlight(
     width = 0.65.dp,
@@ -92,6 +82,12 @@ fun Modifier.bouncyClickable(
         )
 }
 
+/**
+ * Rock-solid iOS 26 Liquid Glass Dock:
+ * - Authentic Kyant0 Liquid Glass backdrop bar
+ * - Single spring-animated sliding capsule (zero flicker, zero stuck state)
+ * - Direct per-tab native clickable slots so every tap registers 100% instantly
+ */
 @Composable
 fun NyxLiquidDock(
     selectedTab: NyxTab,
@@ -103,30 +99,10 @@ fun NyxLiquidDock(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalNyxPalette.current
-    val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val tabs = NyxTab.entries
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
-
-    val latestSelectedTab by rememberUpdatedState(selectedTab)
-    val latestOnSelectTab by rememberUpdatedState(onSelectTab)
-
-    val motion = remember(scope) { GlassPillMotion(scope = scope, initialIndex = selectedIndex) }
-    val barGlassBackdrop = rememberLayerBackdrop()
-    val tabRowBackdrop = rememberLayerBackdrop()
-    val pillShape = RoundedCornerShape(34.dp)
-
-    var dockWidthPx by remember { mutableFloatStateOf(0f) }
-    val hPadPx = with(density) { 4.dp.toPx() }
-    val pillHeightPx = with(density) { 58.dp.toPx() }
-    val slotWidthPx = ((dockWidthPx - hPadPx * 2f) / tabs.size.coerceAtLeast(1)).coerceAtLeast(1f)
-
-    LaunchedEffect(selectedIndex) {
-        if (motion.index != selectedIndex) {
-            motion.animateTo(selectedIndex)
-        }
-    }
+    val pillShape = RoundedCornerShape(32.dp)
 
     Row(
         modifier = modifier
@@ -136,130 +112,64 @@ fun NyxLiquidDock(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Main 4-tab iOS 26 Liquid Glass Dock (ultra-responsive tap + smooth drag scrub)
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
-                .height(66.dp)
-                .graphicsLayer {
-                    val b = 1f + 0.02f * motion.dockBreath
-                    scaleX = b
-                    scaleY = b
-                    translationX = with(density) { motion.overdragDp.dp.toPx() }
-                }
-                .onSizeChanged { size ->
-                    dockWidthPx = size.width.toFloat()
-                    motion.stepDp = with(density) { slotWidthPx.toDp().value }
-                }
-                .pointerInput(tabs.size) {
-                    val dragSlop = viewConfiguration.touchSlop.coerceAtLeast(24f)
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        val width = size.width.toFloat()
-                        if (width <= 0f) return@awaitEachGesture
-
-                        val innerW = (width - hPadPx * 2f).coerceAtLeast(1f)
-                        val slotW = innerW / tabs.size
-                        val downIdx = ((down.position.x - hPadPx) / slotW).toInt().coerceIn(0, tabs.lastIndex)
-
-                        motion.startPress()
-                        var isDragging = false
-                        var lastX = down.position.x
-
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull() ?: break
-                            lastX = change.position.x
-
-                            if (!change.pressed) {
-                                val targetIdx = ((lastX - hPadPx) / slotW).toInt().coerceIn(0, tabs.lastIndex)
-                                if (isDragging) {
-                                    motion.release(targetIdx)
-                                } else {
-                                    motion.endPress()
-                                    if (targetIdx != motion.index) {
-                                        motion.animateTo(targetIdx)
-                                    }
-                                }
-                                val chosen = tabs[if (isDragging) targetIdx else downIdx]
-                                if (chosen != latestSelectedTab) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    latestOnSelectTab(chosen)
-                                }
-                                break
-                            }
-
-                            val dx = abs(change.position.x - down.position.x)
-                            if (!isDragging && dx > dragSlop) {
-                                isDragging = true
-                                motion.startDrag()
-                            }
-                            if (isDragging) {
-                                change.consume()
-                                val rawFloat = ((change.position.x - hPadPx) / slotW) - 0.5f
-                                val clamped = rawFloat.coerceIn(0f, tabs.lastIndex.toFloat())
-                                val excess = rawFloat - clamped
-                                motion.dragTo(clamped)
-                                motion.setOverdrag(excess)
-                            }
+                .height(64.dp)
+                .drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { pillShape },
+                    effects = {
+                        vibrancy()
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            blur(16.dp.toPx())
+                            lens(12.dp.toPx(), 26.dp.toPx(), chromaticAberration = false)
                         }
+                    },
+                    highlight = { ios26GlassHighlight(palette.isDark) },
+                    shadow = {
+                        Shadow(
+                            radius = 18.dp,
+                            color = Color.Black.copy(alpha = if (palette.isDark) 0.50f else 0.14f)
+                        )
+                    },
+                    onDrawSurface = {
+                        drawRect(
+                            if (palette.isDark) Color(0xD81C1C1E) else Color(0xE0FFFFFF)
+                        )
                     }
-                }
+                )
+                .padding(4.dp)
         ) {
-            // Layer 1: Dock Glass Base
+            val slotWidth = maxWidth / tabs.size
+            val indicatorOffset by animateDpAsState(
+                targetValue = slotWidth * selectedIndex,
+                animationSpec = spring(dampingRatio = 0.74f, stiffness = 420f),
+                label = "dock_pill_x"
+            )
+
+            // Smooth spring-animated active capsule
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .layerBackdrop(barGlassBackdrop)
-                    .drawBackdrop(
-                        backdrop = backdrop,
-                        shape = { pillShape },
-                        effects = {
-                            vibrancy()
-                            if (Build.VERSION.SDK_INT >= 33) {
-                                blur(16.dp.toPx())
-                                lens(12.dp.toPx(), 26.dp.toPx(), chromaticAberration = false)
-                            }
-                        },
-                        highlight = { ios26GlassHighlight(palette.isDark) },
-                        shadow = {
-                            Shadow(
-                                radius = 18.dp,
-                                color = Color.Black.copy(alpha = if (palette.isDark) 0.52f else 0.14f)
-                            )
-                        },
-                        onDrawSurface = {
-                            drawRect(
-                                if (palette.isDark) Color(0xD41C1C1E) else Color(0xDCFFFFFF)
-                            )
-                        }
+                    .offset(x = indicatorOffset)
+                    .width(slotWidth)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(
+                        if (palette.isDark) Color(0x28FFFFFF) else Color(0x16000000)
                     )
             )
 
-            // Layer 2: Resting Flat Pill (Pure GPU)
-            if (dockWidthPx > 0f && !motion.isGlassActive) {
-                FlatSelectionPill(
-                    color = if (palette.isDark) Color(0x28FFFFFF) else Color(0x16000000),
-                    restSize = Size(slotWidthPx, pillHeightPx),
-                    motion = motion,
-                    translationXProvider = { hPadPx + motion.position * slotWidthPx },
-                    modifier = Modifier.align(Alignment.CenterStart)
-                )
-            }
-
-            // Layer 3: Tab Icons Row (Captured for refraction)
+            // Direct per-tab clickable slots
             Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .layerBackdrop(tabRowBackdrop)
-                    .padding(horizontal = 4.dp),
+                modifier = Modifier.fillMaxSize(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 tabs.forEachIndexed { idx, tab ->
                     val isSelected = idx == selectedIndex
                     val iconScale by animateFloatAsState(
-                        targetValue = if (isSelected) 1.07f else 1.0f,
-                        animationSpec = GlassSpring,
+                        targetValue = if (isSelected) 1.06f else 1.0f,
+                        animationSpec = spring(dampingRatio = 0.65f, stiffness = 460f),
                         label = "tab_icon_scale_$idx"
                     )
                     val tint = if (isSelected) palette.accent else palette.textMuted
@@ -278,7 +188,17 @@ fun NyxLiquidDock(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxHeight(),
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(28.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                if (tab != selectedTab) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectTab(tab)
+                                }
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Column(
@@ -294,13 +214,13 @@ fun NyxLiquidDock(
                                     imageVector = icon,
                                     contentDescription = tab.label,
                                     tint = tint,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(21.dp)
                                 )
                                 if (badgeCount > 0) {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
-                                            .size(8.dp)
+                                            .size(7.dp)
                                             .clip(CircleShape)
                                             .background(
                                                 if (tab == NyxTab.DELETED) palette.danger else palette.accent
@@ -320,28 +240,12 @@ fun NyxLiquidDock(
                     }
                 }
             }
-
-            // Layer 4: Active 120fps Liquid Glass Lens Capsule (only while dragging/sliding)
-            if (dockWidthPx > 0f && motion.isGlassActive) {
-                GlassSelectionPill(
-                    motion = motion,
-                    restSize = Size(slotWidthPx, pillHeightPx),
-                    translationXProvider = { hPadPx + motion.position * slotWidthPx },
-                    translationYOffsetPx = 0f,
-                    fillColor = if (palette.isDark) Color(0x28FFFFFF) else Color(0x16000000),
-                    pageBackdrop = backdrop,
-                    barGlassBackdrop = barGlassBackdrop,
-                    tabRowBackdrop = tabRowBackdrop,
-                    isDark = palette.isDark,
-                    modifier = Modifier.align(Alignment.CenterStart)
-                )
-            }
         }
 
         // Floating Circular Search Orb (iOS 26 style)
         Box(
             modifier = Modifier
-                .size(60.dp)
+                .size(58.dp)
                 .bouncyClickable(scaleDown = 0.90f) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onOpenSearch()
@@ -360,12 +264,12 @@ fun NyxLiquidDock(
                     shadow = {
                         Shadow(
                             radius = 16.dp,
-                            color = Color.Black.copy(alpha = if (palette.isDark) 0.52f else 0.14f)
+                            color = Color.Black.copy(alpha = if (palette.isDark) 0.50f else 0.14f)
                         )
                     },
                     onDrawSurface = {
                         drawRect(
-                            if (palette.isDark) Color(0xD41C1C1E) else Color(0xDCFFFFFF)
+                            if (palette.isDark) Color(0xD81C1C1E) else Color(0xE0FFFFFF)
                         )
                     }
                 ),
@@ -375,7 +279,7 @@ fun NyxLiquidDock(
                 imageVector = NyxIcons.Search,
                 contentDescription = "Cari",
                 tint = palette.textPrimary,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(21.dp)
             )
         }
     }

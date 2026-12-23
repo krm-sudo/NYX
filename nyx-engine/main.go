@@ -20,8 +20,8 @@ import (
 	"time"
 
 	"go.mau.fi/whatsmeow"
-	"go.mau.fi/whatsmeow/proto/waCompanionReg"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waWa6"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
@@ -35,6 +35,7 @@ type Engine struct {
 	mu          sync.RWMutex
 	dataDir     string
 	mediaDir      string
+	rvoVaultDir   string
 	avatarDir     string
 	avatarMu      sync.Mutex
 	avatarChecked map[string]time.Time
@@ -137,13 +138,16 @@ func main() {
 		os.Exit(1)
 	}
 	mediaDir := filepath.Join(*dataDir, "media")
+	rvoVaultDir := filepath.Join(*dataDir, "rvo_vault")
 	avatarDir := filepath.Join(*dataDir, "avatars")
 	_ = os.MkdirAll(mediaDir, 0o700)
+	_ = os.MkdirAll(rvoVaultDir, 0o700)
 	_ = os.MkdirAll(avatarDir, 0o700)
 
 	eng := &Engine{
 		dataDir:       *dataDir,
 		mediaDir:      mediaDir,
+		rvoVaultDir:   rvoVaultDir,
 		avatarDir:     avatarDir,
 		token:         *token,
 		avatarChecked: make(map[string]time.Time),
@@ -234,10 +238,21 @@ func (e *Engine) initVaultDB() error {
 	return nil
 }
 
+// setClientPlatform switches ClientPayload UserAgent.Platform dynamically:
+// - WEB during 8-digit pairing (prevents 400: bad-request on PairPhone)
+// - ANDROID once paired/connected (RVO ClientPayload patch so WhatsApp delivers View-Once payloads)
+func setClientPlatform(android bool) {
+	if store.BaseClientPayload == nil || store.BaseClientPayload.UserAgent == nil {
+		return
+	}
+	if android {
+		store.BaseClientPayload.UserAgent.Platform = waWa6.ClientPayload_UserAgent_ANDROID.Enum()
+	} else {
+		store.BaseClientPayload.UserAgent.Platform = waWa6.ClientPayload_UserAgent_WEB.Enum()
+	}
+}
+
 func (e *Engine) initWhatsApp() error {
-	// Identify as Android companion so WhatsApp delivers View-Once media payloads (post-Nov 2026 protocol)
-	store.SetOSInfo("Android", [3]uint32{14, 0, 0})
-	store.DeviceProps.PlatformType = waCompanionReg.DeviceProps_ANDROID_PHONE.Enum()
 	ctx := context.Background()
 	waDB := filepath.Join(e.dataDir, "nyx_wa_session.db")
 	dsn := fmt.Sprintf("file:%s?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)", waDB)
@@ -249,6 +264,9 @@ func (e *Engine) initWhatsApp() error {
 	if err != nil {
 		return err
 	}
+	// Use ANDROID ClientPayload when already paired; WEB when unpaired for 8-digit PairPhone
+	setClientPlatform(deviceStore.ID != nil)
+
 	client := whatsmeow.NewClient(deviceStore, waLog.Noop)
 	client.AddEventHandler(e.onEvent)
 
@@ -259,6 +277,7 @@ func (e *Engine) initWhatsApp() error {
 
 	if client.Store.ID != nil {
 		go func() {
+			setClientPlatform(true)
 			if err := client.Connect(); err != nil {
 				e.setError("Reconnect gagal: " + err.Error())
 			}
@@ -278,6 +297,7 @@ func (e *Engine) onEvent(rawEvt any) {
 		e.mu.Unlock()
 
 	case *events.PairSuccess:
+		setClientPlatform(true)
 		e.mu.Lock()
 		e.pairingCode = ""
 		e.lastError = ""
@@ -371,6 +391,15 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 	}
 
 	rawMsg, isViewOnce := unwrapMessage(evt.Message)
+	if evt.RawMessage != nil {
+		rawFromWire, rawVO := unwrapMessage(evt.RawMessage)
+		if rawVO {
+			isViewOnce = true
+		}
+		if rawMsg == nil && rawFromWire != nil {
+			rawMsg = rawFromWire
+		}
+	}
 	if evt.IsViewOnce || evt.IsViewOnceV2 || evt.IsViewOnceV2Extension {
 		isViewOnce = true
 	}
@@ -485,33 +514,50 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 
 	go e.ensureAvatarAsync(chatJID)
 
-	// Pre-decrypt & save media IMMEDIATELY (especially View-Once & incoming photos/videos/audio)
+	// Pre-decrypt & save media IMMEDIATELY in background (RVO Vault + Anti-Wipe Shield)
 	if downloadable != nil && (isViewOnce || mediaType == "image" || mediaType == "video" || mediaType == "audio" || mediaType == "sticker") {
-		go e.preDecryptAndSave(msgID, mediaType, mimeType, downloadable)
+		go e.preDecryptAndSave(msgID, mediaType, mimeType, isViewOnce, downloadable)
 	}
 }
 
-func (e *Engine) preDecryptAndSave(msgID, mediaType, mimeType string, dl whatsmeow.DownloadableMessage) {
+func (e *Engine) preDecryptAndSave(msgID, mediaType, mimeType string, isViewOnce bool, dl whatsmeow.DownloadableMessage) {
 	e.mu.RLock()
 	cli := e.client
 	e.mu.RUnlock()
 	if cli == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-	defer cancel()
 
-	data, err := cli.Download(ctx, dl)
-	if err != nil || len(data) == 0 {
+	const maxMediaBytes = 25 * 1024 * 1024
+	var data []byte
+	var err error
+	backoffs := []time.Duration{0, 700 * time.Millisecond, 1800 * time.Millisecond}
+	for _, wait := range backoffs {
+		if wait > 0 {
+			time.Sleep(wait)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		data, err = cli.Download(ctx, dl)
+		cancel()
+		if err == nil && len(data) > 0 {
+			break
+		}
+	}
+	if err != nil || len(data) == 0 || len(data) > maxMediaBytes {
 		return
 	}
+
 	ext := guessExt(mediaType, mimeType)
 	safeID := regexp.MustCompile(`[^a-zA-Z0-9_-]`).ReplaceAllString(msgID, "_")
 	outPath := filepath.Join(e.mediaDir, safeID+ext)
 	if err := os.WriteFile(outPath, data, 0o600); err != nil {
 		return
 	}
-	_, _ = e.db.Exec(`UPDATE messages SET media_path = ? WHERE id = ?`, outPath, msgID)
+	if isViewOnce && e.rvoVaultDir != "" {
+		_ = os.WriteFile(filepath.Join(e.rvoVaultDir, safeID+ext), data, 0o600)
+	}
+	// Anti-Wipe Shield: only populate media_path if still empty (never overwrite an already-saved file)
+	_, _ = e.db.Exec(`UPDATE messages SET media_path = ? WHERE id = ? AND (media_path = '' OR media_path IS NULL)`, outPath, msgID)
 }
 
 func guessExt(mediaType, mimeType string) string {
@@ -629,6 +675,7 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	setClientPlatform(false)
 	if !cli.IsConnected() {
 		if err := cli.Connect(); err != nil {
 			e.setError(err.Error())
@@ -641,7 +688,7 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	code, err := cli.PairPhone(ctx, phone, true, whatsmeow.PairClientAndroid, "Android (NYX)")
+	code, err := cli.PairPhone(ctx, phone, true, whatsmeow.PairClientChrome, "Chrome (Linux)")
 	if err != nil {
 		e.setError(err.Error())
 		w.WriteHeader(http.StatusInternalServerError)
@@ -677,6 +724,7 @@ func (e *Engine) handleLogout(w http.ResponseWriter, r *http.Request) {
 	_ = os.Remove(filepath.Join(e.dataDir, "nyx_wa_session.db"))
 	_ = os.Remove(filepath.Join(e.dataDir, "nyx_wa_session.db-wal"))
 	_ = os.Remove(filepath.Join(e.dataDir, "nyx_wa_session.db-shm"))
+	setClientPlatform(false)
 	_ = e.initWhatsApp()
 
 	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})

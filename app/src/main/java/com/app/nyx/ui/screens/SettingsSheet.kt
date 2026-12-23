@@ -180,7 +180,7 @@ fun SettingsSheet(
                         icon = NyxIcons.ShieldCheck,
                         iconBg = Color(0xFF0A84FF),
                         title = "Baterai Latar Belakang",
-                        subtitle = "Jaga tangkapan View-Once tetap aktif saat layar mati",
+                        subtitle = "Jaga tangkapan pesan tetap aktif saat layar mati",
                         onClick = {
                             runCatching {
                                 val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
@@ -345,7 +345,7 @@ fun SettingsSheet(
             Spacer(Modifier.height(14.dp))
 
             Text(
-                text = "NYX v1.0.3 • Standalone Local Shield",
+                text = "NYX v1.0.4 • Standalone Local Shield",
                 fontSize = 12.sp,
                 color = palette.textMuted,
                 modifier = Modifier.align(Alignment.CenterHorizontally)

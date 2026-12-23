@@ -56,6 +56,7 @@ fun ChatListScreen(
     onOpenChat: (WaChatSummary) -> Unit,
     onOpenPairing: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSearch: () -> Unit,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -167,6 +168,33 @@ fun ChatListScreen(
                     letterSpacing = (-0.8).sp,
                     color = palette.textPrimary
                 )
+
+                Spacer(Modifier.height(10.dp))
+
+                // Authentic iOS Messages Search Pill
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(palette.surface)
+                        .clickable(onClick = onOpenSearch)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = NyxIcons.Search,
+                        contentDescription = null,
+                        tint = palette.textMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Cari",
+                        color = palette.textMuted,
+                        fontSize = 15.sp
+                    )
+                }
             }
         }
 

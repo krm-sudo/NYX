@@ -12,8 +12,8 @@ android {
         applicationId = "com.app.nyx"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.0.3"
+        versionCode = 5
+        versionName = "1.0.4"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -48,7 +48,6 @@ android {
 
     packaging {
         jniLibs {
-            // Keep true so Android unpacks libnyx_engine.so with +x into nativeLibraryDir!
             useLegacyPackaging = true
         }
     }
@@ -71,17 +70,10 @@ dependencies {
     implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.foundation:foundation")
 
-    // Authentic iOS 26 Liquid Glass refraction engine (Kyant0 Backdrop)
     implementation("io.github.kyant0:backdrop:1.0.6")
-
-    // Fast cached image & video thumbnails (Coil)
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-video:2.7.0")
-
-    // HTTP client for local Go whatsmeow engine (127.0.0.1)
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-
-    // Biometric / Device Credential Lock
     implementation("androidx.biometric:biometric:1.1.0")
 }
 

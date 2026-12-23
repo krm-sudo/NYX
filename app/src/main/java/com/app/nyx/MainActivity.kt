@@ -244,6 +244,7 @@ private fun NyxRoot(
                         onOpenChat = { activeChat = it },
                         onOpenPairing = { showPairing = true },
                         onOpenSettings = { showSettings = true },
+                        onOpenSearch = { showSearch = true },
                         onRefresh = { scope.launch { refreshAll() } }
                     )
 
@@ -265,7 +266,7 @@ private fun NyxRoot(
             }
 
             // Floating 120fps Liquid Glass Dock + Search Orb
-            if (activeChat == null && !showSearch && previewMedia == null) {
+            if (activeChat == null && !showSearch && previewMedia == null && !showPairing && !showSettings) {
                 NyxLiquidDock(
                     selectedTab = selectedTab,
                     onSelectTab = { selectedTab = it },
