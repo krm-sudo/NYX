@@ -67,16 +67,16 @@ data class CapturedNotification(
 )
 
 enum class NyxTab(val label: String) {
-    CHATS("Chats"),
-    DELETED("Deleted"),
+    CHATS("Pesan"),
+    DELETED("Dihapus"),
     VIEW_ONCE("Media"),
-    VAULT("Vault")
+    VAULT("Notif")
 }
 
 enum class NyxThemeMode(val id: String, val label: String) {
     SYSTEM("system", "Sistem"),
-    DARK("dark", "Obsidian"),
-    OLED("oled", "Pure OLED"),
+    DARK("dark", "iOS Gelap"),
+    OLED("oled", "Obsidian"),
     LIGHT("light", "Terang");
 
     companion object {

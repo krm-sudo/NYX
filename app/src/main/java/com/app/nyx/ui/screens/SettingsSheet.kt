@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,11 +19,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -39,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -51,6 +53,9 @@ import com.app.nyx.ui.components.NyxIcons
 import com.app.nyx.ui.components.bouncyClickable
 import com.app.nyx.ui.theme.LocalNyxPalette
 
+/**
+ * Authentic Apple iOS Settings inset grouped sheet.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsSheet(
@@ -75,7 +80,7 @@ fun SettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = palette.surface,
+        containerColor = palette.background,
         contentColor = palette.textPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
@@ -83,170 +88,113 @@ fun SettingsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 16.dp)
                 .navigationBarsPadding()
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(bottom = 26.dp)
         ) {
-            Text(
-                text = "Pengaturan NYX",
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                color = palette.textPrimary
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Pengaturan",
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.5).sp,
+                    color = palette.textPrimary
+                )
+                Text(
+                    text = "Selesai",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.accent,
+                    modifier = Modifier
+                        .bouncyClickable(onClick = onDismiss)
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                )
+            }
 
-            // WhatsApp Connection Card
-            SettingsCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "WhatsApp Pairing",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
-                            color = palette.textPrimary
-                        )
-                        Text(
-                            text = if (status.loggedIn) {
-                                "Terhubung: ${status.pushName.ifBlank { status.jid }}"
-                            } else {
-                                "Belum tertaut"
-                            },
-                            fontSize = 12.5.sp,
-                            color = palette.textSecondary
-                        )
-                    }
-                    if (status.loggedIn) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(palette.dangerSoft)
-                                .bouncyClickable(onClick = onLogoutWa)
-                                .padding(horizontal = 12.dp, vertical = 7.dp)
-                        ) {
-                            Text(
-                                text = "Putuskan",
-                                color = palette.danger,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.5.sp
-                            )
-                        }
+            Spacer(Modifier.height(14.dp))
+
+            IosSectionHeader("KONEKSI WHATSAPP")
+            IosGroupedSection {
+                IosSettingsRow(
+                    icon = NyxIcons.LinkPair,
+                    iconBg = Color(0xFF30D158),
+                    title = "WhatsApp Pairing",
+                    subtitle = if (status.loggedIn) {
+                        "Terhubung: ${status.pushName.ifBlank { status.jid.substringBefore("@") }}"
                     } else {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(palette.accent)
-                                .bouncyClickable {
-                                    onDismiss()
-                                    onOpenPairing()
-                                }
-                                .padding(horizontal = 14.dp, vertical = 7.dp)
-                        ) {
-                            Text(
-                                text = "Tautkan",
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.5.sp
-                            )
+                        "Belum tertaut — ketuk untuk menautkan"
+                    },
+                    trailingText = if (status.loggedIn) "Putuskan" else "Tautkan",
+                    trailingColor = if (status.loggedIn) palette.danger else palette.accent,
+                    onClick = {
+                        if (status.loggedIn) {
+                            onLogoutWa()
+                        } else {
+                            onDismiss()
+                            onOpenPairing()
                         }
                     }
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    IosRowDivider()
+                    IosSettingsRow(
+                        icon = NyxIcons.ShieldCheck,
+                        iconBg = Color(0xFF0A84FF),
+                        title = "Baterai Latar Belakang",
+                        subtitle = "Jaga tangkapan View-Once tetap aktif saat layar mati",
+                        onClick = {
+                            runCatching {
+                                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                    data = Uri.parse("package:${context.packageName}")
+                                }
+                                context.startActivity(intent)
+                            }
+                        }
+                    )
                 }
             }
 
-            // Permissions Card
-            SettingsCard {
+            Spacer(Modifier.height(18.dp))
+
+            IosSectionHeader("PRIVASI & NOTIFIKASI")
+            IosGroupedSection {
+                IosSettingsRow(
+                    icon = NyxIcons.VaultBell,
+                    iconBg = Color(0xFFFF9F0A),
+                    title = "Akses Notifikasi (OTP)",
+                    subtitle = if (listenerEnabled) "Aktif" else "Ketuk untuk izinkan NYX Vault",
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        }
+                    }
+                )
+                IosRowDivider()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .bouncyClickable {
-                            runCatching {
-                                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                            }
-                        },
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    IosIconBadge(NyxIcons.Lock, Color(0xFF5E5CE6))
+                    Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Akses Notifikasi (Notif Vault & OTP)",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.5.sp,
+                            text = "Kunci Biometrik / PIN",
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Medium,
                             color = palette.textPrimary
                         )
                         Text(
-                            text = if (listenerEnabled) "Aktif" else "Belum diizinkan — ketuk untuk aktifkan",
+                            text = "Kunci otomatis saat NYX dibuka",
                             fontSize = 12.sp,
-                            color = if (listenerEnabled) palette.success else palette.textSecondary
-                        )
-                    }
-                    Icon(
-                        imageVector = NyxIcons.ChevronRight,
-                        contentDescription = null,
-                        tint = palette.textMuted,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    Spacer(Modifier.height(14.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .bouncyClickable {
-                                runCatching {
-                                    val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                                        data = Uri.parse("package:${context.packageName}")
-                                    }
-                                    context.startActivity(intent)
-                                }
-                            },
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Izinkan Berjalan di Latar Belakang",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.5.sp,
-                                color = palette.textPrimary
-                            )
-                            Text(
-                                text = "Agar tangkapan View-Once tidak terputus saat layar mati",
-                                fontSize = 12.sp,
-                                color = palette.textSecondary
-                            )
-                        }
-                        Icon(
-                            imageVector = NyxIcons.ChevronRight,
-                            contentDescription = null,
-                            tint = palette.textMuted,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-
-            // Biometric / PIN Lock
-            SettingsCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Kunci Aplikasi (Biometrik / PIN)",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.5.sp,
-                            color = palette.textPrimary
-                        )
-                        Text(
-                            text = "Lindungi arsip chat & View-Once saat NYX dibuka",
-                            fontSize = 12.sp,
-                            color = palette.textSecondary
+                            color = palette.textMuted
                         )
                     }
                     Switch(
@@ -260,14 +208,16 @@ fun SettingsSheet(
                         },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = palette.accent
+                            checkedTrackColor = palette.success
                         )
                     )
                 }
 
                 if (settingPin) {
-                    Spacer(Modifier.height(10.dp))
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -282,7 +232,7 @@ fun SettingsSheet(
                         )
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(palette.accent)
                                 .bouncyClickable {
                                     if (newPin.length == 4) {
@@ -302,85 +252,178 @@ fun SettingsSheet(
                 }
             }
 
-            // Theme Picker
-            SettingsCard {
-                Text(
-                    text = "Tema Tampilan",
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.5.sp,
-                    color = palette.textPrimary
-                )
-                Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(18.dp))
+
+            IosSectionHeader("TAMPILAN")
+            IosGroupedSection {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.surfaceElevated)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     NyxThemeMode.entries.forEach { mode ->
                         val selected = mode == themeMode
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (selected) palette.accent else palette.background)
-                                .bouncyClickable { onSelectTheme(mode) }
-                                .padding(vertical = 9.dp),
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) palette.surface else Color.Transparent)
+                                .clickable { onSelectTheme(mode) }
+                                .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = mode.label,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (selected) Color.White else palette.textSecondary
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) palette.textPrimary else palette.textMuted
                             )
                         }
                     }
                 }
             }
 
-            // Clear Archive
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(palette.dangerSoft)
-                    .bouncyClickable {
-                        onClearHistory()
-                        Toast.makeText(context, "Semua arsip lokal dibersihkan", Toast.LENGTH_SHORT).show()
-                    }
-                    .padding(vertical = 14.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Bersihkan Semua Arsip & Cache Media",
-                    color = palette.danger,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp
-                )
+            Spacer(Modifier.height(18.dp))
+
+            IosGroupedSection {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onClearHistory()
+                            Toast.makeText(context, "Arsip & cache dibersihkan", Toast.LENGTH_SHORT).show()
+                        }
+                        .padding(vertical = 14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Bersihkan Semua Arsip & Cache",
+                        color = palette.danger,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.5.sp
+                    )
+                }
             }
 
-            // Version footer
+            Spacer(Modifier.height(14.dp))
+
             Text(
-                text = "NYX v1.0.0 • Standalone Local WhatsApp Shield",
+                text = "NYX v1.0.2 • Standalone Local Shield",
                 fontSize = 12.sp,
                 color = palette.textMuted,
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(top = 6.dp)
+                modifier = Modifier.align(Alignment.CenterHorizontally)
             )
         }
     }
 }
 
 @Composable
-private fun SettingsCard(content: @Composable () -> Unit) {
+private fun IosSectionHeader(title: String) {
+    val palette = LocalNyxPalette.current
+    Text(
+        text = title,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        letterSpacing = 0.4.sp,
+        color = palette.textMuted,
+        modifier = Modifier.padding(start = 14.dp, bottom = 6.dp)
+    )
+}
+
+@Composable
+private fun IosGroupedSection(content: @Composable () -> Unit) {
     val palette = LocalNyxPalette.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(palette.surfaceElevated)
-            .padding(15.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(palette.surface)
     ) {
         content()
+    }
+}
+
+@Composable
+private fun IosRowDivider() {
+    val palette = LocalNyxPalette.current
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 54.dp),
+        thickness = 0.5.dp,
+        color = palette.divider
+    )
+}
+
+@Composable
+private fun IosIconBadge(icon: ImageVector, bg: Color) {
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(bg),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(16.dp)
+        )
+    }
+}
+
+@Composable
+private fun IosSettingsRow(
+    icon: ImageVector,
+    iconBg: Color,
+    title: String,
+    subtitle: String,
+    trailingText: String = "",
+    trailingColor: Color = Color.Unspecified,
+    onClick: () -> Unit
+) {
+    val palette = LocalNyxPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IosIconBadge(icon, iconBg)
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = palette.textPrimary
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    fontSize = 12.sp,
+                    color = palette.textMuted
+                )
+            }
+        }
+        if (trailingText.isNotBlank()) {
+            Text(
+                text = trailingText,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = trailingColor
+            )
+        } else {
+            Icon(
+                imageVector = NyxIcons.ChevronRight,
+                contentDescription = null,
+                tint = palette.textMuted.copy(alpha = 0.65f),
+                modifier = Modifier.size(15.dp)
+            )
+        }
     }
 }

@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -63,6 +64,18 @@ class NyxEngineService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private fun resolveActiveDnsServers(): String {
+        return runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val network = cm?.activeNetwork ?: return@runCatching ""
+            val props = cm.getLinkProperties(network) ?: return@runCatching ""
+            props.dnsServers
+                .mapNotNull { it.hostAddress }
+                .filter { it.isNotBlank() && !it.startsWith("127.") && it != "::1" }
+                .joinToString(",")
+        }.getOrDefault("")
+    }
+
     private fun startSupervisorLoop() {
         serviceScope.launch {
             val prefs = NyxPreferences(applicationContext)
@@ -78,14 +91,18 @@ class NyxEngineService : Service() {
                 }
 
                 try {
+                    val dnsArg = resolveActiveDnsServers()
                     val pb = ProcessBuilder(
                         binary.absolutePath,
                         "-port", NyxEngineClient.ENGINE_PORT.toString(),
                         "-data", dataDir.absolutePath,
-                        "-token", token
+                        "-token", token,
+                        "-dns", dnsArg
                     ).apply {
                         directory(dataDir)
                         redirectErrorStream(true)
+                        environment()["SSL_CERT_DIR"] =
+                            "/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts"
                     }
                     val proc = pb.start()
                     engineProcess = proc

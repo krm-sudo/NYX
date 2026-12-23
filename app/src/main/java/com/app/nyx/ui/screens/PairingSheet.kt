@@ -1,12 +1,7 @@
 package com.app.nyx.ui.screens
 
 import android.content.Intent
-import android.net.Uri
-import android.os.Build
-import android.os.PowerManager
-import android.provider.Settings
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,17 +17,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,7 +37,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -55,8 +52,14 @@ import com.app.nyx.ui.components.NyxFormatters
 import com.app.nyx.ui.components.NyxIcons
 import com.app.nyx.ui.components.bouncyClickable
 import com.app.nyx.ui.theme.LocalNyxPalette
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/**
+ * Simple 2-step Apple-style pairing sheet:
+ * 1) Enter phone number -> Get 8-digit code
+ * 2) Tap "Salin & Buka WhatsApp" -> Paste in Linked Devices -> Auto-dismisses when connected!
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PairingSheet(
@@ -76,11 +79,12 @@ fun PairingSheet(
     var pairCode by remember(status.pairingCode) { mutableStateOf(status.pairingCode) }
     var errorMsg by remember { mutableStateOf("") }
 
-    val pm = remember { context.getSystemService(PowerManager::class.java) }
-    val batteryUnrestricted = remember(context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            pm?.isIgnoringBatteryOptimizations(context.packageName) == true
-        } else true
+    // Auto-close sheet once WhatsApp finishes linking!
+    LaunchedEffect(status.loggedIn) {
+        if (status.loggedIn && pairCode.isNotBlank()) {
+            delay(900L)
+            onDismiss()
+        }
     }
 
     ModalBottomSheet(
@@ -97,109 +101,173 @@ fun PairingSheet(
                 .padding(horizontal = 22.dp)
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(bottom = 24.dp),
+                .padding(bottom = 26.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            if (status.loggedIn) {
+                Box(
+                    modifier = Modifier
+                        .size(60.dp)
+                        .clip(CircleShape)
+                        .background(palette.successSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = NyxIcons.ShieldCheck,
+                        contentDescription = null,
+                        tint = palette.success,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = "WhatsApp Terhubung",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = status.pushName.ifBlank { status.jid.substringBefore("@") },
+                    fontSize = 15.sp,
+                    color = palette.textSecondary
+                )
+                Spacer(Modifier.height(20.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.accent)
+                        .bouncyClickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Selesai",
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 16.sp
+                    )
+                }
+                return@Column
+            }
+
             Box(
                 modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(palette.accentSoft),
+                    .size(54.dp)
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(Color(0xFF0B0D17)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = NyxIcons.Phantom,
                     contentDescription = null,
-                    tint = palette.accent,
-                    modifier = Modifier.size(30.dp)
+                    tint = Color(0xFFF5F7FF),
+                    modifier = Modifier.size(28.dp)
                 )
             }
 
             Spacer(Modifier.height(14.dp))
 
             Text(
-                text = "Tautkan WhatsApp ke NYX",
-                fontSize = 21.sp,
+                text = if (pairCode.isBlank()) "Tautkan WhatsApp" else "Masukkan Kode di WA",
+                fontSize = 23.sp,
                 fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.4).sp,
                 color = palette.textPrimary
             )
 
             Spacer(Modifier.height(6.dp))
 
             Text(
-                text = "100% lokal di HP kamu. Setelah tertaut, NYX otomatis dekripsi foto/video Sekali Lihat, simpan pesan terhapus, dan baca tanpa centang biru.",
-                fontSize = 13.5.sp,
+                text = if (pairCode.isBlank()) {
+                    "Cukup masukkan nomor WhatsApp kamu. Tidak perlu scan QR."
+                } else {
+                    "Salin kode di bawah, lalu tempel di WhatsApp → Perangkat Tertaut."
+                },
+                fontSize = 14.sp,
                 color = palette.textSecondary,
                 textAlign = TextAlign.Center,
-                lineHeight = 19.sp
+                lineHeight = 20.sp
             )
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(22.dp))
 
-            if (status.loggedIn) {
-                Box(
+            if (pairCode.isBlank()) {
+                // Clean iOS grouped input box
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(palette.successSoft)
-                        .padding(16.dp)
+                        .height(54.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.surfaceElevated)
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = NyxIcons.ShieldCheck,
-                            contentDescription = null,
-                            tint = palette.success,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column {
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (phone.isEmpty()) {
                             Text(
-                                text = "WhatsApp Sudah Terhubung",
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.textPrimary,
-                                fontSize = 15.sp
+                                text = "0812 3456 7890",
+                                color = palette.textMuted,
+                                fontSize = 17.sp
                             )
-                            Text(
-                                text = status.pushName.ifBlank { status.jid },
-                                color = palette.textSecondary,
-                                fontSize = 13.sp
+                        }
+                        BasicTextField(
+                            value = phone,
+                            onValueChange = { input ->
+                                phone = input.filter { it.isDigit() || it == '+' || it == ' ' || it == '-' }
+                                errorMsg = ""
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            textStyle = TextStyle(
+                                color = palette.textPrimary,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            cursorBrush = SolidColor(palette.accent),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (phone.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(palette.textMuted.copy(alpha = 0.25f))
+                                .bouncyClickable { phone = "" },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = NyxIcons.Close,
+                                contentDescription = "Hapus",
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(12.dp)
                             )
                         }
                     }
                 }
-            } else {
-                OutlinedTextField(
-                    value = phone,
-                    onValueChange = { input ->
-                        phone = input.filter { it.isDigit() || it == '+' || it == ' ' || it == '-' }
-                        errorMsg = ""
-                    },
-                    label = { Text("Nomor WhatsApp") },
-                    placeholder = { Text("Contoh: 081234567890 atau 62812...") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = palette.accent,
-                        unfocusedBorderColor = palette.divider,
-                        focusedTextColor = palette.textPrimary,
-                        unfocusedTextColor = palette.textPrimary,
-                        focusedLabelColor = palette.accent,
-                        unfocusedLabelColor = palette.textSecondary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
 
-                Spacer(Modifier.height(14.dp))
+                if (errorMsg.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = errorMsg,
+                        color = palette.danger,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                Spacer(Modifier.height(16.dp))
 
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(if (loading) palette.surfaceElevated else palette.accent)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (loading || phone.length < 9) palette.accent.copy(alpha = 0.45f) else palette.accent)
                         .bouncyClickable {
-                            if (loading) return@bouncyClickable
+                            if (loading || phone.length < 9) return@bouncyClickable
                             onSavePhone(phone)
                             loading = true
                             errorMsg = ""
@@ -221,151 +289,141 @@ fun PairingSheet(
                         CircularProgressIndicator(
                             modifier = Modifier.size(22.dp),
                             strokeWidth = 2.4.dp,
-                            color = palette.accent
+                            color = Color.White
                         )
                     } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = NyxIcons.LinkPair,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(19.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Minta Kode Pairing 8 Digit",
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 15.sp
-                            )
-                        }
+                        Text(
+                            text = "Dapatkan Kode 8 Digit",
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp
+                        )
                     }
                 }
-
-                if (errorMsg.isNotBlank()) {
-                    Spacer(Modifier.height(10.dp))
+            } else {
+                // Step 2: Big clean iOS code display + 1-tap Copy & Open WhatsApp!
+                val cleanCode = pairCode.replace("-", "")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(palette.surfaceElevated)
+                        .padding(vertical = 20.dp, horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = errorMsg,
-                        color = palette.danger,
-                        fontSize = 13.sp,
-                        textAlign = TextAlign.Center
+                        text = pairCode,
+                        fontSize = 32.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 4.sp,
+                        color = palette.textPrimary
                     )
                 }
 
-                if (pairCode.isNotBlank()) {
-                    Spacer(Modifier.height(18.dp))
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(palette.surfaceElevated)
-                            .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
-                            .padding(18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = "KODE PAIRING WHATSAPP",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.textSecondary,
-                            letterSpacing = 1.sp
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = pairCode,
-                            fontSize = 30.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            letterSpacing = 3.sp,
-                            color = palette.textPrimary
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(palette.accentSoft)
-                                .bouncyClickable {
-                                    NyxFormatters.copyToClipboard(
-                                        context,
-                                        "NYX Pairing Code",
-                                        pairCode.replace("-", ""),
-                                        "Kode pairing disalin!"
-                                    )
-                                }
-                                .padding(horizontal = 16.dp, vertical = 8.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = NyxIcons.Copy,
-                                    contentDescription = null,
-                                    tint = palette.accent,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "Salin Kode",
-                                    color = palette.accent,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp
-                                )
+                Spacer(Modifier.height(14.dp))
+
+                // 1-Tap Copy & Launch WhatsApp
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.accent)
+                        .bouncyClickable {
+                            NyxFormatters.copyToClipboard(
+                                context,
+                                "Kode NYX",
+                                cleanCode,
+                                "Kode disalin — tempel di WhatsApp"
+                            )
+                            val waIntent = context.packageManager.getLaunchIntentForPackage("com.whatsapp")
+                                ?: context.packageManager.getLaunchIntentForPackage("com.whatsapp.w4b")
+                            if (waIntent != null) {
+                                waIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                runCatching { context.startActivity(waIntent) }
                             }
-                        }
-                        Spacer(Modifier.height(12.dp))
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = NyxIcons.Copy,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Buka WhatsApp → Perangkat Tertaut → Tautkan Perangkat → Tautkan dengan nomor telepon, lalu masukkan kode di atas.",
-                            fontSize = 12.5.sp,
-                            color = palette.textSecondary,
-                            textAlign = TextAlign.Center,
-                            lineHeight = 18.sp
+                            text = "Salin Kode & Buka WhatsApp",
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp
                         )
                     }
                 }
-            }
 
-            if (!batteryUnrestricted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 Spacer(Modifier.height(16.dp))
-                Box(
+
+                // Ultra-concise 3-line guide
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .background(palette.surfaceElevated)
-                        .bouncyClickable {
-                            runCatching {
-                                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                                    data = Uri.parse("package:${context.packageName}")
-                                }
-                                context.startActivity(intent)
-                            }
-                        }
-                        .padding(14.dp)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Matikan Optimasi Baterai",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp,
-                                color = palette.textPrimary
-                            )
-                            Text(
-                                text = "Agar NYX tidak dimatikan sistem saat menangkap View-Once di latar belakang.",
-                                fontSize = 12.sp,
-                                color = palette.textSecondary
-                            )
-                        }
-                        Icon(
-                            imageVector = NyxIcons.ChevronRight,
-                            contentDescription = null,
-                            tint = palette.textMuted,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    StepRow("1", "Di WhatsApp, ketuk ⋮ → Perangkat Tertaut")
+                    StepRow("2", "Ketuk Tautkan Perangkat → Tautkan dengan nomor telepon")
+                    StepRow("3", "Tempel kode di atas — NYX akan otomatis aktif")
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .bouncyClickable { pairCode = "" }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = "Ganti Nomor",
+                        color = palette.accent,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun StepRow(num: String, text: String) {
+    val palette = LocalNyxPalette.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(palette.accentSoft),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = num,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.accent
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = text,
+            fontSize = 13.sp,
+            color = palette.textSecondary,
+            lineHeight = 18.sp
+        )
     }
 }

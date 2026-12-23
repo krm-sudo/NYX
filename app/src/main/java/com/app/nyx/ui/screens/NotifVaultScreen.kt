@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -31,10 +30,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,7 +61,7 @@ fun NotifVaultScreen(
         modifier = modifier
             .fillMaxSize()
             .background(palette.background),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 120.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 124.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item(key = "vault_header") {
@@ -70,20 +69,14 @@ fun NotifVaultScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
             ) {
                 Text(
-                    text = "Brankas Notifikasi",
-                    fontSize = 26.sp,
+                    text = "Notifikasi",
+                    fontSize = 34.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.4).sp,
+                    letterSpacing = (-0.8).sp,
                     color = palette.textPrimary
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Riwayat semua notifikasi HP & salin cepat kode OTP 1 ketuk.",
-                    fontSize = 13.sp,
-                    color = palette.textSecondary
                 )
 
                 Spacer(Modifier.height(12.dp))
@@ -92,8 +85,8 @@ fun NotifVaultScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(palette.accentSoft)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(palette.surface)
                             .bouncyClickable {
                                 runCatching {
                                     context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -106,7 +99,7 @@ fun NotifVaultScreen(
                             imageVector = NyxIcons.VaultBell,
                             contentDescription = null,
                             tint = palette.accent,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -117,24 +110,32 @@ fun NotifVaultScreen(
                                 color = palette.textPrimary
                             )
                             Text(
-                                text = "Izinkan NYX Vault untuk merekam notifikasi IG, Telegram, bank & OTP.",
+                                text = "Rekam notifikasi IG, Telegram & salin kode OTP",
                                 fontSize = 12.sp,
-                                color = palette.textSecondary
+                                color = palette.textMuted
                             )
                         }
                         Icon(
                             imageVector = NyxIcons.ChevronRight,
                             contentDescription = null,
                             tint = palette.textMuted,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                     Spacer(Modifier.height(12.dp))
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    VaultFilterPill("Semua", !onlyOtp) { onlyOtp = false }
-                    VaultFilterPill("Khusus OTP", onlyOtp) { onlyOtp = true }
+                // Authentic iOS Segmented Control
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(palette.surface)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    IosSegmentItem("Semua", !onlyOtp, Modifier.weight(1f)) { onlyOtp = false }
+                    IosSegmentItem("Khusus OTP", onlyOtp, Modifier.weight(1f)) { onlyOtp = true }
                 }
             }
         }
@@ -144,35 +145,29 @@ fun NotifVaultScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 32.dp, vertical = 64.dp),
+                        .padding(horizontal = 36.dp, vertical = 72.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(60.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(palette.surface),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (onlyOtp) NyxIcons.KeyOtp else NyxIcons.VaultBell,
-                            contentDescription = null,
-                            tint = palette.accent,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = if (onlyOtp) NyxIcons.KeyOtp else NyxIcons.VaultBell,
+                        contentDescription = null,
+                        tint = palette.textMuted,
+                        modifier = Modifier.size(44.dp)
+                    )
                     Spacer(Modifier.height(14.dp))
                     Text(
-                        text = if (onlyOtp) "Belum Ada Kode OTP" else "Brankas Masih Kosong",
-                        fontSize = 17.sp,
+                        text = if (onlyOtp) "Belum Ada Kode OTP" else "Belum Ada Notifikasi",
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.textPrimary
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Notifikasi yang masuk akan otomatis tersimpan dan dicari kode OTP-nya di sini.",
-                        fontSize = 13.5.sp,
-                        color = palette.textSecondary
+                        text = "Notifikasi yang masuk dan kode OTP akan otomatis tersimpan rapi di sini.",
+                        fontSize = 14.sp,
+                        color = palette.textSecondary,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 20.sp
                     )
                 }
             }
@@ -182,11 +177,11 @@ fun NotifVaultScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(palette.surface)
                         .clickable {
                             if (item.text.isNotBlank()) {
-                                NyxFormatters.copyToClipboard(context, item.title, item.text, "Teks notifikasi disalin")
+                                NyxFormatters.copyToClipboard(context, item.title, item.text, "Disalin")
                             }
                         }
                         .padding(14.dp)
@@ -198,20 +193,20 @@ fun NotifVaultScreen(
                     ) {
                         Text(
                             text = item.appLabel,
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = palette.accent
                         )
                         Text(
                             text = NyxFormatters.formatTimestamp(item.timestamp),
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
                             color = palette.textMuted
                         )
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = item.title,
-                        fontSize = 15.sp,
+                        fontSize = 15.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.textPrimary,
                         maxLines = 1,
@@ -221,7 +216,7 @@ fun NotifVaultScreen(
                         Spacer(Modifier.height(3.dp))
                         Text(
                             text = item.text,
-                            fontSize = 13.5.sp,
+                            fontSize = 14.sp,
                             color = palette.textSecondary,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
@@ -232,7 +227,7 @@ fun NotifVaultScreen(
                         Spacer(Modifier.height(10.dp))
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(palette.accentSoft)
                                 .bouncyClickable {
                                     NyxFormatters.copyToClipboard(
@@ -256,7 +251,7 @@ fun NotifVaultScreen(
                                 text = "Salin OTP: ${item.otpCode}",
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
+                                fontSize = 13.5.sp,
                                 color = palette.accent
                             )
                         }
@@ -264,28 +259,5 @@ fun NotifVaultScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun VaultFilterPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val palette = LocalNyxPalette.current
-    Box(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(if (selected) palette.accent else palette.surface)
-            .bouncyClickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-    ) {
-        Text(
-            text = label,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (selected) Color.White else palette.textSecondary
-        )
     }
 }

@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"mime"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	waLog "go.mau.fi/whatsmeow/util/log"
+	_ "golang.org/x/crypto/x509roots/fallback"
 	_ "modernc.org/sqlite"
 )
 
@@ -64,11 +66,62 @@ type ChatSummary struct {
 	ViewOnceCount int    `json:"viewOnceCount"`
 }
 
+func configureAndroidDNS(dnsList string) {
+	servers := make([]string, 0, 8)
+	seen := make(map[string]bool)
+	addServer := func(raw string) {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			return
+		}
+		if _, _, err := net.SplitHostPort(s); err != nil {
+			s = net.JoinHostPort(s, "53")
+		}
+		if !seen[s] {
+			seen[s] = true
+			servers = append(servers, s)
+		}
+	}
+
+	for _, part := range strings.Split(dnsList, ",") {
+		addServer(part)
+	}
+	// Rock-solid public DNS fallbacks (Android has no /etc/resolv.conf)
+	addServer("1.1.1.1:53")
+	addServer("8.8.8.8:53")
+	addServer("8.8.4.4:53")
+	addServer("9.9.9.9:53")
+
+	net.DefaultResolver = &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			d := &net.Dialer{Timeout: 4 * time.Second}
+			var lastErr error
+			for _, srv := range servers {
+				conn, err := d.DialContext(ctx, "udp", srv)
+				if err == nil {
+					return conn, nil
+				}
+				lastErr = err
+				conn, err = d.DialContext(ctx, "tcp", srv)
+				if err == nil {
+					return conn, nil
+				}
+				lastErr = err
+			}
+			return nil, lastErr
+		},
+	}
+}
+
 func main() {
 	port := flag.Int("port", 19847, "local HTTP port")
 	dataDir := flag.String("data", ".", "data directory")
 	token := flag.String("token", "", "shared auth token")
+	dnsServers := flag.String("dns", "", "comma-separated DNS servers from Android")
 	flag.Parse()
+
+	configureAndroidDNS(*dnsServers)
 
 	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
 		fmt.Fprintf(os.Stderr, "mkdir dataDir: %v\n", err)

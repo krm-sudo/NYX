@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -75,7 +76,7 @@ fun ViewOnceMediaScreen(
         modifier = modifier
             .fillMaxSize()
             .background(palette.background),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 124.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -84,33 +85,27 @@ fun ViewOnceMediaScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(vertical = 10.dp)
+                    .padding(top = 12.dp, bottom = 8.dp)
             ) {
                 Text(
-                    text = "Brankas Sekali Lihat",
-                    fontSize = 26.sp,
+                    text = "Sekali Lihat",
+                    fontSize = 34.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.4).sp,
+                    letterSpacing = (-0.8).sp,
                     color = palette.textPrimary
                 )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Foto, video & voice note View-Once otomatis didekripsi dan bisa diunduh kapan saja.",
-                    fontSize = 13.sp,
-                    color = palette.textSecondary
-                )
                 Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChipPill(
-                        label = "Semua Media",
-                        selected = !onlyViewOnce,
-                        onClick = { onlyViewOnce = false }
-                    )
-                    FilterChipPill(
-                        label = "Khusus Sekali Lihat (1×)",
-                        selected = onlyViewOnce,
-                        onClick = { onlyViewOnce = true }
-                    )
+                // Authentic iOS Segmented Control
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(palette.surface)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    IosSegmentItem("Semua Media", !onlyViewOnce, Modifier.weight(1f)) { onlyViewOnce = false }
+                    IosSegmentItem("Khusus 1× View-Once", onlyViewOnce, Modifier.weight(1f)) { onlyViewOnce = true }
                 }
             }
         }
@@ -120,35 +115,29 @@ fun ViewOnceMediaScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 64.dp),
+                        .padding(horizontal = 28.dp, vertical = 72.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(60.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(palette.accentSoft),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = NyxIcons.ViewOnceEye,
-                            contentDescription = null,
-                            tint = palette.accent,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = NyxIcons.ViewOnceEye,
+                        contentDescription = null,
+                        tint = palette.textMuted,
+                        modifier = Modifier.size(44.dp)
+                    )
                     Spacer(Modifier.height(14.dp))
                     Text(
-                        text = "Belum Ada Media Tersimpan",
-                        fontSize = 17.sp,
+                        text = "Belum Ada Media",
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.textPrimary
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Begitu ada yang mengirim foto atau video Sekali Lihat di WhatsApp, file aslinya langsung muncul di sini siap diunduh.",
-                        fontSize = 13.5.sp,
-                        color = palette.textSecondary
+                        text = "Foto, video, dan voice note Sekali Lihat yang masuk otomatis muncul di sini siap diunduh.",
+                        fontSize = 14.sp,
+                        color = palette.textSecondary,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 20.sp
                     )
                 }
             }
@@ -158,7 +147,7 @@ fun ViewOnceMediaScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(0.82f)
-                        .clip(RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(palette.surface)
                         .clickable { onPreviewMedia(msg) }
                 ) {
@@ -196,7 +185,6 @@ fun ViewOnceMediaScreen(
                         )
                     }
 
-                    // Top badges
                     if (msg.isViewOnce) {
                         Box(
                             modifier = Modifier
@@ -207,8 +195,8 @@ fun ViewOnceMediaScreen(
                                 .padding(horizontal = 8.dp, vertical = 3.dp)
                         ) {
                             Text(
-                                text = "1× VIEW ONCE",
-                                fontSize = 9.5.sp,
+                                text = "1×",
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White
                             )
@@ -233,7 +221,6 @@ fun ViewOnceMediaScreen(
                         }
                     }
 
-                    // Bottom gradient info
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
@@ -266,31 +253,30 @@ fun ViewOnceMediaScreen(
 }
 
 @Composable
-private fun FilterChipPill(
+internal fun IosSegmentItem(
     label: String,
     selected: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val palette = LocalNyxPalette.current
     Box(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(if (selected) palette.accent else palette.surface)
-            .bouncyClickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) palette.surfaceElevated else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (selected) Color.White else palette.textSecondary
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) palette.textPrimary else palette.textMuted
         )
     }
 }
 
-/**
- * Full-screen lightbox viewer for decrypted View-Once photos/videos/audio with 1-tap Save to Gallery.
- */
 @Composable
 fun MediaPreviewOverlay(
     msg: WaMessage,
@@ -325,7 +311,7 @@ fun MediaPreviewOverlay(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Tekan Unduh untuk menyimpan ke Music/NYX",
+                    text = "Ketuk Unduh untuk menyimpan ke Music/NYX",
                     color = Color.White.copy(alpha = 0.7f),
                     fontSize = 13.sp
                 )
@@ -342,7 +328,6 @@ fun MediaPreviewOverlay(
             )
         }
 
-        // Top Bar
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -369,7 +354,7 @@ fun MediaPreviewOverlay(
             }
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(38.dp)
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.16f))
                     .bouncyClickable(onClick = onClose),
@@ -379,12 +364,11 @@ fun MediaPreviewOverlay(
                     imageVector = NyxIcons.Close,
                     contentDescription = "Tutup",
                     tint = Color.White,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
 
-        // Bottom Caption + Download Button
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -411,7 +395,7 @@ fun MediaPreviewOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(palette.accent)
                     .bouncyClickable {
                         scope.launch {
@@ -437,7 +421,7 @@ fun MediaPreviewOverlay(
                         text = "Unduh ke Galeri",
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp
+                        fontSize = 16.sp
                     )
                 }
             }
