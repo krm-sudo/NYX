@@ -221,13 +221,21 @@ fun NyxLiquidDock(
                             onDragStart = { startOffset ->
                                 val rawIdx = (startOffset.x / slotWidthPx).coerceIn(0f, (tabs.size - 1).toFloat())
                                 lastHapticIdx = rawIdx.roundToInt().coerceIn(0, tabs.lastIndex)
-                                motion.startPress()
-                                motion.dragTo(rawIdx.toDouble(), tabs.lastIndex)
+                                motion.startDrag()
+                                motion.dragTo(rawIdx)
                             },
                             onHorizontalDrag = { change, _ ->
-                                val rawIdx = (change.position.x / slotWidthPx).coerceIn(-0.25f, (tabs.size - 1) + 0.25f)
-                                motion.dragTo(rawIdx.toDouble(), tabs.lastIndex)
-                                val nearest = rawIdx.roundToInt().coerceIn(0, tabs.lastIndex)
+                                val maxIdx = (tabs.size - 1).toFloat()
+                                val unclamped = change.position.x / slotWidthPx
+                                val clamped = unclamped.coerceIn(0f, maxIdx)
+                                val excess = when {
+                                    unclamped < 0f -> unclamped.coerceAtLeast(-0.25f)
+                                    unclamped > maxIdx -> (unclamped - maxIdx).coerceAtMost(0.25f)
+                                    else -> 0f
+                                }
+                                motion.setOverdrag(excess)
+                                motion.dragTo(clamped)
+                                val nearest = clamped.roundToInt().coerceIn(0, tabs.lastIndex)
                                 if (nearest != lastHapticIdx) {
                                     lastHapticIdx = nearest
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -237,10 +245,10 @@ fun NyxLiquidDock(
                             onDragEnd = {
                                 val target = motion.position.roundToInt().coerceIn(0, tabs.lastIndex)
                                 onSelectTab(tabs[target])
-                                motion.endDrag(target)
+                                motion.release(target)
                             },
                             onDragCancel = {
-                                motion.endDrag(selectedIndex)
+                                motion.release(selectedIndex)
                             }
                         )
                     },
