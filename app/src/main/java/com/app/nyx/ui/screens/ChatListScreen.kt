@@ -255,7 +255,7 @@ fun ChatListScreen(
                                 val selected = folder == activeFolder
                                 val underlineWidth by animateDpAsState(
                                     targetValue = if (selected) 36.dp else 0.dp,
-                                    animationSpec = AppleMotion.Snappy,
+                                    animationSpec = AppleMotion.snappy(),
                                     label = "folder_underline_${folder.name}"
                                 )
                                 Column(

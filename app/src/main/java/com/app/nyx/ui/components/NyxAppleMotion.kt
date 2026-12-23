@@ -68,6 +68,10 @@ object AppleMotion {
     /** SwiftUI `.interactiveSpring` — immediate interruptible gesture tracking. */
     val Interactive: SpringSpec<Float> = spring(dampingRatio = 0.82f, stiffness = 310f)
 
+    fun <T> smooth(): SpringSpec<T> = spring(dampingRatio = 1.0f, stiffness = 210f)
+    fun <T> snappy(): SpringSpec<T> = spring(dampingRatio = 0.86f, stiffness = 260f)
+    fun <T> bouncy(): SpringSpec<T> = spring(dampingRatio = 0.72f, stiffness = 230f)
+
     /**
      * WWDC18 "Designing Fluid Interfaces" Rubber-Banding equation:
      * Progressively dampens overshoot past a scroll/pull boundary so the edge feels alive,
