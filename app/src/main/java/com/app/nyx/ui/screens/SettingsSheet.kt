@@ -130,7 +130,7 @@ fun SettingsScreen(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
             .navigationBarsPadding()
-            .padding(top = 10.dp, bottom = 108.dp)
+            .padding(top = 10.dp, bottom = 124.dp)
     ) {
         Text(
             text = "Setelan",
@@ -258,8 +258,8 @@ fun SettingsScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
-                    .clickable {
+                    .height(50.dp)
+                    .bouncyClickable(scaleDown = 0.96f) {
                         onClearHistory()
                         Toast.makeText(context, "Arsip & cache dibersihkan", Toast.LENGTH_SHORT).show()
                     },
@@ -274,10 +274,10 @@ fun SettingsScreen(
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(22.dp))
 
         Text(
-            text = "Nyx v1.1.4",
+            text = "Nyx v1.0.0 • mfkm_",
             fontSize = 12.sp,
             color = palette.textMuted,
             modifier = Modifier.align(Alignment.CenterHorizontally)

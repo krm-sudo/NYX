@@ -56,21 +56,40 @@ import kotlin.math.sin
  * - Telegram / iOS 26 staggered liquid wave typing indicator (dots + incoming bubble)
  */
 object AppleMotion {
-    /** SwiftUI `.smooth` — bounce = 0, clean settling for sheets, fades, and chrome. */
+    /** Effects spring (alpha/color/scrim) — critically damped, never bounces opacity. */
     val Smooth: SpringSpec<Float> = spring(dampingRatio = 1.0f, stiffness = 210f)
 
+    /** Page push / pop — slow, smooth, with subtle organic follow-through (bounce 0.15). */
+    val PagePush: SpringSpec<Float> = spring(dampingRatio = 0.85f, stiffness = 175f)
+
+    /** Family Wallet Dynamic Inset Tray — alive elastic settle without wild wobble. */
+    val SheetOpen: SpringSpec<Float> = spring(dampingRatio = 0.78f, stiffness = 155f)
+
+    /** Inline Glass Action Pill / origin-aware pop-up — crisp single rebound. */
+    val PopupOpen: SpringSpec<Float> = spring(dampingRatio = 0.75f, stiffness = 320f)
+
+    /** Tactile button release — responsive rebound after compression. */
+    val ButtonRelease: SpringSpec<Float> = spring(dampingRatio = 0.68f, stiffness = 320f)
+
+    /** Swipe & pull-to-reveal settle — WWDC18 momentum follow-through. */
+    val SwipeSettle: SpringSpec<Float> = spring(dampingRatio = 0.80f, stiffness = 245f)
+
     /** SwiftUI `.snappy` — subtle physical snap for tabs, menus, and pills. */
-    val Snappy: SpringSpec<Float> = spring(dampingRatio = 0.86f, stiffness = 260f)
+    val Snappy: SpringSpec<Float> = spring(dampingRatio = 0.82f, stiffness = 260f)
 
     /** SwiftUI `.bouncy` — lively tactile bounce for floating orbs, typing bubble, and send pop. */
-    val Bouncy: SpringSpec<Float> = spring(dampingRatio = 0.72f, stiffness = 230f)
+    val Bouncy: SpringSpec<Float> = spring(dampingRatio = 0.70f, stiffness = 240f)
 
     /** SwiftUI `.interactiveSpring` — immediate interruptible gesture tracking. */
-    val Interactive: SpringSpec<Float> = spring(dampingRatio = 0.82f, stiffness = 310f)
+    val Interactive: SpringSpec<Float> = spring(dampingRatio = 0.80f, stiffness = 280f)
 
     fun <T> smooth(): SpringSpec<T> = spring(dampingRatio = 1.0f, stiffness = 210f)
-    fun <T> snappy(): SpringSpec<T> = spring(dampingRatio = 0.86f, stiffness = 260f)
-    fun <T> bouncy(): SpringSpec<T> = spring(dampingRatio = 0.72f, stiffness = 230f)
+    fun <T> pagePush(): SpringSpec<T> = spring(dampingRatio = 0.85f, stiffness = 175f)
+    fun <T> sheetOpen(): SpringSpec<T> = spring(dampingRatio = 0.78f, stiffness = 155f)
+    fun <T> popupOpen(): SpringSpec<T> = spring(dampingRatio = 0.75f, stiffness = 320f)
+    fun <T> swipeSettle(): SpringSpec<T> = spring(dampingRatio = 0.80f, stiffness = 245f)
+    fun <T> snappy(): SpringSpec<T> = spring(dampingRatio = 0.82f, stiffness = 260f)
+    fun <T> bouncy(): SpringSpec<T> = spring(dampingRatio = 0.70f, stiffness = 240f)
 
     /**
      * WWDC18 "Designing Fluid Interfaces" Rubber-Banding equation:

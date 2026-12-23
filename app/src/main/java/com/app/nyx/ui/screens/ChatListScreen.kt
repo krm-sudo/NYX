@@ -2,14 +2,26 @@ package com.app.nyx.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import coil.request.ImageRequest
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -132,18 +144,23 @@ fun ChatListScreen(
     var archiveRevealedByPull by remember { mutableStateOf(false) }
     var rawPullOvershoot by remember { mutableFloatStateOf(0f) }
     var pullTriggeredHaptic by remember { mutableStateOf(false) }
-    val pullThresholdPx = 110f
+    val pullThresholdPx = 220f
 
     val archivePullConnection = remember(listState, viewingArchived) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (viewingArchived) return Offset.Zero
-                // If user pulls back up while banner is expanded, consume first
                 if (available.y < 0f && rawPullOvershoot > 0f) {
                     val consumed = maxOf(available.y, -rawPullOvershoot)
                     rawPullOvershoot = (rawPullOvershoot + consumed).coerceAtLeast(0f)
                     if (rawPullOvershoot < pullThresholdPx) pullTriggeredHaptic = false
                     return Offset(0f, consumed)
+                }
+                // Swipe-up closes the revealed Diarsipkan row smoothly (no close button!)
+                if (available.y < -14f && archiveRevealedByPull && listState.firstVisibleItemIndex == 0) {
+                    archiveRevealedByPull = false
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    return Offset(0f, available.y)
                 }
                 return Offset.Zero
             }
@@ -153,9 +170,9 @@ fun ChatListScreen(
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
-                if (viewingArchived || source != NestedScrollSource.UserInput) return Offset.Zero
+                if (viewingArchived || archiveRevealedByPull || source != NestedScrollSource.UserInput) return Offset.Zero
                 if (available.y > 0f && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
-                    rawPullOvershoot = (rawPullOvershoot + available.y * 0.85f).coerceAtMost(260f)
+                    rawPullOvershoot = (rawPullOvershoot + available.y * 0.72f).coerceAtMost(320f)
                     if (rawPullOvershoot >= pullThresholdPx && !pullTriggeredHaptic) {
                         pullTriggeredHaptic = true
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -168,7 +185,6 @@ fun ChatListScreen(
             override suspend fun onPreFling(available: Velocity): Velocity {
                 if (rawPullOvershoot >= pullThresholdPx && !viewingArchived) {
                     archiveRevealedByPull = true
-                    viewingArchived = true
                 }
                 rawPullOvershoot = 0f
                 pullTriggeredHaptic = false
@@ -178,7 +194,6 @@ fun ChatListScreen(
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
                 if (rawPullOvershoot >= pullThresholdPx && !viewingArchived) {
                     archiveRevealedByPull = true
-                    viewingArchived = true
                 }
                 rawPullOvershoot = 0f
                 pullTriggeredHaptic = false
@@ -187,11 +202,11 @@ fun ChatListScreen(
         }
     }
     var contextChat by remember { mutableStateOf<WaChatSummary?>(null) }
-    var confirmDeleteChat by remember { mutableStateOf<WaChatSummary?>(null) }
+    var trayConfirmDelete by remember { mutableStateOf(false) }
 
     val rubberOffset by animateFloatAsState(
-        targetValue = AppleMotion.rubberBand(rawPullOvershoot, 240f, 0.55f),
-        animationSpec = AppleMotion.Smooth,
+        targetValue = AppleMotion.rubberBand(rawPullOvershoot, 210f, 0.48f),
+        animationSpec = AppleMotion.SwipeSettle,
         label = "pull_rubber_band"
     )
 
@@ -251,39 +266,7 @@ fun ChatListScreen(
         // 1. Scrollable Content captured into Liquid Glass backdrop
         val displayedChats = if (viewingArchived) archivedChats else mainChats
 
-        // Telegram-style expanding Pull-to-Archive indicator banner (matches 309106.mp4)
-        val pullReady = rawPullOvershoot >= pullThresholdPx
-        val pullHeightDp = (rubberOffset * 0.48f).coerceIn(0f, 64f).dp
-        if (!viewingArchived && pullHeightDp > 2.dp) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(top = 62.dp)
-                    .height(pullHeightDp)
-                    .background(if (pullReady) palette.success else palette.surfaceElevated),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = NyxIcons.Archive,
-                        contentDescription = null,
-                        tint = if (pullReady) Color.White else palette.textSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = if (pullReady) "Lepas untuk membuka arsip" else "Tarik untuk arsip",
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (pullReady) Color.White else palette.textSecondary
-                    )
-                }
-            }
-        }
+        // Clean in-place pull-to-reveal archive lives inside LazyColumn below filter tabs
 
         LazyColumn(
             state = listState,
@@ -367,47 +350,55 @@ fun ChatListScreen(
                     }
                 }
 
-                // Telegram iOS "Diarsipkan" row (visible when archived chats exist or pulled down)
-                if (archivedChats.isNotEmpty() || archiveRevealedByPull) {
-                    item(key = "archived_banner") {
-                        Column {
+                // In-Place Pull-to-Reveal "Diarsipkan" row (hidden by default, swipe up to close!)
+                item(key = "archived_banner") {
+                    AnimatedVisibility(
+                        visible = archiveRevealedByPull,
+                        enter = expandVertically(animationSpec = AppleMotion.swipeSettle()) + fadeIn(tween(220)),
+                        exit = shrinkVertically(animationSpec = AppleMotion.swipeSettle()) + fadeOut(tween(180))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(palette.surfaceElevated.copy(alpha = 0.55f))
+                        ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { viewingArchived = true }
-                                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(54.dp)
+                                        .size(48.dp)
                                         .clip(CircleShape)
-                                        .background(palette.surfaceElevated),
+                                        .background(palette.accent.copy(alpha = 0.14f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = NyxIcons.Archive,
                                         contentDescription = "Diarsipkan",
                                         tint = palette.accent,
-                                        modifier = Modifier.size(23.dp)
+                                        modifier = Modifier.size(21.dp)
                                     )
                                 }
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Diarsipkan",
-                                        fontSize = 16.sp,
+                                        fontSize = 15.5.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = palette.textPrimary
                                     )
                                     Spacer(Modifier.height(2.dp))
                                     Text(
                                         text = if (archivedChats.isEmpty()) {
-                                            "Tahan chat untuk memindahkan ke Arsip"
+                                            "Geser kiri chat untuk arsip • Geser atas untuk tutup"
                                         } else {
-                                            archivedChats.joinToString(", ") { it.chatName }
+                                            "${archivedChats.size} chat • ${archivedChats.joinToString(", ") { it.chatName }}"
                                         },
-                                        fontSize = 13.5.sp,
+                                        fontSize = 13.sp,
                                         color = palette.textSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -416,21 +407,22 @@ fun ChatListScreen(
                                 if (archivedChats.isNotEmpty()) {
                                     Box(
                                         modifier = Modifier
+                                            .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
                                             .clip(CircleShape)
                                             .background(palette.textMuted.copy(alpha = 0.22f))
-                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                            .padding(horizontal = 6.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         Text(
                                             text = "${archivedChats.size}",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
                                             color = palette.textPrimary
                                         )
                                     }
                                 }
                             }
                             HorizontalDivider(
-                                modifier = Modifier.padding(start = 82.dp),
                                 thickness = 0.5.dp,
                                 color = palette.divider.copy(alpha = 0.6f)
                             )
@@ -451,21 +443,82 @@ fun ChatListScreen(
                     )
                 }
             } else {
-                items(displayedChats, key = { it.chatJid }) { chat ->
-                    TelegramChatRow(
-                        chat = chat,
-                        typing = typingStates[chat.chatJid],
-                        isPinned = !viewingArchived && chat.chatJid in pinnedJids,
-                        onClick = { onOpenChat(chat) },
-                        onLongPress = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            contextChat = chat
+                val pinnedSection = if (!viewingArchived) displayedChats.filter { it.chatJid in pinnedJids } else emptyList()
+                val regularSection = if (!viewingArchived) displayedChats.filterNot { it.chatJid in pinnedJids } else displayedChats
+
+                if (pinnedSection.isNotEmpty()) {
+                    item(key = "header_pinned") {
+                        Text(
+                            text = "DISEMATKAN",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.6.sp,
+                            color = palette.textMuted,
+                            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
+                        )
+                    }
+                    items(pinnedSection, key = { "pin_${it.chatJid}" }) { chat ->
+                        SwipeableChatRow(
+                            isPinned = true,
+                            isArchived = false,
+                            onSwipePin = { onTogglePin(chat.chatJid) },
+                            onSwipeArchive = { onToggleArchive(chat.chatJid) }
+                        ) {
+                            TelegramChatRow(
+                                chat = chat,
+                                typing = typingStates[chat.chatJid],
+                                isPinned = true,
+                                onClick = { onOpenChat(chat) },
+                                onLongPress = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    trayConfirmDelete = false
+                                    contextChat = chat
+                                }
+                            )
                         }
-                    )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 82.dp),
+                            thickness = 0.5.dp,
+                            color = palette.divider.copy(alpha = 0.45f)
+                        )
+                    }
+                    if (regularSection.isNotEmpty()) {
+                        item(key = "header_regular") {
+                            Text(
+                                text = "PESAN",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.6.sp,
+                                color = palette.textMuted,
+                                modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                items(regularSection, key = { it.chatJid }) { chat ->
+                    SwipeableChatRow(
+                        isPinned = false,
+                        isArchived = viewingArchived,
+                        onSwipePin = { if (!viewingArchived) onTogglePin(chat.chatJid) },
+                        onSwipeArchive = { onToggleArchive(chat.chatJid) }
+                    ) {
+                        TelegramChatRow(
+                            chat = chat,
+                            typing = typingStates[chat.chatJid],
+                            isPinned = false,
+                            onClick = { onOpenChat(chat) },
+                            onLongPress = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                trayConfirmDelete = false
+                                contextChat = chat
+                            }
+                        )
+                    }
                     HorizontalDivider(
                         modifier = Modifier.padding(start = 82.dp),
                         thickness = 0.5.dp,
-                        color = palette.divider.copy(alpha = 0.55f)
+                        color = palette.divider.copy(alpha = 0.45f)
                     )
                 }
             }
@@ -593,160 +646,186 @@ fun ChatListScreen(
             }
         }
 
-        // 3. 250dp Apple/Telegram iOS Long-Press Context Menu Overlay (slow & smooth)
+        // 3. Family Wallet Dynamic Morphing Inset Bottom Tray (replaces dark center pop-up + stacked AlertDialog)
         AnimatedVisibility(
             visible = contextChat != null,
-            enter = fadeIn(animationSpec = tween(320)),
-            exit = fadeOut(animationSpec = tween(260)),
+            enter = fadeIn(animationSpec = tween(220)),
+            exit = fadeOut(animationSpec = tween(180)),
             modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (palette.isDark) 0.42f else 0.24f))
+                    .clickable {
+                        contextChat = null
+                        trayConfirmDelete = false
+                    }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = contextChat != null,
+            enter = slideInVertically(
+                animationSpec = AppleMotion.sheetOpen(),
+                initialOffsetY = { it }
+            ) + scaleIn(initialScale = 0.94f, animationSpec = AppleMotion.SheetOpen) + fadeIn(tween(200)),
+            exit = slideOutVertically(
+                animationSpec = AppleMotion.swipeSettle(),
+                targetOffsetY = { it }
+            ) + fadeOut(tween(180)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 14.dp)
         ) {
             val target = contextChat
             if (target != null) {
                 val isPinned = target.chatJid in pinnedJids
                 val isArchived = target.chatJid in archivedJids
-                Box(
+                val trayShape = RoundedCornerShape(28.dp)
+                Column(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = if (palette.isDark) 0.64f else 0.36f))
-                        .clickable { contextChat = null },
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .clip(trayShape)
+                        .background(palette.surfaceElevated)
+                        .border(0.6.dp, palette.divider.copy(alpha = 0.6f), trayShape)
+                        .animateContentSize(animationSpec = AppleMotion.sheetOpen())
+                        .clickable(enabled = false) {}
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    AnimatedVisibility(
-                        visible = true,
-                        enter = scaleIn(
-                            initialScale = 0.90f,
-                            animationSpec = AppleMotion.Snappy
-                        ) + fadeIn(tween(300)),
-                        exit = scaleOut(targetScale = 0.94f) + fadeOut(tween(220))
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .width(38.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(palette.textMuted.copy(alpha = 0.35f))
+                    )
+                    Spacer(Modifier.height(14.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 32.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            // Focused Chat Preview Card
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(palette.surfaceElevated)
-                                    .border(
-                                        0.6.dp,
-                                        palette.divider.copy(alpha = 0.6f),
-                                        RoundedCornerShape(18.dp)
-                                    )
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                ChatAvatarCircle(chat = target, sizeDp = 46)
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = target.chatName,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = palette.textPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = target.lastText.ifBlank {
-                                            NyxFormatters.mediaBadgeLabel(target.lastMediaType, target.viewOnceCount > 0)
-                                        },
-                                        fontSize = 13.5.sp,
-                                        color = palette.textSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
+                        ChatAvatarCircle(chat = target, sizeDp = 44)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = target.chatName,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = target.lastText.ifBlank {
+                                    NyxFormatters.mediaBadgeLabel(target.lastMediaType, target.viewOnceCount > 0)
+                                },
+                                fontSize = 13.sp,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
 
-                            Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(14.dp))
 
-                            // 250dp iOS HIG Grouped Action Menu
-                            Column(
-                                modifier = Modifier
-                                    .width(250.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(palette.surfaceElevated)
-                                    .border(
-                                        0.6.dp,
-                                        palette.divider.copy(alpha = 0.6f),
-                                        RoundedCornerShape(18.dp)
-                                    )
-                            ) {
+                    AnimatedContent(
+                        targetState = trayConfirmDelete,
+                        transitionSpec = {
+                            (fadeIn(tween(200)) + scaleIn(initialScale = 0.96f, animationSpec = AppleMotion.PopupOpen))
+                                .togetherWith(fadeOut(tween(150)))
+                        },
+                        label = "family_tray_morph"
+                    ) { confirmingDelete ->
+                        if (!confirmingDelete) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (!isArchived) {
-                                    ChatContextMenuRow(
+                                    FamilyTrayActionRow(
                                         label = if (isPinned) "Lepas Sematan" else "Sematkan Chat",
                                         icon = NyxIcons.Pin,
+                                        accentTint = palette.accent,
                                         onClick = {
                                             onTogglePin(target.chatJid)
                                             contextChat = null
                                         }
                                     )
-                                    HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
                                 }
-                                ChatContextMenuRow(
+                                FamilyTrayActionRow(
                                     label = if (isArchived) "Keluarkan dari Arsip" else "Arsipkan Chat",
                                     icon = NyxIcons.Archive,
+                                    accentTint = palette.warning,
                                     onClick = {
                                         onToggleArchive(target.chatJid)
                                         contextChat = null
                                     }
                                 )
-                                HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
-                                ChatContextMenuRow(
+                                FamilyTrayActionRow(
                                     label = "Hapus Chat dari Nyx",
                                     icon = NyxIcons.DeletedRadar,
-                                    tint = palette.danger,
-                                    onClick = {
-                                        contextChat = null
-                                        confirmDeleteChat = target
-                                    }
+                                    accentTint = palette.danger,
+                                    isDestructive = true,
+                                    onClick = { trayConfirmDelete = true }
                                 )
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text(
+                                    text = "Hapus semua riwayat pesan & media "${target.chatName}" dari Nyx? Chat asli di WhatsApp tetap aman.",
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 19.sp,
+                                    color = palette.textSecondary
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(palette.background.copy(alpha = 0.65f))
+                                            .bouncyClickable(scaleDown = 0.95f) { trayConfirmDelete = false },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "Batal",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = palette.textPrimary
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(palette.danger)
+                                            .bouncyClickable(scaleDown = 0.95f) {
+                                                contextChat = null
+                                                trayConfirmDelete = false
+                                                onDeleteChat(target)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "Hapus Permanen",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
+                    Spacer(Modifier.height(4.dp))
                 }
             }
-        }
-
-        // Delete Chat Confirmation Dialog
-        val delChat = confirmDeleteChat
-        if (delChat != null) {
-            AlertDialog(
-                onDismissRequest = { confirmDeleteChat = null },
-                containerColor = palette.surfaceElevated,
-                title = {
-                    Text(
-                        text = "Hapus Chat dari Nyx?",
-                        color = palette.textPrimary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                },
-                text = {
-                    Text(
-                        text = "Semua riwayat pesan & media dari \"${delChat.chatName}\" di Nyx akan dihapus permanen. Chat asli di WhatsApp tidak terpengaruh.",
-                        color = palette.textSecondary,
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        confirmDeleteChat = null
-                        onDeleteChat(delChat)
-                    }) {
-                        Text("Hapus", color = palette.danger, fontWeight = FontWeight.SemiBold)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { confirmDeleteChat = null }) {
-                        Text("Batal", color = palette.textMuted)
-                    }
-                }
-            )
         }
     }
 }
@@ -794,7 +873,7 @@ private fun TelegramStoryAvatarItem(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .size(22.dp)
+                        .size(19.dp)
                         .clip(CircleShape)
                         .background(palette.background)
                         .padding(2.dp)
@@ -1018,12 +1097,155 @@ private fun TelegramChatRow(
 }
 
 @Composable
+private fun SwipeableChatRow(
+    isPinned: Boolean,
+    isArchived: Boolean,
+    onSwipePin: () -> Unit,
+    onSwipeArchive: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val palette = LocalNyxPalette.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val thresholdPx = with(density) { 74.dp.toPx() }
+    val maxOffsetPx = with(density) { 104.dp.toPx() }
+    val offsetX = remember { Animatable(0f) }
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        val currentX = offsetX.value
+        if (currentX > 2f) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(palette.accent)
+                    .padding(start = 20.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(NyxIcons.Pin, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = if (isPinned) "Lepas" else "Sematkan",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        } else if (currentX < -2f) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(palette.warning)
+                    .padding(end = 20.dp),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = if (isArchived) "Keluarkan" else "Arsipkan",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Icon(NyxIcons.Archive, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { translationX = offsetX.value }
+                .background(palette.background)
+                .pointerInput(isPinned, isArchived) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            val finalX = offsetX.value
+                            if (finalX >= thresholdPx) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onSwipePin()
+                            } else if (finalX <= -thresholdPx) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onSwipeArchive()
+                            }
+                            scope.launch {
+                                offsetX.animateTo(0f, animationSpec = AppleMotion.SwipeSettle)
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch {
+                                offsetX.animateTo(0f, animationSpec = AppleMotion.SwipeSettle)
+                            }
+                        },
+                        onHorizontalDrag = { _, dragAmount ->
+                            scope.launch {
+                                val next = (offsetX.value + dragAmount * 0.85f).coerceIn(-maxOffsetPx, maxOffsetPx)
+                                offsetX.snapTo(next)
+                            }
+                        }
+                    )
+                }
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun FamilyTrayActionRow(
+    label: String,
+    icon: ImageVector,
+    accentTint: Color,
+    isDestructive: Boolean = false,
+    onClick: () -> Unit
+) {
+    val palette = LocalNyxPalette.current
+    val bg = if (isDestructive) palette.danger.copy(alpha = 0.13f) else palette.background.copy(alpha = 0.55f)
+    val textColor = if (isDestructive) palette.danger else palette.textPrimary
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(bg)
+            .bouncyClickable(scaleDown = 0.96f, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = textColor
+        )
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = accentTint,
+            modifier = Modifier.size(19.dp)
+        )
+    }
+}
+
+@Composable
 private fun ChatAvatarCircle(
     chat: WaChatSummary,
     sizeDp: Int
 ) {
     val palette = LocalNyxPalette.current
-    val hasAvatar = chat.avatarPath.isNotBlank() && File(chat.avatarPath).exists()
+    val context = LocalContext.current
+    val avatarFile = remember(chat.avatarPath) {
+        if (chat.avatarPath.isNotBlank()) {
+            val f = File(chat.avatarPath)
+            if (f.exists() && f.length() > 100L) f else null
+        } else null
+    }
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
@@ -1031,9 +1253,15 @@ private fun ChatAvatarCircle(
             .background(palette.accent.copy(alpha = 0.16f)),
         contentAlignment = Alignment.Center
     ) {
-        if (hasAvatar) {
+        if (avatarFile != null) {
+            val req = remember(avatarFile.absolutePath, avatarFile.lastModified()) {
+                ImageRequest.Builder(context)
+                    .data(avatarFile)
+                    .crossfade(160)
+                    .build()
+            }
             AsyncImage(
-                model = File(chat.avatarPath),
+                model = req,
                 contentDescription = chat.chatName,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

@@ -601,190 +601,103 @@ fun ChatDetailScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = if (palette.isDark) 0.68f else 0.40f))
-                        .clickable { selectedMenuMsg = null },
-                    contentAlignment = Alignment.Center
+                        .background(Color.Black.copy(alpha = if (palette.isDark) 0.18f else 0.10f))
+                        .clickable { selectedMenuMsg = null }
                 ) {
+                    // Compact Floating Frosted Glass Action Pill (Origin-Aware, No Full-Screen Blackout)
                     AnimatedVisibility(
                         visible = true,
                         enter = scaleIn(
-                            initialScale = 0.90f,
-                            animationSpec = AppleMotion.Snappy
-                        ) + fadeIn(tween(300)),
-                        exit = scaleOut(targetScale = 0.94f) + fadeOut(tween(220))
+                            initialScale = 0.84f,
+                            animationSpec = AppleMotion.PopupOpen
+                        ) + slideInVertically(
+                            animationSpec = AppleMotion.popupOpen(),
+                            initialOffsetY = { it / 2 }
+                        ) + fadeIn(tween(180)),
+                        exit = scaleOut(targetScale = 0.88f) + fadeOut(tween(150)),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 78.dp)
                     ) {
-                        Column(
+                        val pillShape = RoundedCornerShape(percent = 50)
+                        Row(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 28.dp),
-                            horizontalAlignment = if (menuMsg.isFromMe) Alignment.End else Alignment.Start
+                                .clip(pillShape)
+                                .background(
+                                    if (palette.isDark) Color(0xE61C1C22) else Color(0xF0FFFFFF)
+                                )
+                                .border(
+                                    0.7.dp,
+                                    if (palette.isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.08f),
+                                    pillShape
+                                )
+                                .clickable(enabled = false) {}
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            // Rich Focused Message Preview Card
-                            Column(
-                                modifier = Modifier
-                                    .widthIn(min = 180.dp, max = 280.dp)
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(
-                                        when {
-                                            menuMsg.isDeleted -> palette.bubbleDeletedBg
-                                            menuMsg.isFromMe -> palette.bubbleOutgoing
-                                            else -> palette.surfaceElevated
-                                        }
-                                    )
-                                    .border(
-                                        0.6.dp,
-                                        palette.divider.copy(alpha = 0.5f),
-                                        RoundedCornerShape(20.dp)
-                                    )
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (menuMsg.isViewOnce || menuMsg.isDeleted) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        if (menuMsg.isViewOnce) {
-                                            Text(
-                                                text = "1× Sekali Lihat",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = palette.accent
-                                            )
-                                        }
-                                        if (menuMsg.isDeleted) {
-                                            Text(
-                                                text = "Dihapus",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = palette.danger
-                                            )
-                                        }
-                                    }
-                                }
-                                if (hasMedia && (menuMsg.mediaType == "image" || menuMsg.mediaType == "sticker")) {
-                                    AsyncImage(
-                                        model = File(menuMsg.mediaPath),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(120.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                    )
-                                } else if (menuMsg.mediaType == "audio" || menuMsg.mediaType == "ptt") {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = NyxIcons.AudioWave,
-                                            contentDescription = null,
-                                            tint = if (menuMsg.isFromMe) Color.White else palette.accent,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Text(
-                                            text = "Voice Note",
-                                            color = if (menuMsg.isFromMe && !menuMsg.isDeleted) Color.White else palette.textPrimary,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    }
-                                }
-                                if (menuMsg.text.isNotBlank() || (!hasMedia && menuMsg.mediaType != "audio" && menuMsg.mediaType != "ptt")) {
-                                    Text(
-                                        text = menuMsg.text.ifBlank {
-                                            NyxFormatters.mediaBadgeLabel(menuMsg.mediaType, menuMsg.isViewOnce)
-                                        },
-                                        color = if (menuMsg.isFromMe && !menuMsg.isDeleted) Color.White else palette.textPrimary,
-                                        fontSize = 15.sp,
-                                        maxLines = 4,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Text(
-                                    text = NyxFormatters.formatFullDateTime(menuMsg.timestamp),
-                                    fontSize = 11.sp,
-                                    color = if (menuMsg.isFromMe && !menuMsg.isDeleted) {
-                                        Color.White.copy(alpha = 0.75f)
-                                    } else {
-                                        palette.textMuted
+                            if (menuMsg.text.isNotBlank()) {
+                                CompactGlassPillAction(
+                                    label = "Salin",
+                                    icon = NyxIcons.Copy,
+                                    tint = palette.textPrimary,
+                                    onClick = {
+                                        NyxFormatters.copyToClipboard(context, "Pesan Nyx", menuMsg.text, "Pesan disalin")
+                                        selectedMenuMsg = null
                                     }
                                 )
                             }
-
-                            Spacer(Modifier.height(10.dp))
-
-                            // 250dp Apple HIG Grouped Action Menu Card
-                            Column(
-                                modifier = Modifier
-                                    .width(250.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(palette.surfaceElevated)
-                                    .border(0.6.dp, palette.divider.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
-                            ) {
-                                var needsDivider = false
-                                if (menuMsg.text.isNotBlank()) {
-                                    IosContextActionRow(
-                                        label = "Salin Teks",
-                                        icon = NyxIcons.Copy,
-                                        onClick = {
-                                            NyxFormatters.copyToClipboard(context, "Pesan Nyx", menuMsg.text, "Pesan disalin")
-                                            selectedMenuMsg = null
-                                        }
-                                    )
-                                    needsDivider = true
-                                }
-                                if (hasMedia) {
-                                    if (needsDivider) HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
-                                    IosContextActionRow(
-                                        label = if (menuMsg.mediaType == "video") "Putar Video" else "Lihat Media",
-                                        icon = if (menuMsg.mediaType == "video") NyxIcons.Play else NyxIcons.ViewOnceEye,
-                                        onClick = {
-                                            val target = menuMsg
-                                            selectedMenuMsg = null
-                                            onPreviewMedia(target)
-                                        }
-                                    )
-                                    HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
-                                    IosContextActionRow(
-                                        label = "Simpan ke Galeri",
-                                        icon = NyxIcons.Download,
-                                        onClick = {
-                                            val target = menuMsg
-                                            selectedMenuMsg = null
-                                            scope.launch {
-                                                val ok = NyxEngineClient.saveMediaToGallery(context, target).isSuccess
-                                                Toast.makeText(
-                                                    context,
-                                                    if (ok) "Tersimpan ke Galeri" else "Gagal menyimpan",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        }
-                                    )
-                                    needsDivider = true
-                                }
-                                if (needsDivider) HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
-                                IosContextActionRow(
-                                    label = "Info Pesan",
-                                    icon = NyxIcons.ShieldCheck,
+                            if (hasMedia) {
+                                CompactGlassPillAction(
+                                    label = if (menuMsg.mediaType == "video") "Putar" else "Lihat",
+                                    icon = if (menuMsg.mediaType == "video") NyxIcons.Play else NyxIcons.ViewOnceEye,
+                                    tint = palette.accent,
                                     onClick = {
                                         val target = menuMsg
                                         selectedMenuMsg = null
-                                        infoDialogMsg = target
+                                        onPreviewMedia(target)
                                     }
                                 )
-                                HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
-                                IosContextActionRow(
-                                    label = "Hapus dari Nyx",
-                                    icon = NyxIcons.DeletedRadar,
-                                    tint = palette.danger,
+                                CompactGlassPillAction(
+                                    label = "Simpan",
+                                    icon = NyxIcons.Download,
+                                    tint = palette.textPrimary,
                                     onClick = {
                                         val target = menuMsg
                                         selectedMenuMsg = null
-                                        onDeleteMessage(target)
-                                        Toast.makeText(context, "Pesan dihapus dari Nyx", Toast.LENGTH_SHORT).show()
+                                        scope.launch {
+                                            val ok = NyxEngineClient.saveMediaToGallery(context, target).isSuccess
+                                            Toast.makeText(
+                                                context,
+                                                if (ok) "Tersimpan ke Galeri" else "Gagal menyimpan",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
                                     }
                                 )
                             }
+                            CompactGlassPillAction(
+                                label = "Info",
+                                icon = NyxIcons.ShieldCheck,
+                                tint = palette.textPrimary,
+                                onClick = {
+                                    val target = menuMsg
+                                    selectedMenuMsg = null
+                                    infoDialogMsg = target
+                                }
+                            )
+                            CompactGlassPillAction(
+                                label = "Hapus",
+                                icon = NyxIcons.DeletedRadar,
+                                tint = palette.danger,
+                                onClick = {
+                                    val target = menuMsg
+                                    selectedMenuMsg = null
+                                    onDeleteMessage(target)
+                                    Toast.makeText(context, "Pesan dihapus dari Nyx", Toast.LENGTH_SHORT).show()
+                                }
+                            )
                         }
                     }
                 }
@@ -795,13 +708,13 @@ fun ChatDetailScreen(
         AnimatedVisibility(
             visible = showFullProfile,
             enter = slideInHorizontally(
-                animationSpec = spring(dampingRatio = 0.92f, stiffness = 200f),
+                animationSpec = AppleMotion.pagePush(),
                 initialOffsetX = { it }
-            ) + fadeIn(tween(380)),
+            ) + fadeIn(tween(260)),
             exit = slideOutHorizontally(
-                animationSpec = spring(dampingRatio = 0.92f, stiffness = 220f),
+                animationSpec = AppleMotion.pagePush(),
                 targetOffsetX = { it }
-            ) + fadeOut(tween(300)),
+            ) + fadeOut(tween(220)),
             modifier = Modifier.fillMaxSize()
         ) {
             TelegramFullProfileOverlay(
@@ -844,38 +757,88 @@ fun ChatDetailScreen(
             )
         }
 
-        // Message Info Dialog
-        val infoMsg = infoDialogMsg
-        if (infoMsg != null) {
-            AlertDialog(
-                onDismissRequest = { infoDialogMsg = null },
-                containerColor = palette.surfaceElevated,
-                title = {
+        // Family Wallet Dynamic Inset Tray for Info Pesan
+        AnimatedVisibility(
+            visible = infoDialogMsg != null,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(160)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (palette.isDark) 0.36f else 0.20f))
+                    .clickable { infoDialogMsg = null }
+            )
+        }
+        AnimatedVisibility(
+            visible = infoDialogMsg != null,
+            enter = slideInVertically(animationSpec = AppleMotion.sheetOpen(), initialOffsetY = { it }) +
+                scaleIn(initialScale = 0.94f, animationSpec = AppleMotion.SheetOpen) + fadeIn(tween(180)),
+            exit = slideOutVertically(animationSpec = AppleMotion.swipeSettle(), targetOffsetY = { it }) + fadeOut(tween(160)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 14.dp)
+        ) {
+            val infoMsg = infoDialogMsg
+            if (infoMsg != null) {
+                val trayShape = RoundedCornerShape(28.dp)
+                val statusTag = buildString {
+                    if (infoMsg.isViewOnce) append("1× Sekali Lihat • ")
+                    if (infoMsg.isDeleted) append("Dihapus pengirim • ")
+                    append(if (infoMsg.isFromMe) "Terkirim" else "Diterima")
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(trayShape)
+                        .background(palette.surfaceElevated)
+                        .border(0.6.dp, palette.divider.copy(alpha = 0.6f), trayShape)
+                        .clickable(enabled = false) {}
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .width(38.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(palette.textMuted.copy(alpha = 0.35f))
+                    )
+                    Spacer(Modifier.height(14.dp))
                     Text(
                         text = "Info Pesan",
-                        color = palette.textPrimary,
-                        fontWeight = FontWeight.SemiBold
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary
                     )
-                },
-                text = {
-                    val statusTag = buildString {
-                        if (infoMsg.isViewOnce) append("1× Sekali Lihat • ")
-                        if (infoMsg.isDeleted) append("Dihapus pengirim • ")
-                        append(if (infoMsg.isFromMe) "Terkirim" else "Diterima")
-                    }
+                    Spacer(Modifier.height(10.dp))
                     Text(
                         text = "Pengirim: ${infoMsg.senderName.ifBlank { infoMsg.chatName }}\nWaktu: ${NyxFormatters.formatFullDateTime(infoMsg.timestamp)}\nStatus: $statusTag",
                         color = palette.textSecondary,
                         fontSize = 14.sp,
-                        lineHeight = 20.sp
+                        lineHeight = 21.sp
                     )
-                },
-                confirmButton = {
-                    TextButton(onClick = { infoDialogMsg = null }) {
-                        Text("Tutup", color = palette.accent, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(14.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(palette.accent.copy(alpha = 0.14f))
+                            .bouncyClickable(scaleDown = 0.96f) { infoDialogMsg = null },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Tutup",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.accent
+                        )
                     }
                 }
-            )
+            }
         }
 
         if (confirmDeleteChat) {
@@ -1927,4 +1890,36 @@ private fun formatDayLabel(ts: Long): String {
         now.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR)
     ) return "Kemarin"
     return SimpleDateFormat("d MMM yyyy", Locale("id", "ID")).format(Date(ts))
+}
+
+
+@Composable
+private fun CompactGlassPillAction(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .bouncyClickable(scaleDown = 0.90f, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            text = label,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = tint,
+            maxLines = 1
+        )
+    }
 }

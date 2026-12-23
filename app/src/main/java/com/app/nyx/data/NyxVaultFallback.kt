@@ -204,12 +204,35 @@ object NyxVaultFallback {
     }
 
     private fun findAvatar(avatarDir: File, jid: String): String {
-        if (!avatarDir.exists()) return ""
         val digest = java.security.MessageDigest.getInstance("SHA-1")
             .digest(jid.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        val f = File(avatarDir, "$digest.jpg")
-        return if (f.exists() && f.length() > 100L) f.absolutePath else ""
+        val candidates = listOf(
+            File(avatarDir, "${digest}_hd.jpg"),
+            File(avatarDir, "$digest.jpg"),
+            File(
+                File(
+                    android.os.Environment.getExternalStoragePublicDirectory(
+                        android.os.Environment.DIRECTORY_DOCUMENTS
+                    ),
+                    "NYX/avatars"
+                ),
+                "${digest}_hd.jpg"
+            ),
+            File(
+                File(
+                    android.os.Environment.getExternalStoragePublicDirectory(
+                        android.os.Environment.DIRECTORY_DOCUMENTS
+                    ),
+                    "NYX/avatars"
+                ),
+                "$digest.jpg"
+            )
+        )
+        for (f in candidates) {
+            if (f.exists() && f.length() > 100L) return f.absolutePath
+        }
+        return ""
     }
 
     private fun openReadWrite(context: Context): SQLiteDatabase? {

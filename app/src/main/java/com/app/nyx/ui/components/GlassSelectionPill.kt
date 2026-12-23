@@ -413,27 +413,27 @@ internal class GlassPillMotion(
     }
 
     private companion object {
-        // iOS 26 under-damped horizontal slide (dampingRatio ~0.67 -> juicy single overshoot)
-        const val TRAVEL_STIFFNESS = 240.0
-        const val TRAVEL_DAMPING = 29.5
+        // Exact BitChord GlassSelectionPill.kt travel spring (smooth, zero-offside arrival)
+        const val TRAVEL_STIFFNESS = 280.0
+        const val TRAVEL_DAMPING = 31.4
 
-        // Under-damped velocity spring (dampingRatio ~0.57 -> silky elastic drag deformation)
-        const val VEL_SPRING_STIFFNESS = 240.0
-        const val VEL_SPRING_DAMPING = 28.0
+        // Smooth velocity-driven squash/stretch deformation
+        const val VEL_SPRING_STIFFNESS = 260.0
+        const val VEL_SPRING_DAMPING = 27.0
 
-        // Subtly under-damped dual-axis lift/return (X ~0.60, Y ~0.68 -> 1 crisp jelly rebound)
-        const val LIFT_STIFFNESS = 240.0
-        const val LIFT_DAMPING_X = 29.0
-        const val LIFT_DAMPING_Y = 29.0
+        // Exact BitChord dual-axis under-damped lift springs (X zeta=0.60, Y zeta=0.70 -> organic rebound)
+        const val LIFT_STIFFNESS = 250.0
+        const val LIFT_DAMPING_X = 19.0
+        const val LIFT_DAMPING_Y = 22.1
 
-        // Fast critically-damped optical glass material fade
-        const val MATERIAL_STIFFNESS = 1050.0
-        const val MATERIAL_DAMPING = 64.8
+        // Exact BitChord critically-damped optical glass material fade
+        const val MATERIAL_STIFFNESS = 1000.0
+        const val MATERIAL_DAMPING = 63.3
 
-        const val TAP_HANDOVER_PROGRESS = 0.72
-        const val HANDOVER_TAU = 0.018
-        const val GLASS_RETURN_TAU = 0.045
-        const val FOLLOW_TAU = 0.022
+        const val TAP_HANDOVER_PROGRESS = 0.92
+        const val HANDOVER_TAU = 0.09
+        const val GLASS_RETURN_TAU = 0.05
+        const val FOLLOW_TAU = 0.05
         const val MAX_OVERDRAG_DP = 0.0
 
         fun springStep(

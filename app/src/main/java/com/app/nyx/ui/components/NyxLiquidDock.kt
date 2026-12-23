@@ -76,7 +76,7 @@ fun Modifier.bouncyClickable(
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) scaleDown else 1f,
-        animationSpec = AppleMotion.Bouncy,
+        animationSpec = AppleMotion.ButtonRelease,
         label = "bouncy_scale"
     )
     this
@@ -116,7 +116,7 @@ fun NyxLiquidDock(
 
     val tabs = NyxTab.entries
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
-    val pillShape = RoundedCornerShape(30.dp)
+    val pillShape = RoundedCornerShape(percent = 50)
 
     val motion = remember { GlassPillMotion(scope, selectedIndex) }
     var lastHapticIdx by remember { mutableIntStateOf(selectedIndex) }
@@ -136,31 +136,32 @@ fun NyxLiquidDock(
         drawContent()
     }
 
-    val barTint = if (palette.isDark) Color(0x401C1C1E) else Color(0x78FFFFFF)
-    val pillFill = if (palette.isDark) Color(0x28FFFFFF) else Color(0x16000000)
+    // BitChord Frosted Liquid Glass: richer frosted translucent tint + raised white indicator
+    val barTint = if (palette.isDark) Color(0x88141418) else Color(0xB8FAFAFC)
+    val pillFill = if (palette.isDark) Color(0x26FFFFFF) else Color(0x8CFFFFFF)
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(start = 19.dp, end = 19.dp, top = 8.dp, bottom = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
-                .height(60.dp)
+                .height(62.dp)
                 .graphicsLayer {
-                    val b = 1f + motion.dockBreath * 0.012f
+                    val b = 1f + motion.dockBreath * 0.010f
                     scaleX = b
                     scaleY = b
-                    translationX = with(density) { (motion.overdragDp * 0.35f).dp.toPx() }
+                    translationX = with(density) { (motion.overdragDp * 0.25f).dp.toPx() }
                 }
         ) {
-            val innerPad = 5.dp
+            val innerPad = 4.dp
             val slotWidth = (maxWidth - innerPad * 2) / tabs.size
-            val slotHeight = 60.dp - innerPad * 2
+            val slotHeight = 62.dp - innerPad * 2
             val slotWidthPx = with(density) { slotWidth.toPx() }.coerceAtLeast(1f)
             val slotHeightPx = with(density) { slotHeight.toPx() }.coerceAtLeast(1f)
             val innerPadPx = with(density) { innerPad.toPx() }
@@ -190,10 +191,10 @@ fun NyxLiquidDock(
                         effects = {
                             vibrancy()
                             if (Build.VERSION.SDK_INT >= 33) {
-                                blur(16.dp.toPx())
+                                blur(20.dp.toPx())
                                 lens(10.dp.toPx(), 22.dp.toPx(), chromaticAberration = true)
                             } else if (Build.VERSION.SDK_INT >= 31) {
-                                blur(16.dp.toPx())
+                                blur(20.dp.toPx())
                             }
                         },
                         highlight = { ios26GlassHighlight(palette.isDark) },
@@ -306,7 +307,7 @@ fun NyxLiquidDock(
                     val isSelected = idx == activeVisualIndex
                     val iconScale by animateFloatAsState(
                         targetValue = if (isSelected) 1.07f else 1.0f,
-                        animationSpec = spring(dampingRatio = 0.74f, stiffness = 560f),
+                        animationSpec = AppleMotion.ButtonRelease,
                         label = "tab_icon_scale_$idx"
                     )
                     val tint = if (isSelected) palette.accent else palette.textPrimary.copy(alpha = 0.78f)
@@ -387,7 +388,7 @@ fun NyxLiquidDock(
         // Detached Floating Circular Search Orb (60dp, matches dock height)
         Box(
             modifier = Modifier
-                .size(60.dp)
+                .size(62.dp)
                 .bouncyClickable(scaleDown = 0.90f) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onOpenSearch()
@@ -398,10 +399,10 @@ fun NyxLiquidDock(
                     effects = {
                         vibrancy()
                         if (Build.VERSION.SDK_INT >= 33) {
-                            blur(16.dp.toPx())
+                            blur(20.dp.toPx())
                             lens(10.dp.toPx(), 20.dp.toPx(), chromaticAberration = true)
                         } else if (Build.VERSION.SDK_INT >= 31) {
-                            blur(16.dp.toPx())
+                            blur(20.dp.toPx())
                         }
                     },
                     highlight = { ios26GlassHighlight(palette.isDark) },

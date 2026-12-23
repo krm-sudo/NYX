@@ -313,7 +313,7 @@ private fun NyxRoot(
         val overlayActive = activeChat != null || showSearch || showPairing
         val bgParallaxScale by animateFloatAsState(
             targetValue = if (overlayActive) 0.94f else 1f,
-            animationSpec = AppleMotion.Smooth,
+            animationSpec = AppleMotion.PagePush,
             label = "bg_parallax_scale"
         )
         val bgParallaxAlpha by animateFloatAsState(
@@ -337,7 +337,7 @@ private fun NyxRoot(
                 AnimatedContent(
                     targetState = selectedTab,
                     transitionSpec = {
-                        (fadeIn(tween(340)) + scaleIn(initialScale = 0.985f, animationSpec = AppleMotion.Smooth))
+                        (fadeIn(tween(260)) + scaleIn(initialScale = 0.975f, animationSpec = AppleMotion.PagePush))
                             .togetherWith(fadeOut(tween(220)))
                     },
                     label = "main_tab_motion"
@@ -493,13 +493,13 @@ private fun NyxRoot(
             AnimatedVisibility(
                 visible = activeChat == null && !showSearch && previewMedia == null && !showPairing,
                 enter = slideInVertically(
-                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 220f),
+                    animationSpec = AppleMotion.sheetOpen(),
                     initialOffsetY = { it / 2 }
-                ) + fadeIn(tween(340)) + scaleIn(initialScale = 0.94f, animationSpec = AppleMotion.Smooth),
+                ) + fadeIn(tween(260)) + scaleIn(initialScale = 0.93f, animationSpec = AppleMotion.SheetOpen),
                 exit = slideOutVertically(
-                    animationSpec = spring(dampingRatio = 0.90f, stiffness = 240f),
+                    animationSpec = AppleMotion.swipeSettle(),
                     targetOffsetY = { it / 2 }
-                ) + fadeOut(tween(240)) + scaleOut(targetScale = 0.94f, animationSpec = AppleMotion.Smooth),
+                ) + fadeOut(tween(200)) + scaleOut(targetScale = 0.94f, animationSpec = AppleMotion.Smooth),
                 modifier = Modifier.align(Alignment.BottomCenter)
             ) {
                 NyxLiquidDock(
@@ -515,8 +515,8 @@ private fun NyxRoot(
             // Telegram iOS Liquid Glass Chat Detail Overlay
             AnimatedVisibility(
                 visible = activeChat != null,
-                enter = slideInHorizontally(animationSpec = spring(dampingRatio = 0.92f, stiffness = 200f), initialOffsetX = { it }) + fadeIn(tween(360)),
-                exit = slideOutHorizontally(animationSpec = spring(dampingRatio = 0.92f, stiffness = 220f), targetOffsetX = { it }) + fadeOut(tween(280))
+                enter = slideInHorizontally(animationSpec = AppleMotion.pagePush(), initialOffsetX = { it }) + fadeIn(tween(260)),
+                exit = slideOutHorizontally(animationSpec = AppleMotion.pagePush(), targetOffsetX = { it }) + fadeOut(tween(220))
             ) {
                 activeChat?.let { chat ->
                     val wpSpec = remember(chat.chatJid, wallpaperVersion) { prefs.getWallpaperSpec(chat.chatJid) }
@@ -578,9 +578,9 @@ private fun NyxRoot(
             // Unified Search Overlay (iOS Spotlight slow zoom-glide)
             AnimatedVisibility(
                 visible = showSearch,
-                enter = scaleIn(initialScale = 0.95f, animationSpec = AppleMotion.Smooth) +
-                    slideInVertically(animationSpec = spring(dampingRatio = 0.90f, stiffness = 220f), initialOffsetY = { -it / 16 }) +
-                    fadeIn(tween(360)),
+                enter = scaleIn(initialScale = 0.94f, animationSpec = AppleMotion.PopupOpen) +
+                    slideInVertically(animationSpec = AppleMotion.sheetOpen(), initialOffsetY = { -it / 14 }) +
+                    fadeIn(tween(240)),
                 exit = scaleOut(targetScale = 0.96f, animationSpec = AppleMotion.Smooth) + fadeOut(tween(260))
             ) {
                 SearchScreen(
@@ -593,7 +593,7 @@ private fun NyxRoot(
             // Full-Screen Decrypted Media Lightbox (Apple Photos slow zoom transition)
             AnimatedVisibility(
                 visible = previewMedia != null,
-                enter = scaleIn(initialScale = 0.88f, animationSpec = AppleMotion.Smooth) + fadeIn(tween(380)),
+                enter = scaleIn(initialScale = 0.88f, animationSpec = AppleMotion.SheetOpen) + fadeIn(tween(260)),
                 exit = scaleOut(targetScale = 0.90f, animationSpec = AppleMotion.Smooth) + fadeOut(tween(280))
             ) {
                 previewMedia?.let { msg ->
