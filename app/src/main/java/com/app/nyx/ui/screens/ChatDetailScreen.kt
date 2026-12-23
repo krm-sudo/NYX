@@ -1,6 +1,7 @@
 package com.app.nyx.ui.screens
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -181,6 +182,7 @@ fun ChatDetailScreen(
     wallpaperSpec: String,
     wallpaperDim: Float,
     onBack: () -> Unit,
+    onOpenSearch: () -> Unit,
     onPreviewMedia: (WaMessage) -> Unit,
     onDeleteMessage: (WaMessage) -> Unit,
     onTogglePin: () -> Unit,
@@ -250,7 +252,6 @@ fun ChatDetailScreen(
         modifier = modifier
             .fillMaxSize()
             .background(palette.background)
-            .imePadding()
     ) {
         // Screen 2: Chat Wallpaper + Messages + Floating Liquid Glass Chrome
         Box(
@@ -276,10 +277,12 @@ fun ChatDetailScreen(
                     fallbackColor = palette.background
                 )
 
-                // 2. Message List + Animated Typing Bubble
+                // 2. Message List + Animated Typing Bubble (imePadding here keeps wallpaper locked!)
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .imePadding(),
                     contentPadding = PaddingValues(
                         start = 12.dp,
                         end = 12.dp,
@@ -490,6 +493,7 @@ fun ChatDetailScreen(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
+                    .imePadding()
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -808,6 +812,10 @@ fun ChatDetailScreen(
                 currentSpec = wallpaperSpec,
                 currentDim = wallpaperDim,
                 onBack = { showFullProfile = false },
+                onOpenSearch = {
+                    showFullProfile = false
+                    onOpenSearch()
+                },
                 onPreviewMedia = {
                     showFullProfile = false
                     onPreviewMedia(it)
@@ -972,6 +980,7 @@ private fun TelegramFullProfileOverlay(
     currentSpec: String,
     currentDim: Float,
     onBack: () -> Unit,
+    onOpenSearch: () -> Unit,
     onPreviewMedia: (WaMessage) -> Unit,
     onTogglePin: () -> Unit,
     onToggleArchive: () -> Unit,
@@ -987,9 +996,17 @@ private fun TelegramFullProfileOverlay(
 
     val hasAvatar = chat.avatarPath.isNotBlank() && File(chat.avatarPath).exists()
     val isGroup = chat.chatJid.endsWith("@g.us")
-    val phoneSub = remember(chat.chatJid) {
-        if (isGroup) "Grup WhatsApp"
-        else "+" + chat.chatJid.substringBefore("@").filter { it.isDigit() }
+    val isLid = chat.chatJid.endsWith("@lid")
+    val rawDigits = remember(chat.chatJid) {
+        chat.chatJid.substringBefore("@").filter { it.isDigit() }
+    }
+    val hasRealPhone = !isGroup && !isLid && rawDigits.length in 8..14
+    val phoneSub = remember(chat.chatJid, hasRealPhone, rawDigits, isGroup) {
+        when {
+            isGroup -> "Grup WhatsApp"
+            hasRealPhone -> "+$rawDigits"
+            else -> "Kontak WhatsApp"
+        }
     }
     val chatMedia = remember(messages) {
         messages.filter {
@@ -1151,27 +1168,36 @@ private fun TelegramFullProfileOverlay(
 
                     Spacer(Modifier.height(16.dp))
 
-                    // 4 Telegram iOS Circular Glass Action Orbs
+                    // 4 Telegram iOS Circular Glass Action Orbs (Cari, Wallpaper, Buka WA/Salin, Hapus)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
+                        TelegramHeroActionOrb(
+                            icon = NyxIcons.Search,
+                            label = "Cari",
+                            onClick = onOpenSearch
+                        )
                         TelegramHeroActionOrb(
                             icon = NyxIcons.Wallpaper,
                             label = "Wallpaper",
                             onClick = onPickGallery
                         )
                         TelegramHeroActionOrb(
-                            icon = NyxIcons.Pin,
-                            label = if (isPinned) "Lepas" else "Sematkan",
-                            active = isPinned,
-                            onClick = onTogglePin
-                        )
-                        TelegramHeroActionOrb(
-                            icon = NyxIcons.Archive,
-                            label = if (isArchived) "Batal" else "Arsip",
-                            active = isArchived,
-                            onClick = onToggleArchive
+                            icon = if (hasRealPhone) NyxIcons.Share else NyxIcons.Copy,
+                            label = if (hasRealPhone) "Buka WA" else "Salin",
+                            onClick = {
+                                if (hasRealPhone) {
+                                    runCatching {
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$rawDigits"))
+                                        context.startActivity(intent)
+                                    }.onFailure {
+                                        NyxFormatters.copyToClipboard(context, "Nomor", phoneSub, "Disalin: $phoneSub")
+                                    }
+                                } else {
+                                    NyxFormatters.copyToClipboard(context, "Nama", chat.chatName, "Nama kontak disalin")
+                                }
+                            }
                         )
                         TelegramHeroActionOrb(
                             icon = NyxIcons.DeletedRadar,
@@ -1185,7 +1211,7 @@ private fun TelegramFullProfileOverlay(
 
             Spacer(Modifier.height(14.dp))
 
-            // 2. Grouped iOS Info Card (Phone / Group + Vault Stats)
+            // 2. Grouped iOS Info Card (Real Phone / Group + Vault Stats — hides raw @lid IDs)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1193,34 +1219,36 @@ private fun TelegramFullProfileOverlay(
                     .clip(RoundedCornerShape(18.dp))
                     .background(palette.surface)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            NyxFormatters.copyToClipboard(context, "Nomor", phoneSub, "Disalin: $phoneSub")
-                        }
-                        .padding(horizontal = 16.dp, vertical = 13.dp)
-                ) {
-                    Text(
-                        text = if (isGroup) "grup" else "ponsel",
-                        fontSize = 12.sp,
-                        color = palette.textMuted
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = phoneSub,
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.accent
+                if (hasRealPhone || isGroup) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                NyxFormatters.copyToClipboard(context, "Kontak", phoneSub, "Disalin: $phoneSub")
+                            }
+                            .padding(horizontal = 16.dp, vertical = 13.dp)
+                    ) {
+                        Text(
+                            text = if (isGroup) "grup" else "ponsel",
+                            fontSize = 12.sp,
+                            color = palette.textMuted
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = phoneSub,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.accent
+                        )
+                    }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 16.dp),
+                        thickness = 0.5.dp,
+                        color = palette.divider
                     )
                 }
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 16.dp),
-                    thickness = 0.5.dp,
-                    color = palette.divider
-                )
 
                 Row(
                     modifier = Modifier
@@ -1295,7 +1323,7 @@ private fun TelegramFullProfileOverlay(
                 }
             }
 
-            // 4. Wallpaper Presets + Dim Slider Card
+            // 4. Wallpaper Presets + Dim Slider Card (edge-to-edge LazyRow, zero right-edge clipping!)
             Spacer(Modifier.height(14.dp))
             Column(
                 modifier = Modifier
@@ -1303,36 +1331,38 @@ private fun TelegramFullProfileOverlay(
                     .padding(horizontal = 16.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .background(palette.surface)
-                    .padding(16.dp)
+                    .padding(vertical = 16.dp)
             ) {
                 Text(
                     text = "WALLPAPER CHAT",
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = 0.5.sp,
-                    color = palette.textMuted
+                    color = palette.textMuted,
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 )
                 Spacer(Modifier.height(10.dp))
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    WALLPAPER_PRESETS.forEach { preset ->
+                    items(WALLPAPER_PRESETS, key = { it.id }) { preset ->
                         val isSel = selectedSpec == preset.id || (selectedSpec.isBlank() && preset.id == "none")
                         val swatchColors = if (palette.isDark) preset.darkColors else preset.lightColors
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.bouncyClickable(scaleDown = 0.92f) {
-                                selectedSpec = preset.id
-                                onApplyWallpaper(preset.id, dimValue, false)
-                            }
+                            modifier = Modifier
+                                .width(64.dp)
+                                .bouncyClickable(scaleDown = 0.92f) {
+                                    selectedSpec = preset.id
+                                    onApplyWallpaper(preset.id, dimValue, false)
+                                }
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(56.dp)
+                                    .size(58.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(Brush.verticalGradient(swatchColors))
                                     .border(
@@ -1351,10 +1381,11 @@ private fun TelegramFullProfileOverlay(
                                     )
                                 }
                             }
-                            Spacer(Modifier.height(4.dp))
+                            Spacer(Modifier.height(5.dp))
                             Text(
                                 text = preset.label,
                                 fontSize = 11.5.sp,
+                                maxLines = 1,
                                 color = if (isSel) palette.accent else palette.textSecondary
                             )
                         }
@@ -1362,6 +1393,7 @@ private fun TelegramFullProfileOverlay(
                 }
 
                 Spacer(Modifier.height(14.dp))
+                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1435,6 +1467,7 @@ private fun TelegramFullProfileOverlay(
                             color = Color.White
                         )
                     }
+                }
                 }
             }
         }

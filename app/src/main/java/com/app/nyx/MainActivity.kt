@@ -28,6 +28,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -194,6 +195,7 @@ private fun NyxRoot(
     var pinnedJids by remember { mutableStateOf(prefs.getPinnedChats()) }
     var archivedJids by remember { mutableStateOf(prefs.getArchivedChats()) }
     var wallpaperVersion by remember { mutableIntStateOf(0) }
+    var themeMode by remember { mutableStateOf(prefs.themeMode) }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -301,7 +303,8 @@ private fun NyxRoot(
         }
     }
 
-    NyxTheme(themeMode = NyxThemeMode.SYSTEM) {
+    val systemIsDark = isSystemInDarkTheme()
+    NyxTheme(themeMode = themeMode) {
         val backdrop = rememberLayerBackdrop {
             drawRect(Color.Transparent)
             drawContent()
@@ -364,6 +367,16 @@ private fun NyxRoot(
                         },
                         onOpenSettings = { selectedTab = NyxTab.SETTINGS },
                         onOpenSearch = { showSearch = true },
+                        onToggleTheme = {
+                            val currentlyDark = when (themeMode) {
+                                NyxThemeMode.LIGHT -> false
+                                NyxThemeMode.DARK, NyxThemeMode.OLED -> true
+                                NyxThemeMode.SYSTEM -> systemIsDark
+                            }
+                            val next = if (currentlyDark) NyxThemeMode.LIGHT else NyxThemeMode.DARK
+                            themeMode = next
+                            prefs.themeMode = next
+                        },
                         onTogglePin = { jid ->
                             pinnedJids = prefs.togglePinChat(jid)
                         },
@@ -517,6 +530,7 @@ private fun NyxRoot(
                         wallpaperSpec = wpSpec,
                         wallpaperDim = wpDim,
                         onBack = { activeChat = null },
+                        onOpenSearch = { showSearch = true },
                         onPreviewMedia = { previewMedia = it },
                         onDeleteMessage = { msg ->
                             activeChatMessages = activeChatMessages.filterNot { it.id == msg.id }

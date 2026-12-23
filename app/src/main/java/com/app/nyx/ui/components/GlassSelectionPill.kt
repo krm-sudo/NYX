@@ -399,32 +399,32 @@ internal class GlassPillMotion(
     fun computeScaleX(): Float {
         if (reduceMotion) return 1f
         // Bold iOS 26 / BitChord press-and-hold Liquid Glass lens bloom (proudly expands on hold)
-        val base = 1f + 0.34f * liftX
-        val stretch = (abs(velocitySmooth) * 0.025f).coerceIn(0f, 0.18f)
-        return (base / (1f - stretch)).coerceIn(0.88f, 1.56f)
+        val base = 1f + 0.08f * liftX
+        val stretch = (abs(velocitySmooth) * 0.010f).coerceIn(0f, 0.05f)
+        return (base / (1f - stretch)).coerceIn(0.95f, 1.10f)
     }
 
     fun computeScaleY(): Float {
         if (reduceMotion) return 1f
         // Proudly blooms above & below the 72dp dock bar on press & hold
-        val base = 1f + 0.34f * liftY
-        val squash = (abs(velocitySmooth) * 0.013f).coerceIn(0f, 0.085f)
-        return (base * (1f - squash)).coerceIn(0.86f, 1.48f)
+        val base = 1f + 0.10f * liftY
+        val squash = (abs(velocitySmooth) * 0.008f).coerceIn(0f, 0.04f)
+        return (base * (1f - squash)).coerceIn(0.94f, 1.12f)
     }
 
     private companion object {
         // iOS 26 under-damped horizontal slide (dampingRatio ~0.67 -> juicy single overshoot)
-        const val TRAVEL_STIFFNESS = 420.0
-        const val TRAVEL_DAMPING = 27.5
+        const val TRAVEL_STIFFNESS = 240.0
+        const val TRAVEL_DAMPING = 29.5
 
         // Under-damped velocity spring (dampingRatio ~0.57 -> silky elastic drag deformation)
-        const val VEL_SPRING_STIFFNESS = 360.0
-        const val VEL_SPRING_DAMPING = 21.8
+        const val VEL_SPRING_STIFFNESS = 240.0
+        const val VEL_SPRING_DAMPING = 28.0
 
         // Subtly under-damped dual-axis lift/return (X ~0.60, Y ~0.68 -> 1 crisp jelly rebound)
-        const val LIFT_STIFFNESS = 370.0
-        const val LIFT_DAMPING_X = 23.2
-        const val LIFT_DAMPING_Y = 26.0
+        const val LIFT_STIFFNESS = 240.0
+        const val LIFT_DAMPING_X = 29.0
+        const val LIFT_DAMPING_Y = 29.0
 
         // Fast critically-damped optical glass material fade
         const val MATERIAL_STIFFNESS = 1050.0
@@ -434,7 +434,7 @@ internal class GlassPillMotion(
         const val HANDOVER_TAU = 0.018
         const val GLASS_RETURN_TAU = 0.045
         const val FOLLOW_TAU = 0.022
-        const val MAX_OVERDRAG_DP = 7.5
+        const val MAX_OVERDRAG_DP = 0.0
 
         fun springStep(
             x: Double,

@@ -160,7 +160,7 @@ fun PairingSheet(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = NyxIcons.Phantom,
+                    imageVector = NyxIcons.EclipseEye,
                     contentDescription = null,
                     tint = Color(0xFFF5F7FF),
                     modifier = Modifier.size(28.dp)

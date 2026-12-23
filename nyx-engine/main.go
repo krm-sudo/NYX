@@ -962,7 +962,7 @@ func (e *Engine) handleSend(w http.ResponseWriter, r *http.Request) {
 
 func (e *Engine) avatarFilePath(chatJID string) string {
 	sum := sha1.Sum([]byte(chatJID))
-	return filepath.Join(e.avatarDir, hex.EncodeToString(sum[:])+".jpg")
+	return filepath.Join(e.avatarDir, hex.EncodeToString(sum[:])+"_hd.jpg")
 }
 
 func (e *Engine) ensureAvatarAsync(chatJID string) {
@@ -990,7 +990,7 @@ func (e *Engine) ensureAvatarAsync(chatJID string) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	info, err := cli.GetProfilePictureInfo(ctx, jid, &whatsmeow.GetProfilePictureParams{Preview: true})
+	info, err := cli.GetProfilePictureInfo(ctx, jid, &whatsmeow.GetProfilePictureParams{Preview: false})
 	if err != nil || info == nil || info.URL == "" {
 		return
 	}

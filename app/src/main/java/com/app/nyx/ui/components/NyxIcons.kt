@@ -631,4 +631,55 @@ object NyxIcons {
             }
         }
     }
+
+    val Sun: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Sun",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(12f, 7.5f)
+                arcToRelative(4.5f, 4.5f, 0f, true, true, 0f, 9f)
+                arcToRelative(4.5f, 4.5f, 0f, true, true, 0f, -9f)
+                moveTo(12f, 2.5f); lineTo(12f, 4.5f)
+                moveTo(12f, 19.5f); lineTo(12f, 21.5f)
+                moveTo(4.5f, 12f); lineTo(2.5f, 12f)
+                moveTo(21.5f, 12f); lineTo(19.5f, 12f)
+                moveTo(6.3f, 6.3f); lineTo(4.9f, 4.9f)
+                moveTo(19.1f, 19.1f); lineTo(17.7f, 17.7f)
+                moveTo(17.7f, 6.3f); lineTo(19.1f, 4.9f)
+                moveTo(4.9f, 19.1f); lineTo(6.3f, 17.7f)
+            }
+        }.build()
+    }
+
+    val Moon: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Moon",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(20.5f, 14.5f)
+                arcToRelative(8.5f, 8.5f, 0f, true, true, -11f, -11f)
+                arcToRelative(7f, 7f, 0f, false, false, 11f, 11f)
+                close()
+            }
+        }.build()
+    }
 }

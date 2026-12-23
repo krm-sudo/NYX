@@ -19,6 +19,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -58,6 +59,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -111,6 +117,7 @@ fun ChatListScreen(
     onOpenPairing: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSearch: () -> Unit,
+    onToggleTheme: () -> Unit,
     onTogglePin: (String) -> Unit,
     onToggleArchive: (String) -> Unit,
     onDeleteChat: (WaChatSummary) -> Unit,
@@ -124,6 +131,61 @@ fun ChatListScreen(
     var viewingArchived by remember { mutableStateOf(false) }
     var archiveRevealedByPull by remember { mutableStateOf(false) }
     var rawPullOvershoot by remember { mutableFloatStateOf(0f) }
+    var pullTriggeredHaptic by remember { mutableStateOf(false) }
+    val pullThresholdPx = 110f
+
+    val archivePullConnection = remember(listState, viewingArchived) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (viewingArchived) return Offset.Zero
+                // If user pulls back up while banner is expanded, consume first
+                if (available.y < 0f && rawPullOvershoot > 0f) {
+                    val consumed = maxOf(available.y, -rawPullOvershoot)
+                    rawPullOvershoot = (rawPullOvershoot + consumed).coerceAtLeast(0f)
+                    if (rawPullOvershoot < pullThresholdPx) pullTriggeredHaptic = false
+                    return Offset(0f, consumed)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (viewingArchived || source != NestedScrollSource.UserInput) return Offset.Zero
+                if (available.y > 0f && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
+                    rawPullOvershoot = (rawPullOvershoot + available.y * 0.85f).coerceAtMost(260f)
+                    if (rawPullOvershoot >= pullThresholdPx && !pullTriggeredHaptic) {
+                        pullTriggeredHaptic = true
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (rawPullOvershoot >= pullThresholdPx && !viewingArchived) {
+                    archiveRevealedByPull = true
+                    viewingArchived = true
+                }
+                rawPullOvershoot = 0f
+                pullTriggeredHaptic = false
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (rawPullOvershoot >= pullThresholdPx && !viewingArchived) {
+                    archiveRevealedByPull = true
+                    viewingArchived = true
+                }
+                rawPullOvershoot = 0f
+                pullTriggeredHaptic = false
+                return Velocity.Zero
+            }
+        }
+    }
     var contextChat by remember { mutableStateOf<WaChatSummary?>(null) }
     var confirmDeleteChat by remember { mutableStateOf<WaChatSummary?>(null) }
 
@@ -184,32 +246,44 @@ fun ChatListScreen(
         modifier = modifier
             .fillMaxSize()
             .background(palette.background)
-            .pointerInput(listState, viewingArchived) {
-                detectVerticalDragGestures(
-                    onDragStart = { rawPullOvershoot = 0f },
-                    onDragEnd = { rawPullOvershoot = 0f },
-                    onDragCancel = { rawPullOvershoot = 0f },
-                    onVerticalDrag = { _, dragAmount ->
-                        if (!viewingArchived && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
-                            if (dragAmount > 0f) {
-                                rawPullOvershoot = (rawPullOvershoot + dragAmount).coerceAtMost(260f)
-                                if (rawPullOvershoot > 85f && !archiveRevealedByPull) {
-                                    archiveRevealedByPull = true
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                            } else if (dragAmount < -18f) {
-                                rawPullOvershoot = 0f
-                                if (archiveRevealedByPull && archivedChats.isEmpty()) {
-                                    archiveRevealedByPull = false
-                                }
-                            }
-                        }
-                    }
-                )
-            }
+            .nestedScroll(archivePullConnection)
     ) {
         // 1. Scrollable Content captured into Liquid Glass backdrop
         val displayedChats = if (viewingArchived) archivedChats else mainChats
+
+        // Telegram-style expanding Pull-to-Archive indicator banner (matches 309106.mp4)
+        val pullReady = rawPullOvershoot >= pullThresholdPx
+        val pullHeightDp = (rubberOffset * 0.48f).coerceIn(0f, 64f).dp
+        if (!viewingArchived && pullHeightDp > 2.dp) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(top = 62.dp)
+                    .height(pullHeightDp)
+                    .background(if (pullReady) palette.success else palette.surfaceElevated),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = NyxIcons.Archive,
+                        contentDescription = null,
+                        tint = if (pullReady) Color.White else palette.textSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = if (pullReady) "Lepas untuk membuka arsip" else "Tarik untuk arsip",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (pullReady) Color.White else palette.textSecondary
+                    )
+                }
+            }
+        }
 
         LazyColumn(
             state = listState,
@@ -217,7 +291,7 @@ fun ChatListScreen(
                 .fillMaxSize()
                 .layerBackdrop(listBackdrop)
                 .graphicsLayer { translationY = rubberOffset },
-            contentPadding = PaddingValues(top = 98.dp, bottom = 108.dp)
+            contentPadding = PaddingValues(top = 104.dp, bottom = 108.dp)
         ) {
             if (!viewingArchived) {
                 // Telegram iOS Horizontal Avatar Quick-Strip
@@ -441,46 +515,46 @@ fun ChatListScreen(
                     Spacer(Modifier.size(40.dp))
                 }
             } else {
-                // Left: Frosted Liquid Glass Status Pill (replaces Telegram's "Edit" pill)
+                // Left: Frosted Liquid Glass Status Pill (42dp comfortable HIG height)
                 Row(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
-                        .height(38.dp)
+                        .height(42.dp)
                         .bouncyClickable(scaleDown = 0.92f) {
                             if (!status.loggedIn) onOpenPairing() else onOpenSettings()
                         }
                         .telegramLiquidGlass(
                             backdrop = listBackdrop,
-                            shape = RoundedCornerShape(19.dp),
+                            shape = RoundedCornerShape(21.dp),
                             isDark = palette.isDark
                         )
-                        .padding(horizontal = 13.dp),
+                        .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(7.dp)
+                            .size(8.dp)
                             .clip(CircleShape)
                             .background(statusDotColor)
                     )
                     Text(
                         text = statusText,
-                        fontSize = 13.5.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.textPrimary
                     )
                 }
 
-                // Center: Compact "Pesan" + subtle Nyx Eclipse Eye badge (matches Telegram "Chats ★")
+                // Center: Compact "Pesan" + subtle Nyx Eclipse Eye badge
                 Row(
                     modifier = Modifier.align(Alignment.Center),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = "Pesan",
-                        fontSize = 17.5.sp,
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.2).sp,
                         color = palette.textPrimary
@@ -489,63 +563,32 @@ fun ChatListScreen(
                         imageVector = NyxIcons.EclipseEye,
                         contentDescription = null,
                         tint = palette.accent,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
 
-                // Right: Frosted Liquid Glass twin circular orbs (Archive + Settings)
-                Row(
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .bouncyClickable(scaleDown = 0.90f) { viewingArchived = true }
-                            .telegramLiquidGlass(
-                                backdrop = listBackdrop,
-                                shape = CircleShape,
-                                isDark = palette.isDark
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = NyxIcons.Archive,
-                            contentDescription = "Arsip",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        if (archivedChats.isNotEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(7.dp)
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.accent)
-                            )
+                // Right: Single 44dp Apple HIG Liquid Glass Dark/Light Mode Toggle Orb
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .size(44.dp)
+                        .bouncyClickable(scaleDown = 0.90f) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleTheme()
                         }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .bouncyClickable(scaleDown = 0.90f, onClick = onOpenSettings)
-                            .telegramLiquidGlass(
-                                backdrop = listBackdrop,
-                                shape = CircleShape,
-                                isDark = palette.isDark
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = NyxIcons.Settings,
-                            contentDescription = "Setelan",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                        .telegramLiquidGlass(
+                            backdrop = listBackdrop,
+                            shape = CircleShape,
+                            isDark = palette.isDark
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (palette.isDark) NyxIcons.Sun else NyxIcons.Moon,
+                        contentDescription = if (palette.isDark) "Mode Terang" else "Mode Gelap",
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(21.dp)
+                    )
                 }
             }
         }
@@ -724,16 +767,19 @@ private fun TelegramStoryAvatarItem(
         )
     }
     val shortName = remember(chat.chatName) {
-        chat.chatName.substringBefore(" ").take(10)
+        chat.chatName.trim()
     }
 
     Column(
         modifier = Modifier
-            .width(62.dp)
+            .width(74.dp)
             .bouncyClickable(scaleDown = 0.90f, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier.size(62.dp),
+            contentAlignment = Alignment.Center
+        ) {
             Box(
                 modifier = Modifier
                     .size(58.dp)
@@ -748,7 +794,7 @@ private fun TelegramStoryAvatarItem(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .size(19.dp)
+                        .size(22.dp)
                         .clip(CircleShape)
                         .background(palette.background)
                         .padding(2.dp)
@@ -759,8 +805,9 @@ private fun TelegramStoryAvatarItem(
                     Text(
                         text = if (chat.deletedCount > 0) "!" else "1×",
                         color = Color.White,
-                        fontSize = 8.5.sp,
-                        fontWeight = FontWeight.Bold
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
                 }
             }
@@ -768,7 +815,7 @@ private fun TelegramStoryAvatarItem(
         Spacer(Modifier.height(4.dp))
         Text(
             text = shortName,
-            fontSize = 11.sp,
+            fontSize = 11.5.sp,
             fontWeight = FontWeight.Medium,
             color = if (isTyping) palette.accent else palette.textSecondary,
             maxLines = 1,
@@ -923,32 +970,36 @@ private fun TelegramChatRow(
                     if (chat.viewOnceCount > 0) {
                         Box(
                             modifier = Modifier
+                                .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
                                 .clip(CircleShape)
                                 .background(palette.accent)
-                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                                .padding(horizontal = 5.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "1×",
-                                fontSize = 11.sp,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = Color.White,
+                                maxLines = 1
                             )
                         }
                     }
                     if (chat.deletedCount > 0) {
                         Box(
                             modifier = Modifier
+                                .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
                                 .clip(CircleShape)
                                 .background(palette.danger)
-                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                                .padding(horizontal = 5.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "${chat.deletedCount}",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = Color.White,
+                                maxLines = 1
                             )
                         }
                     }

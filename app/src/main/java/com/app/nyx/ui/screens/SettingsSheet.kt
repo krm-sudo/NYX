@@ -277,7 +277,7 @@ fun SettingsScreen(
         Spacer(Modifier.height(16.dp))
 
         Text(
-            text = "Nyx v1.1.2",
+            text = "Nyx v1.1.4",
             fontSize = 12.sp,
             color = palette.textMuted,
             modifier = Modifier.align(Alignment.CenterHorizontally)
