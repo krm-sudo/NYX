@@ -25,10 +25,56 @@ object NyxVaultFallback {
         }.getOrNull()
     }
 
-    suspend fun hasSavedWaSession(context: Context): Boolean = withContext(Dispatchers.IO) {
+    data class SavedWaSession(
+        val loggedIn: Boolean,
+        val jid: String = "",
+        val pushName: String = ""
+    )
+
+    suspend fun readSavedWaSession(context: Context): SavedWaSession = withContext(Dispatchers.IO) {
         val waFile = File(File(context.filesDir, "nyx_engine"), "nyx_wa_session.db")
-        waFile.exists() && waFile.length() > 0L
+        if (!waFile.exists() || waFile.length() == 0L) return@withContext SavedWaSession(false)
+        val db = runCatching {
+            SQLiteDatabase.openDatabase(
+                waFile.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+            )
+        }.getOrNull() ?: return@withContext SavedWaSession(false)
+        db.use { sql ->
+            runCatching {
+                sql.rawQuery(
+                    "SELECT jid, push_name FROM whatsmeow_device WHERE jid IS NOT NULL AND jid != '' LIMIT 1",
+                    null
+                ).use { c ->
+                    if (c.moveToFirst()) {
+                        return@withContext SavedWaSession(
+                            loggedIn = true,
+                            jid = c.getString(0) ?: "",
+                            pushName = c.getString(1) ?: ""
+                        )
+                    }
+                }
+            }.onFailure {
+                runCatching {
+                    sql.rawQuery(
+                        "SELECT jid FROM whatsmeow_device WHERE jid IS NOT NULL AND jid != '' LIMIT 1",
+                        null
+                    ).use { c ->
+                        if (c.moveToFirst()) {
+                            return@withContext SavedWaSession(
+                                loggedIn = true,
+                                jid = c.getString(0) ?: ""
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        SavedWaSession(false)
     }
+
+    suspend fun hasSavedWaSession(context: Context): Boolean = readSavedWaSession(context).loggedIn
 
     suspend fun readChats(context: Context): List<WaChatSummary> = withContext(Dispatchers.IO) {
         val db = openReadOnly(context) ?: return@withContext emptyList()

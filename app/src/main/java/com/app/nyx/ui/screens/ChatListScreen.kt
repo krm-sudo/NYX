@@ -20,10 +20,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,6 +57,7 @@ import com.app.nyx.ui.theme.LocalNyxPalette
 /**
  * Authentic Apple Messages (iOS 26) chat list with Large Title, clean status pill, and inset hairline dividers.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatListScreen(
     status: EngineStatus,
@@ -62,27 +72,49 @@ fun ChatListScreen(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalNyxPalette.current
+    val scope = rememberCoroutineScope()
+    var isRefreshing by remember { mutableStateOf(false) }
 
-    LazyColumn(
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = {
+            if (isRefreshing) return@PullToRefreshBox
+            isRefreshing = true
+            onRefresh()
+            scope.launch {
+                delay(650)
+                isRefreshing = false
+            }
+        },
         modifier = modifier
             .fillMaxSize()
-            .background(palette.background),
-        contentPadding = PaddingValues(top = 4.dp, bottom = 124.dp)
+            .background(palette.background)
     ) {
-        // iOS Navigation Bar + Large Title
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 124.dp)
+        ) {
+        // Clean Single-Row iOS Large Title + Compact 1-Word Status Pill (pull down to refresh)
         item(key = "ios_header") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 6.dp)
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Compact iOS Status & Quick Power Pill
+                    Text(
+                        text = "Pesan",
+                        fontSize = 34.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.8).sp,
+                        color = palette.textPrimary
+                    )
+
                     val dotColor = when {
                         !shieldEnabled -> palette.textMuted
                         status.loggedIn && status.connected -> palette.success
@@ -90,10 +122,10 @@ fun ChatListScreen(
                         else -> palette.accent
                     }
                     val statusLabel = when {
-                        !shieldEnabled -> "Nonaktif (Hemat Baterai)"
+                        !shieldEnabled -> "Nonaktif"
                         status.loggedIn && status.connected -> "Aktif"
-                        status.loggedIn -> "Menghubungkan..."
-                        else -> "Tautkan WA"
+                        status.loggedIn -> "Menghubungkan"
+                        else -> "Tautkan"
                     }
                     Row(
                         modifier = Modifier
@@ -108,53 +140,28 @@ fun ChatListScreen(
                                     onToggleShield(false)
                                 }
                             }
-                            .heightIn(min = 44.dp)
-                            .padding(horizontal = 15.dp, vertical = 10.dp),
+                            .heightIn(min = 34.dp)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(9.dp)
+                                .size(8.dp)
                                 .clip(CircleShape)
                                 .background(dotColor)
                         )
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(
                             text = statusLabel,
-                            fontSize = 14.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = palette.textPrimary
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(palette.surface)
-                            .bouncyClickable(onClick = onRefresh),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = NyxIcons.Refresh,
-                            contentDescription = "Segarkan",
-                            tint = palette.accent,
-                            modifier = Modifier.size(21.dp)
+                            color = palette.textPrimary,
+                            maxLines = 1
                         )
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
-
-                Text(
-                    text = "Pesan",
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.8).sp,
-                    color = palette.textPrimary
-                )
-
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
 
                 // Authentic iOS Messages Search Pill
                 Row(
@@ -287,6 +294,8 @@ fun ChatListScreen(
         }
     }
 }
+
+    }
 
 @Composable
 private fun IosMessageRow(

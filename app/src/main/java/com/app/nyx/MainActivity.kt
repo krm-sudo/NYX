@@ -183,10 +183,13 @@ private fun NyxRoot(
         } else {
             // Engine is OFF or starting: keep EVERY chat, deleted msg, photo & session status visible from local SQLite!
             val (tot, del, vo) = NyxVaultFallback.readCounts(context)
+            val savedWa = NyxVaultFallback.readSavedWaSession(context)
             engineStatus = engineStatus.copy(
                 engineReachable = false,
                 connected = false,
-                loggedIn = engineStatus.loggedIn || NyxVaultFallback.hasSavedWaSession(context),
+                loggedIn = savedWa.loggedIn,
+                jid = if (savedWa.loggedIn) savedWa.jid.ifBlank { engineStatus.jid } else "",
+                pushName = if (savedWa.loggedIn) savedWa.pushName.ifBlank { engineStatus.pushName } else "",
                 messageCount = tot,
                 deletedCount = del,
                 viewOnceCount = vo
@@ -275,7 +278,14 @@ private fun NyxRoot(
                             if (!enable) engineStatus = engineStatus.copy(connected = false, engineReachable = false)
                         },
                         onOpenChat = { activeChat = it },
-                        onOpenPairing = { showPairing = true },
+                        onOpenPairing = {
+                            if (!shieldEnabled) {
+                                shieldEnabled = true
+                                prefs.shieldEnabled = true
+                                onSetEngineRunning(true)
+                            }
+                            showPairing = true
+                        },
                         onOpenSettings = { selectedTab = NyxTab.SETTINGS },
                         onOpenSearch = { showSearch = true },
                         onRefresh = { scope.launch { refreshAll() } }
@@ -307,7 +317,14 @@ private fun NyxRoot(
                             lockEnabled = enable
                             prefs.lockEnabled = enable
                         },
-                        onOpenPairing = { showPairing = true },
+                        onOpenPairing = {
+                            if (!shieldEnabled) {
+                                shieldEnabled = true
+                                prefs.shieldEnabled = true
+                                onSetEngineRunning(true)
+                            }
+                            showPairing = true
+                        },
                         onLogoutWa = {
                             scope.launch {
                                 client.logout()

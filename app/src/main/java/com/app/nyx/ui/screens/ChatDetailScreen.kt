@@ -21,7 +21,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,6 +60,10 @@ import com.app.nyx.ui.components.bouncyClickable
 import com.app.nyx.ui.theme.LocalNyxPalette
 import kotlinx.coroutines.launch
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 /**
  * Authentic Apple Messages (iOS 26) conversation screen:
@@ -186,18 +190,55 @@ fun ChatDetailScreen(
             HorizontalDivider(thickness = 0.5.dp, color = palette.divider.copy(alpha = 0.6f))
         }
 
-        // Message Stream
+        // Message Stream (iMessage / WhatsApp iOS grouped bubbles + date separators)
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
         ) {
-            items(messages, key = { it.id }) { msg ->
+            itemsIndexed(messages, key = { _, m -> m.id }) { index, msg ->
+                val prev = messages.getOrNull(index - 1)
+                val next = messages.getOrNull(index + 1)
+                val showDayHeader = prev == null || !isSameCalendarDay(prev.timestamp, msg.timestamp)
+                val sameAsPrev = !showDayHeader && prev != null &&
+                    prev.isFromMe == msg.isFromMe &&
+                    prev.senderJid == msg.senderJid
+                val sameAsNext = next != null &&
+                    isSameCalendarDay(msg.timestamp, next.timestamp) &&
+                    next.isFromMe == msg.isFromMe &&
+                    next.senderJid == msg.senderJid
+
+                if (showDayHeader) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = if (index == 0) 2.dp else 12.dp, bottom = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(palette.surface)
+                                .padding(horizontal = 11.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = formatDaySeparator(msg.timestamp),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.textMuted
+                            )
+                        }
+                    }
+                } else {
+                    Spacer(Modifier.height(if (sameAsPrev) 2.5.dp else 10.dp))
+                }
+
                 IosMessageBubble(
                     msg = msg,
+                    sameAsPrev = sameAsPrev,
+                    sameAsNext = sameAsNext,
                     onPreviewMedia = { onPreviewMedia(msg) },
                     onDownloadMedia = {
                         scope.launch {
@@ -243,7 +284,7 @@ fun ChatDetailScreen(
                     ) {
                         if (draft.isEmpty()) {
                             Text(
-                                text = "Tulis pesan...",
+                                text = "Pesan...",
                                 color = palette.textMuted,
                                 fontSize = 15.5.sp
                             )
@@ -267,7 +308,7 @@ fun ChatDetailScreen(
                     val canSend = draft.trim().isNotEmpty() && !sending
                     Box(
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(32.dp)
                             .clip(CircleShape)
                             .background(if (canSend) palette.accent else palette.surfaceElevated)
                             .bouncyClickable(scaleDown = 0.88f) {
@@ -314,6 +355,8 @@ fun ChatDetailScreen(
 @Composable
 private fun IosMessageBubble(
     msg: WaMessage,
+    sameAsPrev: Boolean,
+    sameAsNext: Boolean,
     onPreviewMedia: () -> Unit,
     onDownloadMedia: () -> Unit
 ) {
@@ -327,13 +370,13 @@ private fun IosMessageBubble(
         else -> palette.bubbleIncoming
     }
     val textColor = if (alignEnd && !msg.isDeleted) Color.White else palette.textPrimary
-    val metaColor = if (alignEnd && !msg.isDeleted) Color.White.copy(alpha = 0.68f) else palette.textMuted
+    val metaColor = if (alignEnd && !msg.isDeleted) Color.White.copy(alpha = 0.72f) else palette.textMuted
 
     val shape = RoundedCornerShape(
-        topStart = 18.dp,
-        topEnd = 18.dp,
-        bottomStart = if (alignEnd) 18.dp else 5.dp,
-        bottomEnd = if (alignEnd) 5.dp else 18.dp
+        topStart = if (!alignEnd && sameAsPrev) 6.dp else 19.dp,
+        topEnd = if (alignEnd && sameAsPrev) 6.dp else 19.dp,
+        bottomStart = if (alignEnd) 19.dp else if (sameAsNext) 6.dp else 5.dp,
+        bottomEnd = if (!alignEnd) 19.dp else if (sameAsNext) 6.dp else 5.dp
     )
 
     val hasMediaFile = msg.mediaPath.isNotBlank() && File(msg.mediaPath).exists()
@@ -344,7 +387,7 @@ private fun IosMessageBubble(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start
     ) {
-        if (!alignEnd && msg.senderName.isNotBlank() && msg.chatJid.endsWith("@g.us")) {
+        if (!alignEnd && !sameAsPrev && msg.senderName.isNotBlank() && msg.chatJid.endsWith("@g.us")) {
             Text(
                 text = msg.senderName,
                 fontSize = 11.5.sp,
@@ -539,4 +582,32 @@ private fun IosMessageBubble(
             )
         }
     }
+}
+
+
+private fun toMillis(ts: Long): Long = if (ts in 1L..9_999_999_999L) ts * 1000L else ts
+
+private fun isSameCalendarDay(tsA: Long, tsB: Long): Boolean {
+    val calA = Calendar.getInstance().apply { timeInMillis = toMillis(tsA) }
+    val calB = Calendar.getInstance().apply { timeInMillis = toMillis(tsB) }
+    return calA.get(Calendar.YEAR) == calB.get(Calendar.YEAR) &&
+        calA.get(Calendar.DAY_OF_YEAR) == calB.get(Calendar.DAY_OF_YEAR)
+}
+
+private fun formatDaySeparator(ts: Long): String {
+    val millis = toMillis(ts)
+    val now = Calendar.getInstance()
+    val target = Calendar.getInstance().apply { timeInMillis = millis }
+    val sameYear = now.get(Calendar.YEAR) == target.get(Calendar.YEAR)
+    if (sameYear && now.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR)) {
+        return "Hari Ini"
+    }
+    val yesterday = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
+    if (yesterday.get(Calendar.YEAR) == target.get(Calendar.YEAR) &&
+        yesterday.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR)
+    ) {
+        return "Kemarin"
+    }
+    val pattern = if (sameYear) "d MMM" else "d MMM yyyy"
+    return SimpleDateFormat(pattern, Locale("id", "ID")).format(Date(millis))
 }
