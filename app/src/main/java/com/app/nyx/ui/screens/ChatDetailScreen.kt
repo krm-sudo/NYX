@@ -97,27 +97,25 @@ fun ChatDetailScreen(
             .background(palette.background)
             .imePadding()
     ) {
-        // Authentic Centered Apple Messages Header
+        // Minimal Editorial Chat Header (matching clean iOS reference: Back | Name+Status | Avatar)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(palette.surface.copy(alpha = 0.94f))
+                .background(palette.background)
                 .statusBarsPadding()
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
-                // Left iOS 26 Floating Glass Back Button (44dp touch target)
+                // Left clean circular Back button (42dp)
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
-                        .padding(start = 6.dp)
-                        .size(44.dp)
+                        .size(42.dp)
                         .clip(CircleShape)
-                        .background(palette.surfaceElevated)
-                        .border(0.6.dp, palette.divider, CircleShape)
+                        .background(palette.surface)
                         .bouncyClickable(onClick = onBack),
                     contentAlignment = Alignment.Center
                 ) {
@@ -125,75 +123,67 @@ fun ChatDetailScreen(
                         imageVector = NyxIcons.Back,
                         contentDescription = "Kembali",
                         tint = palette.textPrimary,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
 
-                // Centered iOS Avatar + Contact Name
+                // Centered Contact Name + subtle status
                 Column(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .widthIn(max = 200.dp),
+                        .widthIn(max = 220.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    val avatarColor = NyxFormatters.avatarColorFor(chat.chatJid)
-                    val hasAvatar = chat.avatarPath.isNotBlank() && File(chat.avatarPath).exists()
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(avatarColor.copy(alpha = 0.24f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (hasAvatar) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(File(chat.avatarPath))
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = chat.chatName,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Text(
-                                text = NyxFormatters.initialsFor(chat.chatName),
-                                color = avatarColor,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(3.dp))
                     Text(
                         text = chat.chatName.ifBlank { chat.chatJid.substringBefore("@") },
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.5.sp,
+                        fontSize = 16.sp,
+                        letterSpacing = (-0.2).sp,
                         color = palette.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Text(
+                        text = "Mode Hantu",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = palette.textMuted,
+                        maxLines = 1
+                    )
                 }
 
-                // Right Ghost Mode indicator (44dp balanced circle)
+                // Right circular Contact Avatar (40dp)
+                val avatarColor = NyxFormatters.avatarColorFor(chat.chatJid)
+                val hasAvatar = chat.avatarPath.isNotBlank() && File(chat.avatarPath).exists()
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .padding(end = 6.dp)
-                        .size(44.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
-                        .background(palette.accentSoft),
+                        .background(avatarColor.copy(alpha = 0.22f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = NyxIcons.Phantom,
-                        contentDescription = "Mode Hantu Aktif",
-                        tint = palette.accent,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    if (hasAvatar) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(File(chat.avatarPath))
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = chat.chatName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(
+                            text = NyxFormatters.initialsFor(chat.chatName),
+                            color = avatarColor,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp
+                        )
+                    }
                 }
             }
-            HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
+            HorizontalDivider(thickness = 0.5.dp, color = palette.divider.copy(alpha = 0.6f))
         }
 
         // Message Stream
@@ -242,7 +232,7 @@ fun ChatDetailScreen(
                         .weight(1f)
                         .clip(RoundedCornerShape(22.dp))
                         .background(palette.surface)
-                        .border(0.7.dp, palette.divider, RoundedCornerShape(22.dp))
+                        
                         .padding(start = 15.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -253,7 +243,7 @@ fun ChatDetailScreen(
                     ) {
                         if (draft.isEmpty()) {
                             Text(
-                                text = "Pesan",
+                                text = "Tulis pesan...",
                                 color = palette.textMuted,
                                 fontSize = 15.5.sp
                             )

@@ -11,9 +11,24 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.app.nyx.R
 import com.app.nyx.data.NyxThemeMode
+
+/**
+ * Bundled Inter font family (ported 1:1 from FRAMR v1.0.3) so typography stays crisp,
+ * proportional, and Apple SF Pro-like across every Android device & system font.
+ */
+val InterFontFamily = FontFamily(
+    Font(R.font.inter_regular, FontWeight.Normal),
+    Font(R.font.inter_medium, FontWeight.Medium),
+    Font(R.font.inter_semibold, FontWeight.SemiBold),
+    Font(R.font.inter_bold, FontWeight.Bold),
+    Font(R.font.inter_extrabold, FontWeight.ExtraBold)
+)
 
 @Immutable
 data class NyxPalette(
@@ -44,83 +59,139 @@ val IosDarkPalette = NyxPalette(
     background = Color(0xFF000000),
     surface = Color(0xFF1C1C1E),
     surfaceElevated = Color(0xFF2C2C2E),
-    divider = Color(0xFF38383A),
-    textPrimary = Color(0xFFFFFFFF),
+    divider = Color(0xFF2C2C2E),
+    textPrimary = Color(0xFFF5F5F7),
     textSecondary = Color(0xFFAEAEB2),
     textMuted = Color(0xFF8E8E93),
     accent = Color(0xFF0A84FF),
-    accentSoft = Color(0x260A84FF),
+    accentSoft = Color(0x220A84FF),
     danger = Color(0xFFFF453A),
-    dangerSoft = Color(0x24FF453A),
+    dangerSoft = Color(0x20FF453A),
     success = Color(0xFF30D158),
-    successSoft = Color(0x2430D158),
+    successSoft = Color(0x2030D158),
     warning = Color(0xFFFFD60A),
-    bubbleIncoming = Color(0xFF262629),
+    bubbleIncoming = Color(0xFF1C1C1E),
     bubbleOutgoing = Color(0xFF0A84FF),
-    bubbleDeletedBg = Color(0x24FF453A),
-    bubbleDeletedBorder = Color(0x66FF453A)
+    bubbleDeletedBg = Color(0x20FF453A),
+    bubbleDeletedBorder = Color(0x52FF453A)
 )
 
-/** Obsidian Night (Optional Deep Indigo Dark) */
-val ObsidianPalette = IosDarkPalette.copy(
-    background = Color(0xFF0B0D17),
-    surface = Color(0xFF151929),
-    surfaceElevated = Color(0xFF1F2438),
-    divider = Color(0xFF2A314A),
-    accent = Color(0xFF5E5CE6),
-    accentSoft = Color(0x285E5CE6),
-    bubbleIncoming = Color(0xFF1E2338),
-    bubbleOutgoing = Color(0xFF5E5CE6)
-)
-
-/** Authentic iOS Light (#F2F2F7 grouped background + #FFFFFF cards + #007AFF iOS Blue) */
+/** Authentic iOS Light (Clean #FFFFFF / #F2F2F7 + iOS System Blue #007AFF) */
 val IosLightPalette = NyxPalette(
     isDark = false,
-    background = Color(0xFFF2F2F7),
+    background = Color(0xFFF6F6F8),
     surface = Color(0xFFFFFFFF),
-    surfaceElevated = Color(0xFFE5E5EA),
-    divider = Color(0xFFC6C6C8),
-    textPrimary = Color(0xFF000000),
-    textSecondary = Color(0xFF3C3C43).copy(alpha = 0.72f),
+    surfaceElevated = Color(0xFFECEEF2),
+    divider = Color(0xFFE2E2E7),
+    textPrimary = Color(0xFF111113),
+    textSecondary = Color(0xFF48484A),
     textMuted = Color(0xFF8E8E93),
     accent = Color(0xFF007AFF),
-    accentSoft = Color(0x1E007AFF),
+    accentSoft = Color(0x1A007AFF),
     danger = Color(0xFFFF3B30),
-    dangerSoft = Color(0x1AFF3B30),
+    dangerSoft = Color(0x16FF3B30),
     success = Color(0xFF34C759),
-    successSoft = Color(0x1A34C759),
+    successSoft = Color(0x1634C759),
     warning = Color(0xFFFF9500),
-    bubbleIncoming = Color(0xFFE9E9EB),
+    bubbleIncoming = Color(0xFFFFFFFF),
     bubbleOutgoing = Color(0xFF007AFF),
-    bubbleDeletedBg = Color(0x18FF3B30),
-    bubbleDeletedBorder = Color(0x55FF3B30)
+    bubbleDeletedBg = Color(0x16FF3B30),
+    bubbleDeletedBorder = Color(0x48FF3B30)
 )
 
 val LocalNyxPalette = staticCompositionLocalOf { IosDarkPalette }
 
 private val NyxTypography = Typography(
-    displaySmall = TextStyle(fontWeight = FontWeight.Bold, fontSize = 34.sp, letterSpacing = (-0.8).sp),
-    headlineSmall = TextStyle(fontWeight = FontWeight.Bold, fontSize = 22.sp, letterSpacing = (-0.4).sp),
-    titleLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 18.sp, letterSpacing = (-0.2).sp),
-    titleMedium = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 16.sp, letterSpacing = (-0.1).sp),
-    bodyLarge = TextStyle(fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 22.sp),
-    bodyMedium = TextStyle(fontWeight = FontWeight.Normal, fontSize = 14.5.sp, lineHeight = 20.sp),
-    labelMedium = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 12.sp),
-    labelSmall = TextStyle(fontWeight = FontWeight.Medium, fontSize = 11.sp)
+    displayLarge = TextStyle(
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 34.sp,
+        lineHeight = 40.sp,
+        letterSpacing = (-0.9).sp
+    ),
+    displaySmall = TextStyle(
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 32.sp,
+        lineHeight = 36.sp,
+        letterSpacing = (-0.8).sp
+    ),
+    headlineSmall = TextStyle(
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 22.sp,
+        lineHeight = 27.sp,
+        letterSpacing = (-0.4).sp
+    ),
+    titleLarge = TextStyle(
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 18.sp,
+        lineHeight = 23.sp,
+        letterSpacing = (-0.25).sp
+    ),
+    titleMedium = TextStyle(
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 16.sp,
+        lineHeight = 21.sp,
+        letterSpacing = (-0.15).sp
+    ),
+    bodyLarge = TextStyle(
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 15.5.sp,
+        lineHeight = 21.sp,
+        letterSpacing = (-0.1).sp
+    ),
+    bodyMedium = TextStyle(
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 14.sp,
+        lineHeight = 19.sp,
+        letterSpacing = (-0.05).sp
+    ),
+    bodySmall = TextStyle(
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.sp,
+        lineHeight = 16.sp
+    ),
+    labelLarge = TextStyle(
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 13.sp,
+        lineHeight = 16.sp,
+        letterSpacing = (-0.1).sp
+    ),
+    labelMedium = TextStyle(
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 11.5.sp,
+        lineHeight = 14.sp,
+        letterSpacing = 0.4.sp
+    ),
+    labelSmall = TextStyle(
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 10.5.sp,
+        lineHeight = 12.sp
+    )
 )
 
 @Composable
 fun NyxTheme(
-    themeMode: NyxThemeMode,
+    themeMode: NyxThemeMode = NyxThemeMode.SYSTEM,
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
-    val palette = when (themeMode) {
-        NyxThemeMode.SYSTEM -> if (systemDark) IosDarkPalette else IosLightPalette
-        NyxThemeMode.DARK -> IosDarkPalette
-        NyxThemeMode.OLED -> ObsidianPalette
-        NyxThemeMode.LIGHT -> IosLightPalette
+    // Strictly iOS Light & iOS Dark (no extra Android theme bloat)
+    val isDark = when (themeMode) {
+        NyxThemeMode.LIGHT -> false
+        NyxThemeMode.DARK, NyxThemeMode.OLED -> true
+        NyxThemeMode.SYSTEM -> systemDark
     }
+    val palette = if (isDark) IosDarkPalette else IosLightPalette
 
     val colorScheme = if (palette.isDark) {
         darkColorScheme(

@@ -38,8 +38,10 @@ import com.app.nyx.data.EngineStatus
 import com.app.nyx.data.NyxEngineClient
 import com.app.nyx.data.NyxLocalStore
 import com.app.nyx.data.NyxPreferences
+import com.app.nyx.data.NyxAutoVault
 import com.app.nyx.data.NyxVaultFallback
 import com.app.nyx.data.NyxTab
+import com.app.nyx.data.NyxThemeMode
 import com.app.nyx.data.WaChatSummary
 import com.app.nyx.data.WaMessage
 import com.app.nyx.service.NyxEngineService
@@ -149,7 +151,6 @@ private fun NyxRoot(
     checkListenerEnabled: () -> Boolean,
     onSetEngineRunning: (Boolean) -> Unit
 ) {
-    var themeMode by remember { mutableStateOf(prefs.themeMode) }
     var shieldEnabled by remember { mutableStateOf(prefs.shieldEnabled) }
     var lockEnabled by remember { mutableStateOf(prefs.lockEnabled) }
     var isLocked by remember { mutableStateOf(prefs.lockEnabled && prefs.hasPin()) }
@@ -199,11 +200,24 @@ private fun NyxRoot(
         }
     }
 
-    // Live polling loop while foregrounded
+    // Auto-restore from /Documents/NYX/ if freshly installed/reset, then live poll + auto-sync
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var tick = 0
+            if (NyxAutoVault.autoRestoreIfNeeded(context)) {
+                if (shieldEnabled) {
+                    onSetEngineRunning(false)
+                    delay(350L)
+                    onSetEngineRunning(true)
+                    delay(500L)
+                }
+            }
             while (isActive) {
                 refreshAll()
+                if (tick % 4 == 1) {
+                    NyxAutoVault.autoSyncToExternal(context)
+                }
+                tick++
                 delay(2_500L)
             }
         }
@@ -236,7 +250,7 @@ private fun NyxRoot(
         }
     }
 
-    NyxTheme(themeMode = themeMode) {
+    NyxTheme(themeMode = NyxThemeMode.SYSTEM) {
         val backdrop = rememberLayerBackdrop {
             drawRect(Color.Transparent)
             drawContent()
@@ -280,7 +294,6 @@ private fun NyxRoot(
                     NyxTab.SETTINGS -> SettingsScreen(
                         status = engineStatus,
                         shieldEnabled = shieldEnabled,
-                        themeMode = themeMode,
                         lockEnabled = lockEnabled,
                         hasPin = prefs.hasPin(),
                         onToggleShield = { enable ->
@@ -288,10 +301,6 @@ private fun NyxRoot(
                             prefs.shieldEnabled = enable
                             onSetEngineRunning(enable)
                             if (!enable) engineStatus = engineStatus.copy(connected = false, engineReachable = false)
-                        },
-                        onSelectTheme = { mode ->
-                            themeMode = mode
-                            prefs.themeMode = mode
                         },
                         onToggleLock = { enable, pin ->
                             if (!pin.isNullOrBlank()) prefs.setPin(pin)
@@ -312,13 +321,14 @@ private fun NyxRoot(
                                 refreshAll()
                             }
                         },
-                        onBackupRestored = {
+                        onStorageGranted = {
                             scope.launch {
-                                if (shieldEnabled) {
+                                delay(1200L)
+                                if (NyxAutoVault.autoRestoreIfNeeded(context) && shieldEnabled) {
                                     onSetEngineRunning(false)
                                     delay(350L)
                                     onSetEngineRunning(true)
-                                    delay(600L)
+                                    delay(500L)
                                 }
                                 refreshAll()
                             }
