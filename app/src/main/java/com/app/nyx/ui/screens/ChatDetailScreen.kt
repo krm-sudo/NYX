@@ -482,7 +482,7 @@ fun ChatDetailScreen(
                             }
                             IosContextActionRow(
                                 label = "Info Pesan",
-                                icon = NyxIcons.Shield,
+                                icon = NyxIcons.ShieldCheck,
                                 onClick = {
                                     val tags = buildList {
                                         if (menuMsg.isViewOnce) add("Sekali Lihat")
