@@ -75,7 +75,7 @@ class MainActivity : FragmentActivity() {
         localStore = NyxLocalStore.getInstance(this)
 
         requestNotificationPermissionIfNeeded()
-        NyxEngineService.start(this)
+        if (prefs.shieldEnabled) NyxEngineService.start(this)
 
         setContent {
             NyxRoot(
@@ -83,7 +83,10 @@ class MainActivity : FragmentActivity() {
                 client = engineClient,
                 localStore = localStore,
                 onPromptBiometric = { onSuccess -> launchBiometricPrompt(onSuccess) },
-                checkListenerEnabled = { NyxNotificationListener.isEnabled(this) }
+                checkListenerEnabled = { NyxNotificationListener.isEnabled(this) },
+                onSetEngineRunning = { run ->
+                    if (run) NyxEngineService.start(this) else NyxEngineService.stop(this)
+                }
             )
         }
     }
@@ -140,9 +143,11 @@ private fun NyxRoot(
     client: NyxEngineClient,
     localStore: NyxLocalStore,
     onPromptBiometric: (onSuccess: () -> Unit) -> Unit,
-    checkListenerEnabled: () -> Boolean
+    checkListenerEnabled: () -> Boolean,
+    onSetEngineRunning: (Boolean) -> Unit
 ) {
     var themeMode by remember { mutableStateOf(prefs.themeMode) }
+    var shieldEnabled by remember { mutableStateOf(prefs.shieldEnabled) }
     var lockEnabled by remember { mutableStateOf(prefs.lockEnabled) }
     var isLocked by remember { mutableStateOf(prefs.lockEnabled && prefs.hasPin()) }
     var selectedTab by remember { mutableStateOf(NyxTab.CHATS) }
@@ -228,7 +233,14 @@ private fun NyxRoot(
                 when (selectedTab) {
                     NyxTab.CHATS -> ChatListScreen(
                         status = engineStatus,
+                        shieldEnabled = shieldEnabled,
                         chats = chats,
+                        onToggleShield = { enable ->
+                            shieldEnabled = enable
+                            prefs.shieldEnabled = enable
+                            onSetEngineRunning(enable)
+                            if (!enable) engineStatus = EngineStatus()
+                        },
                         onOpenChat = { activeChat = it },
                         onOpenPairing = { showPairing = true },
                         onOpenSettings = { showSettings = true },
@@ -276,7 +288,15 @@ private fun NyxRoot(
                         chat = chat,
                         messages = activeChatMessages,
                         onBack = { activeChat = null },
-                        onPreviewMedia = { previewMedia = it }
+                        onPreviewMedia = { previewMedia = it },
+                        onSendMessage = { text ->
+                            val res = client.sendMessage(chat.chatJid, text)
+                            if (res.isSuccess) {
+                                activeChatMessages = client.getMessages(chat.chatJid)
+                                chats = client.getChats()
+                            }
+                            res
+                        }
                     )
                 }
             }
@@ -323,7 +343,14 @@ private fun NyxRoot(
             if (showSettings) {
                 SettingsSheet(
                     status = engineStatus,
+                    shieldEnabled = shieldEnabled,
                     themeMode = themeMode,
+                    onToggleShield = { enable ->
+                        shieldEnabled = enable
+                        prefs.shieldEnabled = enable
+                        onSetEngineRunning(enable)
+                        if (!enable) engineStatus = EngineStatus()
+                    },
                     lockEnabled = lockEnabled,
                     hasPin = prefs.hasPin(),
                     listenerEnabled = listenerEnabled,

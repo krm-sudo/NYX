@@ -189,4 +189,12 @@ class NyxEngineService : Service() {
             }
         }
     }
+
+        fun stop(context: Context) {
+            val intent = Intent(context, NyxEngineService::class.java).apply {
+                action = ACTION_STOP
+            }
+            runCatching { context.startService(intent) }
+        }
+
 }

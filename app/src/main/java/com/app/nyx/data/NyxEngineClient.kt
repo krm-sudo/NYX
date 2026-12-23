@@ -85,6 +85,28 @@ class NyxEngineClient(private val token: String) {
         }
     }
 
+
+    suspend fun sendMessage(chatJid: String, text: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = JSONObject()
+                .put("chatJid", chatJid)
+                .put("text", text)
+                .toString()
+            val req = Request.Builder()
+                .url("$baseUrl/send")
+                .header("X-Nyx-Token", token)
+                .post(payload.toRequestBody(JSON_MEDIA))
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val raw = resp.body?.string().orEmpty()
+                    val err = runCatching { JSONObject(raw).optString("error") }.getOrNull()
+                    error(err.takeIf { !it.isNullOrBlank() } ?: "Gagal mengirim (HTTP ${resp.code})")
+                }
+            }
+        }
+    }
+
     suspend fun logout(): Boolean = withContext(Dispatchers.IO) {
         try {
             val req = Request.Builder()
@@ -133,7 +155,8 @@ class NyxEngineClient(private val token: String) {
                                 lastTimestamp = o.optLong("lastTimestamp"),
                                 totalCount = o.optInt("totalCount"),
                                 deletedCount = o.optInt("deletedCount"),
-                                viewOnceCount = o.optInt("viewOnceCount")
+                                viewOnceCount = o.optInt("viewOnceCount"),
+                                avatarPath = o.optString("avatarPath", "")
                             )
                         )
                     }

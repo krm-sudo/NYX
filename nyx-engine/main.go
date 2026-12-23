@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
+	"io"
 	"database/sql"
 	"encoding/json"
 	"flag"
@@ -17,7 +20,9 @@ import (
 	"time"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waCompanionReg"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -29,7 +34,10 @@ import (
 type Engine struct {
 	mu          sync.RWMutex
 	dataDir     string
-	mediaDir    string
+	mediaDir      string
+	avatarDir     string
+	avatarMu      sync.Mutex
+	avatarChecked map[string]time.Time
 	token       string
 	db          *sql.DB
 	container   *sqlstore.Container
@@ -64,6 +72,7 @@ type ChatSummary struct {
 	TotalCount    int    `json:"totalCount"`
 	DeletedCount  int    `json:"deletedCount"`
 	ViewOnceCount int    `json:"viewOnceCount"`
+	AvatarPath    string `json:"avatarPath"`
 }
 
 func configureAndroidDNS(dnsList string) {
@@ -128,12 +137,16 @@ func main() {
 		os.Exit(1)
 	}
 	mediaDir := filepath.Join(*dataDir, "media")
+	avatarDir := filepath.Join(*dataDir, "avatars")
 	_ = os.MkdirAll(mediaDir, 0o700)
+	_ = os.MkdirAll(avatarDir, 0o700)
 
 	eng := &Engine{
-		dataDir:  *dataDir,
-		mediaDir: mediaDir,
-		token:    *token,
+		dataDir:       *dataDir,
+		mediaDir:      mediaDir,
+		avatarDir:     avatarDir,
+		token:         *token,
+		avatarChecked: make(map[string]time.Time),
 	}
 
 	if err := eng.initVaultDB(); err != nil {
@@ -155,6 +168,7 @@ func main() {
 	mux.HandleFunc("/viewonce", eng.auth(eng.handleViewOnce))
 	mux.HandleFunc("/search", eng.auth(eng.handleSearch))
 	mux.HandleFunc("/clear", eng.auth(eng.handleClear))
+	mux.HandleFunc("/send", eng.auth(eng.handleSend))
 
 	addr := fmt.Sprintf("127.0.0.1:%d", *port)
 	srv := &http.Server{
@@ -221,6 +235,9 @@ func (e *Engine) initVaultDB() error {
 }
 
 func (e *Engine) initWhatsApp() error {
+	// Identify as Android companion so WhatsApp delivers View-Once media payloads (post-Nov 2026 protocol)
+	store.SetOSInfo("Android", [3]uint32{14, 0, 0})
+	store.DeviceProps.PlatformType = waCompanionReg.DeviceProps_ANDROID_PHONE.Enum()
 	ctx := context.Background()
 	waDB := filepath.Join(e.dataDir, "nyx_wa_session.db")
 	dsn := fmt.Sprintf("file:%s?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)", waDB)
@@ -354,6 +371,9 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 	}
 
 	rawMsg, isViewOnce := unwrapMessage(evt.Message)
+	if evt.IsViewOnce || evt.IsViewOnceV2 || evt.IsViewOnceV2Extension {
+		isViewOnce = true
+	}
 	if rawMsg == nil {
 		return
 	}
@@ -463,8 +483,10 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0, 0, ?)
 	`, msgID, chatJID, chatName, senderJID, senderName, boolToInt(info.IsFromMe), text, mediaType, mimeType, boolToInt(isViewOnce), tsMs)
 
+	go e.ensureAvatarAsync(chatJID)
+
 	// Pre-decrypt & save media IMMEDIATELY (especially View-Once & incoming photos/videos/audio)
-	if downloadable != nil && (isViewOnce || mediaType == "image" || mediaType == "video" || mediaType == "audio") {
+	if downloadable != nil && (isViewOnce || mediaType == "image" || mediaType == "video" || mediaType == "audio" || mediaType == "sticker") {
 		go e.preDecryptAndSave(msgID, mediaType, mimeType, downloadable)
 	}
 }
@@ -619,7 +641,7 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	code, err := cli.PairPhone(ctx, phone, true, whatsmeow.PairClientChrome, "Chrome (Linux)")
+	code, err := cli.PairPhone(ctx, phone, true, whatsmeow.PairClientAndroid, "Android (NYX)")
 	if err != nil {
 		e.setError(err.Error())
 		w.WriteHeader(http.StatusInternalServerError)
@@ -686,6 +708,12 @@ func (e *Engine) handleChats(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var c ChatSummary
 		if err := rows.Scan(&c.ChatJID, &c.ChatName, &c.LastText, &c.LastMediaType, &c.LastTimestamp, &c.TotalCount, &c.DeletedCount, &c.ViewOnceCount); err == nil {
+			av := e.avatarFilePath(c.ChatJID)
+			if fi, err := os.Stat(av); err == nil && fi.Size() > 100 {
+				c.AvatarPath = av
+			} else {
+				go e.ensureAvatarAsync(c.ChatJID)
+			}
 			out = append(out, c)
 		}
 	}
@@ -794,4 +822,127 @@ func (e *Engine) handleClear(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+}
+
+
+func (e *Engine) handleSend(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		ChatJID string `json:"chatJid"`
+		Text    string `json:"text"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid json"})
+		return
+	}
+	msgText := strings.TrimSpace(body.Text)
+	if body.ChatJID == "" || msgText == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "chatJid dan text wajib diisi"})
+		return
+	}
+
+	e.mu.RLock()
+	cli := e.client
+	e.mu.RUnlock()
+	if cli == nil || !cli.IsLoggedIn() {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "WhatsApp belum terhubung"})
+		return
+	}
+
+	targetJID, err := types.ParseJID(body.ChatJID)
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "JID tidak valid"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	resp, err := cli.SendMessage(ctx, targetJID, &waE2E.Message{
+		Conversation: &msgText,
+	})
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal mengirim pesan: " + err.Error()})
+		return
+	}
+
+	nowMs := resp.Timestamp.UnixMilli()
+	if nowMs == 0 {
+		nowMs = time.Now().UnixMilli()
+	}
+	selfJID := ""
+	if cli.Store != nil && cli.Store.ID != nil {
+		selfJID = cli.Store.ID.ToNonAD().String()
+	}
+	chatName := e.resolveChatName(targetJID.ToNonAD(), targetJID.ToNonAD(), "", true)
+	_, _ = e.db.Exec(`
+		INSERT OR IGNORE INTO messages
+		(id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp)
+		VALUES (?, ?, ?, ?, 'Saya', 1, ?, '', '', '', 0, 0, 0, ?)
+	`, resp.ID, targetJID.ToNonAD().String(), chatName, selfJID, msgText, nowMs)
+
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": resp.ID})
+}
+
+
+func (e *Engine) avatarFilePath(chatJID string) string {
+	sum := sha1.Sum([]byte(chatJID))
+	return filepath.Join(e.avatarDir, hex.EncodeToString(sum[:])+".jpg")
+}
+
+func (e *Engine) ensureAvatarAsync(chatJID string) {
+	if chatJID == "" {
+		return
+	}
+	e.avatarMu.Lock()
+	if last, ok := e.avatarChecked[chatJID]; ok && time.Since(last) < 6*time.Hour {
+		e.avatarMu.Unlock()
+		return
+	}
+	e.avatarChecked[chatJID] = time.Now()
+	e.avatarMu.Unlock()
+
+	e.mu.RLock()
+	cli := e.client
+	e.mu.RUnlock()
+	if cli == nil || !cli.IsLoggedIn() {
+		return
+	}
+	jid, err := types.ParseJID(chatJID)
+	if err != nil {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	info, err := cli.GetProfilePictureInfo(ctx, jid, &whatsmeow.GetProfilePictureParams{Preview: true})
+	if err != nil || info == nil || info.URL == "" {
+		return
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, info.URL, nil)
+	if err != nil {
+		return
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+	if err != nil || len(data) < 100 {
+		return
+	}
+	dest := e.avatarFilePath(chatJID)
+	_ = os.WriteFile(dest, data, 0o600)
 }

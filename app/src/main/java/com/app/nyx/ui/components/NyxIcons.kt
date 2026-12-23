@@ -466,4 +466,21 @@ object NyxIcons {
             }
         }
     }
+
+    val ArrowUp: ImageVector by lazy {
+        strokeIcon("ArrowUp") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.3f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(12f, 19.2f)
+                lineTo(12f, 5.2f)
+                moveTo(6.5f, 10.5f)
+                lineTo(12f, 5.0f)
+                lineTo(17.5f, 10.5f)
+            }
+        }
+    }
 }

@@ -25,6 +25,12 @@ class NyxPreferences(context: Context) {
             prefs.edit().putString(KEY_THEME_MODE, value.id).apply()
         }
 
+    var shieldEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SHIELD_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_SHIELD_ENABLED, value).apply()
+        }
+
     var lockEnabled: Boolean
         get() = prefs.getBoolean(KEY_LOCK_ENABLED, false)
         set(value) {
@@ -74,6 +80,7 @@ class NyxPreferences(context: Context) {
         private const val PREFS_NAME = "nyx_prefs_v1"
         private const val KEY_ENGINE_TOKEN = "engine_token"
         private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_SHIELD_ENABLED = "shield_enabled"
         private const val KEY_LOCK_ENABLED = "lock_enabled"
         private const val KEY_BIOMETRIC_ENABLED = "biometric_enabled"
         private const val KEY_PIN_HASH = "pin_hash"

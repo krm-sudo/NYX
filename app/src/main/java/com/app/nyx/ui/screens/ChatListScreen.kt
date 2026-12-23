@@ -27,6 +27,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import java.io.File
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,7 +50,9 @@ import com.app.nyx.ui.theme.LocalNyxPalette
 @Composable
 fun ChatListScreen(
     status: EngineStatus,
+    shieldEnabled: Boolean,
     chats: List<WaChatSummary>,
+    onToggleShield: (Boolean) -> Unit,
     onOpenChat: (WaChatSummary) -> Unit,
     onOpenPairing: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -73,13 +80,15 @@ fun ChatListScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Compact iOS Status Pill
+                    // Compact iOS Status & Quick Power Pill
                     val dotColor = when {
+                        !shieldEnabled -> palette.textMuted
                         status.loggedIn && status.connected -> palette.success
                         status.loggedIn -> palette.warning
                         else -> palette.accent
                     }
                     val statusLabel = when {
+                        !shieldEnabled -> "Nonaktif (Hemat Baterai)"
                         status.loggedIn && status.connected -> "Aktif"
                         status.loggedIn -> "Menghubungkan..."
                         else -> "Tautkan WA"
@@ -88,7 +97,15 @@ fun ChatListScreen(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(palette.surface)
-                            .bouncyClickable(onClick = onOpenPairing)
+                            .bouncyClickable {
+                                if (!shieldEnabled) {
+                                    onToggleShield(true)
+                                } else if (!status.loggedIn) {
+                                    onOpenPairing()
+                                } else {
+                                    onToggleShield(false)
+                                }
+                            }
                             .padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -283,19 +300,33 @@ private fun IosMessageRow(
                 .padding(horizontal = 18.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val ctx = LocalContext.current
+            val hasAvatar = chat.avatarPath.isNotBlank() && File(chat.avatarPath).exists()
             Box(
                 modifier = Modifier
-                    .size(52.dp)
+                    .size(50.dp)
                     .clip(CircleShape)
                     .background(avatarColor.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = NyxFormatters.initialsFor(chat.chatName),
-                    color = avatarColor,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp
-                )
+                if (hasAvatar) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(ctx)
+                            .data(File(chat.avatarPath))
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = chat.chatName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Text(
+                        text = NyxFormatters.initialsFor(chat.chatName),
+                        color = avatarColor,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 17.sp
+                    )
+                }
             }
 
             Spacer(Modifier.width(12.dp))

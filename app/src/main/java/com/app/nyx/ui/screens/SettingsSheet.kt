@@ -54,16 +54,18 @@ import com.app.nyx.ui.components.bouncyClickable
 import com.app.nyx.ui.theme.LocalNyxPalette
 
 /**
- * Authentic Apple iOS Settings inset grouped sheet.
+ * Authentic Apple iOS Settings inset grouped sheet with NYX Shield ON/OFF battery switch.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsSheet(
     status: EngineStatus,
+    shieldEnabled: Boolean,
     themeMode: NyxThemeMode,
     lockEnabled: Boolean,
     hasPin: Boolean,
     listenerEnabled: Boolean,
+    onToggleShield: (Boolean) -> Unit,
     onSelectTheme: (NyxThemeMode) -> Unit,
     onToggleLock: (Boolean, String?) -> Unit,
     onOpenPairing: () -> Unit,
@@ -121,6 +123,37 @@ fun SettingsSheet(
 
             IosSectionHeader("KONEKSI WHATSAPP")
             IosGroupedSection {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IosIconBadge(NyxIcons.Phantom, Color(0xFF0B0D17))
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "NYX Shield (ON / OFF)",
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textPrimary
+                        )
+                        Text(
+                            text = if (shieldEnabled) "Aktif di latar belakang" else "Nonaktif • 0% pemakaian baterai",
+                            fontSize = 12.sp,
+                            color = palette.textMuted
+                        )
+                    }
+                    Switch(
+                        checked = shieldEnabled,
+                        onCheckedChange = onToggleShield,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = palette.success
+                        )
+                    )
+                }
+                IosRowDivider()
                 IosSettingsRow(
                     icon = NyxIcons.LinkPair,
                     iconBg = Color(0xFF30D158),
@@ -312,7 +345,7 @@ fun SettingsSheet(
             Spacer(Modifier.height(14.dp))
 
             Text(
-                text = "NYX v1.0.2 • Standalone Local Shield",
+                text = "NYX v1.0.3 • Standalone Local Shield",
                 fontSize = 12.sp,
                 color = palette.textMuted,
                 modifier = Modifier.align(Alignment.CenterHorizontally)

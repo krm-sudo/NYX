@@ -33,7 +33,8 @@ data class WaChatSummary(
     val lastTimestamp: Long,
     val totalCount: Int,
     val deletedCount: Int,
-    val viewOnceCount: Int
+    val viewOnceCount: Int,
+    val avatarPath: String = ""
 )
 
 @Immutable

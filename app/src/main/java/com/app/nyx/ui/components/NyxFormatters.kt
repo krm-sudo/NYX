@@ -52,11 +52,14 @@ object NyxFormatters {
     }
 
     fun initialsFor(name: String): String {
-        val parts = name.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        val cleanWords = name.trim()
+            .split(Regex("\\s+"))
+            .map { word -> word.filter { it.isLetterOrDigit() } }
+            .filter { it.isNotEmpty() }
         return when {
-            parts.isEmpty() -> "?"
-            parts.size == 1 -> parts[0].take(2).uppercase()
-            else -> "${parts[0].first()}${parts[1].first()}".uppercase()
+            cleanWords.isEmpty() -> "?"
+            cleanWords.size == 1 -> cleanWords[0].take(2).uppercase()
+            else -> "${cleanWords[0].first()}${cleanWords[1].first()}".uppercase()
         }
     }
 

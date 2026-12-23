@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,17 +25,26 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,18 +61,29 @@ import com.app.nyx.ui.theme.LocalNyxPalette
 import kotlinx.coroutines.launch
 import java.io.File
 
+/**
+ * Authentic Apple Messages (iOS 26) conversation screen:
+ * - Centered iOS contact header with avatar stacked above name & classic iOS blue back chevron
+ * - Authentic iMessage bubbles (#0A84FF outgoing, #262629 incoming) with clean regular typography
+ * - Decrypted View-Once preview + 1-tap Save + Anti-Delete badge
+ * - Authentic iMessage pill composer with circular iOS blue up-arrow send button
+ */
 @Composable
 fun ChatDetailScreen(
     chat: WaChatSummary,
     messages: List<WaMessage>,
     onBack: () -> Unit,
     onPreviewMedia: (WaMessage) -> Unit,
+    onSendMessage: suspend (String) -> Result<Unit>,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalNyxPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+
+    var draft by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
@@ -74,78 +95,121 @@ fun ChatDetailScreen(
         modifier = modifier
             .fillMaxSize()
             .background(palette.background)
+            .imePadding()
     ) {
-        // Top Header
-        Row(
+        // Authentic Centered Apple Messages Header
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(palette.surface)
+                .background(palette.surface.copy(alpha = 0.94f))
                 .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .bouncyClickable(onClick = onBack),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp)
             ) {
-                Icon(
-                    imageVector = NyxIcons.Back,
-                    contentDescription = "Kembali",
-                    tint = palette.textPrimary,
-                    modifier = Modifier.size(22.dp)
-                )
+                // Left iOS Back Button
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .clip(CircleShape)
+                        .bouncyClickable(onClick = onBack)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = NyxIcons.Back,
+                        contentDescription = "Kembali",
+                        tint = palette.accent,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "Pesan",
+                        color = palette.accent,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Normal
+                    )
+                }
+
+                // Centered iOS Avatar + Contact Name
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .widthIn(max = 200.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    val avatarColor = NyxFormatters.avatarColorFor(chat.chatJid)
+                    val hasAvatar = chat.avatarPath.isNotBlank() && File(chat.avatarPath).exists()
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(avatarColor.copy(alpha = 0.24f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (hasAvatar) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(File(chat.avatarPath))
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = chat.chatName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(
+                                text = NyxFormatters.initialsFor(chat.chatName),
+                                color = avatarColor,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = chat.chatName.ifBlank { chat.chatJid.substringBefore("@") },
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.5.sp,
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Right subtle Ghost indicator icon
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 10.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(palette.accentSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = NyxIcons.Phantom,
+                        contentDescription = "Mode Hantu Aktif",
+                        tint = palette.accent,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
             }
-
-            Spacer(Modifier.width(6.dp))
-
-            val avatarColor = NyxFormatters.avatarColorFor(chat.chatJid)
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(avatarColor.copy(alpha = 0.22f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = NyxFormatters.initialsFor(chat.chatName),
-                    color = avatarColor,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
-                )
-            }
-
-            Spacer(Modifier.width(10.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = chat.chatName.ifBlank { chat.chatJid.substringBefore("@") },
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 16.sp,
-                    color = palette.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Mode Hantu • Tanpa centang biru",
-                    fontSize = 11.5.sp,
-                    color = palette.accent
-                )
-            }
+            HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
         }
 
+        // Message Stream
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             items(messages, key = { it.id }) { msg ->
-                MessageBubble(
+                IosMessageBubble(
                     msg = msg,
                     onPreviewMedia = { onPreviewMedia(msg) },
                     onDownloadMedia = {
@@ -162,35 +226,106 @@ fun ChatDetailScreen(
             }
         }
 
-        // Bottom Ghost Indicator Bar (Read-Only)
-        Box(
+        // Authentic Apple Messages iMessage Pill Input Bar
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(palette.surface)
+                .background(palette.background)
                 .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 12.dp),
-            contentAlignment = Alignment.Center
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = NyxIcons.Phantom,
-                    contentDescription = null,
-                    tint = palette.textMuted,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "Tampilan baca-saja • Pengirim tidak tahu pesan ini dibuka",
-                    fontSize = 12.sp,
-                    color = palette.textMuted
-                )
+            HorizontalDivider(thickness = 0.5.dp, color = palette.divider.copy(alpha = 0.5f))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(palette.surface)
+                        .border(0.7.dp, palette.divider, RoundedCornerShape(22.dp))
+                        .padding(start = 15.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(vertical = 4.dp)
+                    ) {
+                        if (draft.isEmpty()) {
+                            Text(
+                                text = "Pesan",
+                                color = palette.textMuted,
+                                fontSize = 15.5.sp
+                            )
+                        }
+                        BasicTextField(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            maxLines = 4,
+                            textStyle = TextStyle(
+                                color = palette.textPrimary,
+                                fontSize = 15.5.sp,
+                                lineHeight = 20.sp
+                            ),
+                            cursorBrush = SolidColor(palette.accent),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    Spacer(Modifier.width(6.dp))
+
+                    val canSend = draft.trim().isNotEmpty() && !sending
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(if (canSend) palette.accent else palette.surfaceElevated)
+                            .bouncyClickable(scaleDown = 0.88f) {
+                                if (!canSend) return@bouncyClickable
+                                val textToSend = draft.trim()
+                                draft = ""
+                                sending = true
+                                scope.launch {
+                                    val res = onSendMessage(textToSend)
+                                    sending = false
+                                    res.onFailure { err ->
+                                        draft = textToSend
+                                        Toast.makeText(
+                                            context,
+                                            err.message ?: "Gagal mengirim pesan",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (sending) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White
+                            )
+                        } else {
+                            Icon(
+                                imageVector = NyxIcons.ArrowUp,
+                                contentDescription = "Kirim",
+                                tint = if (canSend) Color.White else palette.textMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun MessageBubble(
+private fun IosMessageBubble(
     msg: WaMessage,
     onPreviewMedia: () -> Unit,
     onDownloadMedia: () -> Unit
@@ -205,26 +340,40 @@ private fun MessageBubble(
         else -> palette.bubbleIncoming
     }
     val textColor = if (alignEnd && !msg.isDeleted) Color.White else palette.textPrimary
-    val metaColor = if (alignEnd && !msg.isDeleted) Color.White.copy(alpha = 0.72f) else palette.textMuted
+    val metaColor = if (alignEnd && !msg.isDeleted) Color.White.copy(alpha = 0.68f) else palette.textMuted
 
     val shape = RoundedCornerShape(
-        topStart = 20.dp,
-        topEnd = 20.dp,
-        bottomStart = if (alignEnd) 20.dp else 6.dp,
-        bottomEnd = if (alignEnd) 6.dp else 20.dp
+        topStart = 18.dp,
+        topEnd = 18.dp,
+        bottomStart = if (alignEnd) 18.dp else 5.dp,
+        bottomEnd = if (alignEnd) 5.dp else 18.dp
     )
+
+    val hasMediaFile = msg.mediaPath.isNotBlank() && File(msg.mediaPath).exists()
+    val isVisualMedia = hasMediaFile &&
+        (msg.mediaType == "image" || msg.mediaType == "video" || msg.mediaType == "sticker")
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start
     ) {
+        if (!alignEnd && msg.senderName.isNotBlank() && msg.chatJid.endsWith("@g.us")) {
+            Text(
+                text = msg.senderName,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = palette.textMuted,
+                modifier = Modifier.padding(start = 10.dp, bottom = 2.dp)
+            )
+        }
+
         Column(
             modifier = Modifier
-                .widthIn(max = 300.dp)
+                .widthIn(max = 276.dp)
                 .clip(shape)
                 .background(bubbleBg)
                 .then(
-                    if (msg.isDeleted) Modifier.border(1.dp, palette.bubbleDeletedBorder, shape)
+                    if (msg.isDeleted) Modifier.border(0.8.dp, palette.bubbleDeletedBorder, shape)
                     else Modifier
                 )
                 .clickable {
@@ -232,37 +381,30 @@ private fun MessageBubble(
                         NyxFormatters.copyToClipboard(context, "Pesan NYX", msg.text, "Pesan disalin")
                     }
                 }
-                .padding(horizontal = 13.dp, vertical = 9.dp)
-        ) {
-            // Sender label for groups
-            if (!alignEnd && msg.senderName.isNotBlank() && msg.chatJid.endsWith("@g.us")) {
-                Text(
-                    text = msg.senderName,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = NyxFormatters.avatarColorFor(msg.senderJid),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                .padding(
+                    horizontal = if (isVisualMedia && msg.text.isBlank()) 4.dp else 12.dp,
+                    vertical = if (isVisualMedia && msg.text.isBlank()) 4.dp else 7.dp
                 )
-                Spacer(Modifier.height(2.dp))
-            }
-
-            // Badges row (View-Once / Deleted)
+        ) {
             if (msg.isViewOnce || msg.isDeleted) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(bottom = 6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.padding(
+                        start = if (isVisualMedia && msg.text.isBlank()) 6.dp else 0.dp,
+                        top = if (isVisualMedia && msg.text.isBlank()) 4.dp else 0.dp,
+                        bottom = 4.dp
+                    )
                 ) {
                     if (msg.isViewOnce) {
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(palette.accent.copy(alpha = if (alignEnd) 0.35f else 0.2f))
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                text = "1× Sekali Lihat • Terdekripsi",
-                                fontSize = 10.5.sp,
+                                text = "1× Sekali Lihat",
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (alignEnd) Color.White else palette.accent
                             )
@@ -273,11 +415,11 @@ private fun MessageBubble(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(palette.dangerSoft)
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                text = "Dihapus pengirim",
-                                fontSize = 10.5.sp,
+                                text = "Dihapus",
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = palette.danger
                             )
@@ -286,129 +428,127 @@ private fun MessageBubble(
                 }
             }
 
-            // Decrypted Media Preview + Instant Download Button
-            if (msg.mediaPath.isNotBlank() && File(msg.mediaPath).exists()) {
-                val isVisual = msg.mediaType == "image" || msg.mediaType == "video" || msg.mediaType == "sticker"
-                if (isVisual) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(190.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color.Black.copy(alpha = 0.25f))
-                            .clickable(onClick = onPreviewMedia)
-                    ) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(File(msg.mediaPath))
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = "Media tersimpan",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        if (msg.mediaType == "video") {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.55f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = NyxIcons.Play,
-                                    contentDescription = "Putar",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
+            if (isVisualMedia) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(196.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(Color.Black.copy(alpha = 0.2f))
+                        .clickable(onClick = onPreviewMedia)
+                ) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(File(msg.mediaPath))
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = "Media",
+                        contentScale = if (msg.mediaType == "sticker") ContentScale.Fit else ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    if (msg.mediaType == "video") {
                         Box(
                             modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(8.dp)
+                                .align(Alignment.Center)
+                                .size(40.dp)
                                 .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.65f))
-                                .bouncyClickable(onClick = onDownloadMedia)
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .background(Color.Black.copy(alpha = 0.55f)),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = NyxIcons.Download,
-                                    contentDescription = "Unduh",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "Simpan",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.Black.copy(alpha = 0.16f))
-                            .padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = NyxIcons.AudioWave,
-                            contentDescription = null,
-                            tint = textColor,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = NyxFormatters.mediaBadgeLabel(msg.mediaType, msg.isViewOnce),
-                            color = textColor,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(palette.accent)
-                                .bouncyClickable(onClick = onDownloadMedia)
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Text(
-                                text = "Unduh",
-                                color = Color.White,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold
+                            Icon(
+                                imageVector = NyxIcons.Play,
+                                contentDescription = "Putar",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.62f))
+                            .bouncyClickable(onClick = onDownloadMedia),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = NyxIcons.Download,
+                            contentDescription = "Simpan",
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
                 }
+                if (msg.text.isNotBlank()) Spacer(Modifier.height(6.dp))
+            } else if (hasMediaFile) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black.copy(alpha = 0.14f))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = NyxIcons.AudioWave,
+                        contentDescription = null,
+                        tint = textColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = NyxFormatters.mediaBadgeLabel(msg.mediaType, msg.isViewOnce),
+                        color = textColor,
+                        fontSize = 13.5.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(palette.accent)
+                            .bouncyClickable(onClick = onDownloadMedia),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = NyxIcons.Download,
+                            contentDescription = "Unduh",
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+                if (msg.text.isNotBlank()) Spacer(Modifier.height(4.dp))
             }
 
             if (msg.text.isNotBlank()) {
                 Text(
                     text = msg.text,
-                    fontSize = 15.sp,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Normal,
                     color = textColor,
-                    lineHeight = 20.sp
+                    lineHeight = 20.5.sp
+                )
+            } else if (!hasMediaFile && msg.mediaType.isNotBlank()) {
+                Text(
+                    text = NyxFormatters.mediaBadgeLabel(msg.mediaType, msg.isViewOnce),
+                    fontSize = 14.sp,
+                    color = metaColor
                 )
             }
 
-            Spacer(Modifier.height(3.dp))
-
             Text(
                 text = NyxFormatters.formatTimestamp(msg.timestamp),
-                fontSize = 10.5.sp,
+                fontSize = 10.sp,
                 color = metaColor,
-                modifier = Modifier.align(Alignment.End)
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .padding(
+                        top = 2.dp,
+                        end = if (isVisualMedia && msg.text.isBlank()) 6.dp else 0.dp
+                    )
             )
         }
     }
