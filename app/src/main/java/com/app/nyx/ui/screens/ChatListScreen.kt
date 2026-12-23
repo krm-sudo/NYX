@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -107,55 +108,39 @@ fun ChatListScreen(
                                     onToggleShield(false)
                                 }
                             }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                            .heightIn(min = 44.dp)
+                            .padding(horizontal = 15.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(8.dp)
+                                .size(9.dp)
                                 .clip(CircleShape)
                                 .background(dotColor)
                         )
-                        Spacer(Modifier.width(7.dp))
+                        Spacer(Modifier.width(8.dp))
                         Text(
                             text = statusLabel,
-                            fontSize = 13.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = palette.textPrimary
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(palette.surface)
-                                .bouncyClickable(onClick = onRefresh),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = NyxIcons.Refresh,
-                                contentDescription = "Segarkan",
-                                tint = palette.accent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(palette.surface)
-                                .bouncyClickable(onClick = onOpenSettings),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = NyxIcons.Settings,
-                                contentDescription = "Pengaturan",
-                                tint = palette.accent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(palette.surface)
+                            .bouncyClickable(onClick = onRefresh),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = NyxIcons.Refresh,
+                            contentDescription = "Segarkan",
+                            tint = palette.accent,
+                            modifier = Modifier.size(21.dp)
+                        )
                     }
                 }
 

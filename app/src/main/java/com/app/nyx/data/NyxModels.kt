@@ -71,7 +71,7 @@ enum class NyxTab(val label: String) {
     CHATS("Pesan"),
     DELETED("Dihapus"),
     VIEW_ONCE("Media"),
-    VAULT("Notif")
+    SETTINGS("Pengaturan")
 }
 
 enum class NyxThemeMode(val id: String, val label: String) {

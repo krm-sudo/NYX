@@ -109,26 +109,23 @@ fun ChatDetailScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 8.dp)
             ) {
-                // Left iOS Back Button
-                Row(
+                // Left iOS 26 Floating Glass Back Button (44dp touch target)
+                Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
+                        .padding(start = 6.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
-                        .bouncyClickable(onClick = onBack)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .background(palette.surfaceElevated)
+                        .border(0.6.dp, palette.divider, CircleShape)
+                        .bouncyClickable(onClick = onBack),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = NyxIcons.Back,
                         contentDescription = "Kembali",
-                        tint = palette.accent,
+                        tint = palette.textPrimary,
                         modifier = Modifier.size(22.dp)
-                    )
-                    Text(
-                        text = "Pesan",
-                        color = palette.accent,
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.Normal
                     )
                 }
 
@@ -143,7 +140,7 @@ fun ChatDetailScreen(
                     val hasAvatar = chat.avatarPath.isNotBlank() && File(chat.avatarPath).exists()
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
                             .background(avatarColor.copy(alpha = 0.24f)),
                         contentAlignment = Alignment.Center
@@ -171,19 +168,19 @@ fun ChatDetailScreen(
                     Text(
                         text = chat.chatName.ifBlank { chat.chatJid.substringBefore("@") },
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.5.sp,
+                        fontSize = 13.5.sp,
                         color = palette.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                // Right subtle Ghost indicator icon
+                // Right Ghost Mode indicator (44dp balanced circle)
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .padding(end = 10.dp)
-                        .size(28.dp)
+                        .padding(end = 6.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .background(palette.accentSoft),
                     contentAlignment = Alignment.Center
@@ -192,7 +189,7 @@ fun ChatDetailScreen(
                         imageVector = NyxIcons.Phantom,
                         contentDescription = "Mode Hantu Aktif",
                         tint = palette.accent,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }

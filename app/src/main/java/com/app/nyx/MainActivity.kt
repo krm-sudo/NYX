@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
@@ -37,21 +38,23 @@ import com.app.nyx.data.EngineStatus
 import com.app.nyx.data.NyxEngineClient
 import com.app.nyx.data.NyxLocalStore
 import com.app.nyx.data.NyxPreferences
+import com.app.nyx.data.NyxVaultFallback
 import com.app.nyx.data.NyxTab
 import com.app.nyx.data.WaChatSummary
 import com.app.nyx.data.WaMessage
 import com.app.nyx.service.NyxEngineService
 import com.app.nyx.service.NyxNotificationListener
 import com.app.nyx.ui.components.NyxLiquidDock
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.unit.IntOffset
 import com.app.nyx.ui.screens.ChatDetailScreen
 import com.app.nyx.ui.screens.ChatListScreen
 import com.app.nyx.ui.screens.DeletedRadarScreen
 import com.app.nyx.ui.screens.MediaPreviewOverlay
-import com.app.nyx.ui.screens.NotifVaultScreen
 import com.app.nyx.ui.screens.NyxLockOverlay
 import com.app.nyx.ui.screens.PairingSheet
 import com.app.nyx.ui.screens.SearchScreen
-import com.app.nyx.ui.screens.SettingsSheet
+import com.app.nyx.ui.screens.SettingsScreen
 import com.app.nyx.ui.screens.ViewOnceMediaScreen
 import com.app.nyx.ui.theme.NyxTheme
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -156,28 +159,42 @@ private fun NyxRoot(
     var previewMedia by remember { mutableStateOf<WaMessage?>(null) }
     var showSearch by remember { mutableStateOf(false) }
     var showPairing by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
 
     var engineStatus by remember { mutableStateOf(EngineStatus()) }
     var chats by remember { mutableStateOf<List<WaChatSummary>>(emptyList()) }
     var deletedMessages by remember { mutableStateOf<List<WaMessage>>(emptyList()) }
     var mediaMessages by remember { mutableStateOf<List<WaMessage>>(emptyList()) }
-    var listenerEnabled by remember { mutableStateOf(checkListenerEnabled()) }
 
-    val notifications by localStore.notifications.collectAsState()
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     suspend fun refreshAll() {
         val status = client.getStatus()
-        engineStatus = status
-        listenerEnabled = checkListenerEnabled()
         if (status.engineReachable) {
+            engineStatus = status
             chats = client.getChats()
             deletedMessages = client.getDeletedMessages()
             mediaMessages = client.getViewOnceMedia()
             activeChat?.let { open ->
                 activeChatMessages = client.getMessages(open.chatJid)
+            }
+        } else {
+            // Engine is OFF or starting: keep EVERY chat, deleted msg, photo & session status visible from local SQLite!
+            val (tot, del, vo) = NyxVaultFallback.readCounts(context)
+            engineStatus = engineStatus.copy(
+                engineReachable = false,
+                connected = false,
+                loggedIn = engineStatus.loggedIn || NyxVaultFallback.hasSavedWaSession(context),
+                messageCount = tot,
+                deletedCount = del,
+                viewOnceCount = vo
+            )
+            chats = NyxVaultFallback.readChats(context)
+            deletedMessages = NyxVaultFallback.readDeleted(context)
+            mediaMessages = NyxVaultFallback.readViewOnce(context)
+            activeChat?.let { open ->
+                activeChatMessages = NyxVaultFallback.readMessages(context, open.chatJid)
             }
         }
     }
@@ -196,7 +213,9 @@ private fun NyxRoot(
     LaunchedEffect(activeChat?.chatJid) {
         val open = activeChat
         if (open != null) {
-            activeChatMessages = client.getMessages(open.chatJid)
+            val live = client.getMessages(open.chatJid)
+            activeChatMessages = if (live.isNotEmpty() || engineStatus.engineReachable) live
+            else NyxVaultFallback.readMessages(context, open.chatJid)
         } else {
             activeChatMessages = emptyList()
         }
@@ -239,11 +258,11 @@ private fun NyxRoot(
                             shieldEnabled = enable
                             prefs.shieldEnabled = enable
                             onSetEngineRunning(enable)
-                            if (!enable) engineStatus = EngineStatus()
+                            if (!enable) engineStatus = engineStatus.copy(connected = false, engineReachable = false)
                         },
                         onOpenChat = { activeChat = it },
                         onOpenPairing = { showPairing = true },
-                        onOpenSettings = { showSettings = true },
+                        onOpenSettings = { selectedTab = NyxTab.SETTINGS },
                         onOpenSearch = { showSearch = true },
                         onRefresh = { scope.launch { refreshAll() } }
                     )
@@ -258,15 +277,58 @@ private fun NyxRoot(
                         onPreviewMedia = { previewMedia = it }
                     )
 
-                    NyxTab.VAULT -> NotifVaultScreen(
-                        notifications = notifications,
-                        listenerEnabled = listenerEnabled
+                    NyxTab.SETTINGS -> SettingsScreen(
+                        status = engineStatus,
+                        shieldEnabled = shieldEnabled,
+                        themeMode = themeMode,
+                        lockEnabled = lockEnabled,
+                        hasPin = prefs.hasPin(),
+                        onToggleShield = { enable ->
+                            shieldEnabled = enable
+                            prefs.shieldEnabled = enable
+                            onSetEngineRunning(enable)
+                            if (!enable) engineStatus = engineStatus.copy(connected = false, engineReachable = false)
+                        },
+                        onSelectTheme = { mode ->
+                            themeMode = mode
+                            prefs.themeMode = mode
+                        },
+                        onToggleLock = { enable, pin ->
+                            if (!pin.isNullOrBlank()) prefs.setPin(pin)
+                            lockEnabled = enable
+                            prefs.lockEnabled = enable
+                        },
+                        onOpenPairing = { showPairing = true },
+                        onLogoutWa = {
+                            scope.launch {
+                                client.logout()
+                                refreshAll()
+                            }
+                        },
+                        onClearHistory = {
+                            scope.launch {
+                                client.clearHistory()
+                                localStore.clearAll()
+                                refreshAll()
+                            }
+                        },
+                        onBackupRestored = {
+                            scope.launch {
+                                if (shieldEnabled) {
+                                    onSetEngineRunning(false)
+                                    delay(350L)
+                                    onSetEngineRunning(true)
+                                    delay(600L)
+                                }
+                                refreshAll()
+                            }
+                        }
                     )
                 }
             }
 
             // Floating 120fps Liquid Glass Dock + Search Orb
-            if (activeChat == null && !showSearch && previewMedia == null && !showPairing && !showSettings) {
+            if (activeChat == null && !showSearch && previewMedia == null && !showPairing) {
                 NyxLiquidDock(
                     selectedTab = selectedTab,
                     onSelectTab = { selectedTab = it },
@@ -281,8 +343,8 @@ private fun NyxRoot(
             // Ghost Chat Detail Overlay
             AnimatedVisibility(
                 visible = activeChat != null,
-                enter = slideInHorizontally(initialOffsetX = { it / 2 }) + fadeIn(),
-                exit = slideOutHorizontally(targetOffsetX = { it / 2 }) + fadeOut()
+                enter = slideInHorizontally(animationSpec = spring(dampingRatio = 0.85f, stiffness = 322.3f), initialOffsetX = { it }) + fadeIn(),
+                exit = slideOutHorizontally(animationSpec = spring(dampingRatio = 0.85f, stiffness = 322.3f), targetOffsetX = { it }) + fadeOut()
             ) {
                 activeChat?.let { chat ->
                     ChatDetailScreen(
@@ -309,7 +371,7 @@ private fun NyxRoot(
                 exit = fadeOut()
             ) {
                 SearchScreen(
-                    onSearchWa = { q -> client.searchMessages(q) },
+                    onSearchWa = { q -> if (engineStatus.engineReachable) client.searchMessages(q) else NyxVaultFallback.searchMessages(context, q) },
                     onSearchVault = { q -> localStore.searchNotifications(q) },
                     onClose = { showSearch = false }
                 )
@@ -340,47 +402,7 @@ private fun NyxRoot(
                 )
             }
 
-            // Settings Sheet
-            if (showSettings) {
-                SettingsSheet(
-                    status = engineStatus,
-                    shieldEnabled = shieldEnabled,
-                    themeMode = themeMode,
-                    onToggleShield = { enable ->
-                        shieldEnabled = enable
-                        prefs.shieldEnabled = enable
-                        onSetEngineRunning(enable)
-                        if (!enable) engineStatus = EngineStatus()
-                    },
-                    lockEnabled = lockEnabled,
-                    hasPin = prefs.hasPin(),
-                    listenerEnabled = listenerEnabled,
-                    onSelectTheme = { mode ->
-                        themeMode = mode
-                        prefs.themeMode = mode
-                    },
-                    onToggleLock = { enable, pin ->
-                        if (!pin.isNullOrBlank()) prefs.setPin(pin)
-                        lockEnabled = enable
-                        prefs.lockEnabled = enable
-                    },
-                    onOpenPairing = { showPairing = true },
-                    onLogoutWa = {
-                        scope.launch {
-                            client.logout()
-                            refreshAll()
-                        }
-                    },
-                    onClearHistory = {
-                        scope.launch {
-                            client.clearHistory()
-                            localStore.clearAll()
-                            refreshAll()
-                        }
-                    },
-                    onDismiss = { showSettings = false }
-                )
-            }
+
 
             // Biometric / PIN Lock Guard
             if (isLocked) {
