@@ -207,7 +207,7 @@ fun DeletedRadarScreen(
                             }
                             Box(
                                 modifier = Modifier
-                                    .size(28.dp)
+                                    .size(40.dp)
                                     .clip(CircleShape)
                                     .background(palette.surfaceElevated)
                                     .bouncyClickable { onDeleteItem(msg) },
@@ -217,7 +217,7 @@ fun DeletedRadarScreen(
                                     imageVector = NyxIcons.DeletedRadar,
                                     contentDescription = "Hapus",
                                     tint = palette.textMuted,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                         }

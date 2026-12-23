@@ -76,7 +76,7 @@ fun Modifier.bouncyClickable(
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) scaleDown else 1f,
-        animationSpec = spring(dampingRatio = 0.70f, stiffness = 380f),
+        animationSpec = AppleMotion.Bouncy,
         label = "bouncy_scale"
     )
     this
@@ -92,10 +92,11 @@ fun Modifier.bouncyClickable(
 }
 
 /**
- * Wider, icon-only iOS 26 Ultra-Clear Liquid Glass Dock:
- * - Zero text labels -> larger 25dp icons centered cleanly
- * - Strictly clipped inside pillShape so lifted glass capsule NEVER overflows left/right edges
- * - Smooth tap & horizontal drag with Framr GlassPillMotion physics
+ * Calibrated iOS 26 / Telegram iOS Liquid Glass Floating Dock:
+ * - Apple HIG proportions: 20dp horizontal screen margin, 60dp bar height, 10dp gap, 60dp Search orb
+ * - Icon-only 25dp glyphs for clean vertical breathing room
+ * - NO outer .clip(pillShape) on GlassSelectionPill stage so the lifted glass lens NEVER gets
+ *   chopped flat at top/bottom; horizontal travel is cleanly clamped inside outer margins
  */
 @Composable
 fun NyxLiquidDock(
@@ -115,7 +116,7 @@ fun NyxLiquidDock(
 
     val tabs = NyxTab.entries
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
-    val pillShape = RoundedCornerShape(32.dp)
+    val pillShape = RoundedCornerShape(30.dp)
 
     val motion = remember { GlassPillMotion(scope, selectedIndex) }
     var lastHapticIdx by remember { mutableIntStateOf(selectedIndex) }
@@ -135,15 +136,15 @@ fun NyxLiquidDock(
         drawContent()
     }
 
-    val barTint = if (palette.isDark) Color(0x361C1C1E) else Color(0x6EFFFFFF)
+    val barTint = if (palette.isDark) Color(0x401C1C1E) else Color(0x78FFFFFF)
     val pillFill = if (palette.isDark) Color(0x28FFFFFF) else Color(0x16000000)
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         BoxWithConstraints(
@@ -151,10 +152,10 @@ fun NyxLiquidDock(
                 .weight(1f)
                 .height(60.dp)
                 .graphicsLayer {
-                    val b = 1f + motion.dockBreath * 0.014f
+                    val b = 1f + motion.dockBreath * 0.012f
                     scaleX = b
                     scaleY = b
-                    translationX = with(density) { (motion.overdragDp * 0.5f).dp.toPx() }
+                    translationX = with(density) { (motion.overdragDp * 0.35f).dp.toPx() }
                 }
         ) {
             val innerPad = 5.dp
@@ -171,9 +172,11 @@ fun NyxLiquidDock(
             val currentIsRtlState = rememberUpdatedState(isRtl)
 
             val restSize = Size(slotWidthPx, slotHeightPx)
+            // Keep horizontal position strictly within [innerPadPx, lastSlotStart]
+            val minX = innerPadPx
+            val maxX = innerPadPx + (tabs.size - 1) * slotWidthPx
             val translationXProvider: () -> Float = {
-                (innerPadPx + motion.position * slotWidthPx)
-                    .coerceIn(innerPadPx, innerPadPx + (tabs.size - 1) * slotWidthPx)
+                (innerPadPx + motion.position * slotWidthPx).coerceIn(minX, maxX)
             }
 
             // 1. Ultra-clear frosted Liquid Glass outer bar
@@ -197,194 +200,191 @@ fun NyxLiquidDock(
                         shadow = {
                             Shadow(
                                 radius = 14.dp,
-                                color = Color.Black.copy(alpha = if (palette.isDark) 0.22f else 0.08f)
+                                color = Color.Black.copy(alpha = if (palette.isDark) 0.24f else 0.09f)
                             )
                         },
                         onDrawSurface = { drawRect(barTint) }
                     )
             )
 
-            // Strictly clipped inner stage so selection capsule NEVER overflows dock edges
-            Box(
+            // 2. Resting flat pill (when not lifted)
+            if (!motion.isGlassActive) {
+                FlatSelectionPill(
+                    color = pillFill,
+                    restSize = restSize,
+                    motion = motion,
+                    translationXProvider = translationXProvider,
+                    modifier = Modifier.align(Alignment.CenterStart)
+                )
+            }
+
+            val activeVisualIndex by remember(selectedIndex, tabs.size) {
+                derivedStateOf {
+                    if (motion.isFlat) {
+                        selectedIndex
+                    } else {
+                        motion.position.roundToInt().coerceIn(0, tabs.lastIndex)
+                    }
+                }
+            }
+
+            // 3. Interactive tab icon row
+            Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(pillShape)
-            ) {
-                if (!motion.isGlassActive) {
-                    FlatSelectionPill(
-                        color = pillFill,
-                        restSize = restSize,
-                        motion = motion,
-                        translationXProvider = translationXProvider,
-                        modifier = Modifier.align(Alignment.CenterStart)
-                    )
-                }
-
-                val activeVisualIndex by remember(selectedIndex, tabs.size) {
-                    derivedStateOf {
-                        if (motion.isFlat) {
-                            selectedIndex
-                        } else {
-                            motion.position.roundToInt().coerceIn(0, tabs.lastIndex)
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPad)
-                        .layerBackdrop(tabRowBackdrop)
-                        .pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    val anyDown = event.changes.any { it.pressed }
-                                    if (anyDown && !motion.isPressing) {
-                                        motion.startPress()
-                                    } else if (!anyDown && motion.isPressing) {
-                                        motion.endPress()
-                                    }
+                    .padding(innerPad)
+                    .layerBackdrop(tabRowBackdrop)
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val anyDown = event.changes.any { it.pressed }
+                                if (anyDown && !motion.isPressing) {
+                                    motion.startPress()
+                                } else if (!anyDown && motion.isPressing) {
+                                    motion.endPress()
                                 }
                             }
                         }
-                        .pointerInput(tabs.size) {
-                            var totalDrag = 0f
-                            var dragStartIndex = 0
-                            var direction = 1f
-                            var step = 0f
-                            var holding = false
-                            detectHorizontalDragGestures(
-                                onDragStart = {
-                                    step = currentTabStepPxState.value
-                                    holding = step > 0f
-                                    if (!holding) return@detectHorizontalDragGestures
-                                    direction = if (currentIsRtlState.value) -1f else 1f
-                                    totalDrag = 0f
-                                    dragStartIndex = currentSelectedIndexState.value
-                                    lastHapticIdx = dragStartIndex
-                                    motion.startDrag()
-                                },
-                                onDragCancel = {
-                                    if (holding) motion.release(currentSelectedIndexState.value)
-                                    holding = false
-                                },
-                                onDragEnd = {
-                                    if (!holding) return@detectHorizontalDragGestures
-                                    holding = false
-                                    val absoluteIndexFloat = (dragStartIndex + totalDrag / step)
-                                        .coerceIn(0f, tabs.lastIndex.toFloat())
-                                    val newIndex = absoluteIndexFloat.roundToInt()
-                                    motion.release(newIndex)
-                                    if (newIndex != currentSelectedIndexState.value) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        currentOnSelectState.value(tabs[newIndex])
-                                    }
-                                },
-                                onHorizontalDrag = { _, delta ->
-                                    if (!holding) return@detectHorizontalDragGestures
-                                    totalDrag += delta * direction
-                                    val rawIndexFloat = dragStartIndex + totalDrag / step
-                                    val absoluteIndexFloat = rawIndexFloat
-                                        .coerceIn(0f, tabs.lastIndex.toFloat())
-                                    motion.dragTo(absoluteIndexFloat)
-                                    val excess = ((rawIndexFloat - absoluteIndexFloat) * direction)
-                                        .coerceIn(-0.18f, 0.18f)
-                                    motion.setOverdrag(excess)
-
-                                    val approxTab = absoluteIndexFloat.roundToInt()
-                                    if (approxTab != lastHapticIdx) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        lastHapticIdx = approxTab
-                                    }
+                    }
+                    .pointerInput(tabs.size) {
+                        var totalDrag = 0f
+                        var dragStartIndex = 0
+                        var direction = 1f
+                        var step = 0f
+                        var holding = false
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                step = currentTabStepPxState.value
+                                holding = step > 0f
+                                if (!holding) return@detectHorizontalDragGestures
+                                direction = if (currentIsRtlState.value) -1f else 1f
+                                totalDrag = 0f
+                                dragStartIndex = currentSelectedIndexState.value
+                                lastHapticIdx = dragStartIndex
+                                motion.startDrag()
+                            },
+                            onDragCancel = {
+                                if (holding) motion.release(currentSelectedIndexState.value)
+                                holding = false
+                            },
+                            onDragEnd = {
+                                if (!holding) return@detectHorizontalDragGestures
+                                holding = false
+                                val absoluteIndexFloat = (dragStartIndex + totalDrag / step)
+                                    .coerceIn(0f, tabs.lastIndex.toFloat())
+                                val newIndex = absoluteIndexFloat.roundToInt()
+                                motion.release(newIndex)
+                                if (newIndex != currentSelectedIndexState.value) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    currentOnSelectState.value(tabs[newIndex])
                                 }
-                            )
-                        },
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    tabs.forEachIndexed { idx, tab ->
-                        val isSelected = idx == activeVisualIndex
-                        val iconScale by animateFloatAsState(
-                            targetValue = if (isSelected) 1.08f else 1.0f,
-                            animationSpec = spring(dampingRatio = 0.74f, stiffness = 560f),
-                            label = "tab_icon_scale_$idx"
+                            },
+                            onHorizontalDrag = { _, delta ->
+                                if (!holding) return@detectHorizontalDragGestures
+                                totalDrag += delta * direction
+                                val rawIndexFloat = dragStartIndex + totalDrag / step
+                                val absoluteIndexFloat = rawIndexFloat
+                                    .coerceIn(0f, tabs.lastIndex.toFloat())
+                                motion.dragTo(absoluteIndexFloat)
+                                // Subtle rubber-band overdrag so capsule stays tidy at ends
+                                val excess = ((rawIndexFloat - absoluteIndexFloat) * direction)
+                                    .coerceIn(-0.08f, 0.08f)
+                                motion.setOverdrag(excess)
+
+                                val approxTab = absoluteIndexFloat.roundToInt()
+                                if (approxTab != lastHapticIdx) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    lastHapticIdx = approxTab
+                                }
+                            }
                         )
-                        val tint = if (isSelected) palette.accent else palette.textPrimary.copy(alpha = 0.78f)
-                        val icon: ImageVector = when (tab) {
-                            NyxTab.CHATS -> NyxIcons.Chats
-                            NyxTab.DELETED -> NyxIcons.DeletedRadar
-                            NyxTab.VIEW_ONCE -> NyxIcons.ViewOnceEye
-                            NyxTab.SETTINGS -> NyxIcons.Settings
-                        }
-                        val badgeCount = when (tab) {
-                            NyxTab.DELETED -> deletedBadge
-                            NyxTab.VIEW_ONCE -> viewOnceBadge
-                            else -> 0
-                        }
+                    },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEachIndexed { idx, tab ->
+                    val isSelected = idx == activeVisualIndex
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (isSelected) 1.07f else 1.0f,
+                        animationSpec = spring(dampingRatio = 0.74f, stiffness = 560f),
+                        label = "tab_icon_scale_$idx"
+                    )
+                    val tint = if (isSelected) palette.accent else palette.textPrimary.copy(alpha = 0.78f)
+                    val icon: ImageVector = when (tab) {
+                        NyxTab.CHATS -> NyxIcons.Chats
+                        NyxTab.DELETED -> NyxIcons.DeletedRadar
+                        NyxTab.VIEW_ONCE -> NyxIcons.ViewOnceEye
+                        NyxTab.SETTINGS -> NyxIcons.Settings
+                    }
+                    val badgeCount = when (tab) {
+                        NyxTab.DELETED -> deletedBadge
+                        NyxTab.VIEW_ONCE -> viewOnceBadge
+                        else -> 0
+                    }
 
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(26.dp))
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) {
-                                    if (idx != selectedIndex) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelectTab(tab)
-                                    }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier.graphicsLayer {
-                                    scaleX = iconScale
-                                    scaleY = iconScale
-                                }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(25.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
                             ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = tab.label,
-                                    tint = tint,
-                                    modifier = Modifier.size(25.dp)
-                                )
-                                if (badgeCount > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .offset(x = 4.dp, y = (-3).dp)
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (tab == NyxTab.DELETED) palette.danger else palette.accent
-                                            )
-                                    )
+                                if (idx != selectedIndex) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectTab(tab)
                                 }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = iconScale
+                                scaleY = iconScale
+                            }
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = tab.label,
+                                tint = tint,
+                                modifier = Modifier.size(25.dp)
+                            )
+                            if (badgeCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = 4.dp, y = (-3).dp)
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (tab == NyxTab.DELETED) palette.danger else palette.accent
+                                        )
+                                )
                             }
                         }
                     }
                 }
+            }
 
-                if (motion.isGlassActive) {
-                    GlassSelectionPill(
-                        motion = motion,
-                        restSize = restSize,
-                        translationXProvider = translationXProvider,
-                        translationYOffsetPx = innerPadPx,
-                        fillColor = pillFill,
-                        pageBackdrop = backdrop,
-                        barGlassBackdrop = barGlassBackdrop,
-                        tabRowBackdrop = tabRowBackdrop,
-                        isDark = palette.isDark,
-                        modifier = Modifier.align(Alignment.TopStart)
-                    )
-                }
+            // 4. Lifted Liquid Glass droplet lens (UNCLIPPED vertically so it blooms cleanly!)
+            if (motion.isGlassActive) {
+                GlassSelectionPill(
+                    motion = motion,
+                    restSize = restSize,
+                    translationXProvider = translationXProvider,
+                    translationYOffsetPx = innerPadPx,
+                    fillColor = pillFill,
+                    pageBackdrop = backdrop,
+                    barGlassBackdrop = barGlassBackdrop,
+                    tabRowBackdrop = tabRowBackdrop,
+                    isDark = palette.isDark,
+                    modifier = Modifier.align(Alignment.TopStart)
+                )
             }
         }
 
-        // Detached Floating Circular Search Orb (60dp)
+        // Detached Floating Circular Search Orb (60dp, matches dock height)
         Box(
             modifier = Modifier
                 .size(60.dp)
@@ -408,7 +408,7 @@ fun NyxLiquidDock(
                     shadow = {
                         Shadow(
                             radius = 14.dp,
-                            color = Color.Black.copy(alpha = if (palette.isDark) 0.22f else 0.08f)
+                            color = Color.Black.copy(alpha = if (palette.isDark) 0.24f else 0.09f)
                         )
                     },
                     onDrawSurface = { drawRect(barTint) }

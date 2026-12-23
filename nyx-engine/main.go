@@ -39,6 +39,8 @@ type Engine struct {
 	avatarDir     string
 	avatarMu      sync.Mutex
 	avatarChecked map[string]time.Time
+	typingMu      sync.RWMutex
+	typingMap     map[string]TypingInfo
 	token       string
 	db          *sql.DB
 	container   *sqlstore.Container
@@ -74,6 +76,14 @@ type ChatSummary struct {
 	DeletedCount  int    `json:"deletedCount"`
 	ViewOnceCount int    `json:"viewOnceCount"`
 	AvatarPath    string `json:"avatarPath"`
+}
+
+type TypingInfo struct {
+	ChatJID    string `json:"chatJid"`
+	SenderJID  string `json:"senderJid"`
+	SenderName string `json:"senderName"`
+	Media      string `json:"media"`
+	UpdatedAt  int64  `json:"updatedAt"`
 }
 
 func configureAndroidDNS(dnsList string) {
@@ -151,6 +161,7 @@ func main() {
 		avatarDir:     avatarDir,
 		token:         *token,
 		avatarChecked: make(map[string]time.Time),
+		typingMap:     make(map[string]TypingInfo),
 	}
 
 	if err := eng.initVaultDB(); err != nil {
@@ -173,6 +184,7 @@ func main() {
 	mux.HandleFunc("/search", eng.auth(eng.handleSearch))
 	mux.HandleFunc("/clear", eng.auth(eng.handleClear))
 	mux.HandleFunc("/send", eng.auth(eng.handleSend))
+	mux.HandleFunc("/typing", eng.auth(eng.handleTyping))
 
 	addr := fmt.Sprintf("127.0.0.1:%d", *port)
 	srv := &http.Server{
@@ -253,6 +265,8 @@ func setClientPlatform(android bool) {
 }
 
 func (e *Engine) initWhatsApp() error {
+	osName := "Nyx"
+	store.DeviceProps.Os = &osName
 	ctx := context.Background()
 	waDB := filepath.Join(e.dataDir, "nyx_wa_session.db")
 	dsn := fmt.Sprintf("file:%s?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)", waDB)
@@ -311,6 +325,9 @@ func (e *Engine) onEvent(rawEvt any) {
 
 	case *events.Message:
 		e.handleIncomingMessage(evt)
+
+	case *events.ChatPresence:
+		e.handleChatPresence(evt)
 	}
 }
 
@@ -388,6 +405,9 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 	info := evt.Info
 	if info.Chat.Server == types.BroadcastServer || info.Chat.Server == types.NewsletterServer {
 		return
+	}
+	if !info.IsFromMe {
+		e.clearTyping(info.Chat.ToNonAD().String())
 	}
 
 	rawMsg, isViewOnce := unwrapMessage(evt.Message)
@@ -993,4 +1013,78 @@ func (e *Engine) ensureAvatarAsync(chatJID string) {
 	}
 	dest := e.avatarFilePath(chatJID)
 	_ = os.WriteFile(dest, data, 0o600)
+}
+
+
+func (e *Engine) clearTyping(chatJID string) {
+	e.typingMu.Lock()
+	delete(e.typingMap, chatJID)
+	e.typingMu.Unlock()
+}
+
+func (e *Engine) handleChatPresence(evt *events.ChatPresence) {
+	if evt == nil || evt.IsFromMe {
+		return
+	}
+	chatJID := evt.Chat.ToNonAD().String()
+	if evt.State == types.ChatPresencePaused {
+		e.clearTyping(chatJID)
+		return
+	}
+	if evt.State != types.ChatPresenceComposing {
+		return
+	}
+
+	senderJID := evt.Sender.ToNonAD()
+	senderName := ""
+	e.mu.RLock()
+	cli := e.client
+	e.mu.RUnlock()
+	if cli != nil && cli.Store != nil && cli.Store.Contacts != nil {
+		if contact, err := cli.Store.Contacts.GetContact(context.Background(), senderJID); err == nil {
+			if strings.TrimSpace(contact.FullName) != "" {
+				senderName = strings.TrimSpace(contact.FullName)
+			} else if strings.TrimSpace(contact.FirstName) != "" {
+				senderName = strings.TrimSpace(contact.FirstName)
+			} else if strings.TrimSpace(contact.PushName) != "" {
+				senderName = strings.TrimSpace(contact.PushName)
+			}
+		}
+	}
+	if senderName == "" {
+		senderName = "+" + senderJID.User
+	}
+
+	media := "text"
+	if evt.Media == types.ChatPresenceMediaAudio {
+		media = "audio"
+	}
+
+	e.typingMu.Lock()
+	e.typingMap[chatJID] = TypingInfo{
+		ChatJID:    chatJID,
+		SenderJID:  senderJID.String(),
+		SenderName: senderName,
+		Media:      media,
+		UpdatedAt:  time.Now().UnixMilli(),
+	}
+	e.typingMu.Unlock()
+}
+
+func (e *Engine) handleTyping(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().UnixMilli()
+	const maxAgeMs = 14000
+	out := make([]TypingInfo, 0)
+
+	e.typingMu.Lock()
+	for k, v := range e.typingMap {
+		if now-v.UpdatedAt > maxAgeMs {
+			delete(e.typingMap, k)
+			continue
+		}
+		out = append(out, v)
+	}
+	e.typingMu.Unlock()
+
+	_ = json.NewEncoder(w).Encode(out)
 }

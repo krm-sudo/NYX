@@ -167,6 +167,40 @@ class NyxEngineClient(private val token: String) {
         }
     }
 
+    suspend fun getTypingStates(): Map<String, TypingState> = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$baseUrl/typing")
+                .header("X-Nyx-Token", token)
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyMap()
+                val arr = JSONArray(resp.body?.string().orEmpty())
+                buildMap(arr.length()) {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val jid = o.optString("chatJid")
+                        if (jid.isNotBlank()) {
+                            put(
+                                jid,
+                                TypingState(
+                                    chatJid = jid,
+                                    senderJid = o.optString("senderJid"),
+                                    senderName = o.optString("senderName"),
+                                    media = o.optString("media", "text"),
+                                    updatedAt = o.optLong("updatedAt", 0L)
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
     suspend fun getMessages(chatJid: String): List<WaMessage> = withContext(Dispatchers.IO) {
         val enc = URLEncoder.encode(chatJid, "UTF-8")
         fetchMessageList("$baseUrl/messages?chatJid=$enc")

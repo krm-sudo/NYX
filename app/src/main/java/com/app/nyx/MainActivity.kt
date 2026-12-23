@@ -2,14 +2,28 @@ package com.app.nyx
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.AnimatedVisibility
+import com.app.nyx.ui.components.AppleMotion
+import com.app.nyx.data.TypingState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -18,8 +32,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -35,20 +49,19 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.app.nyx.data.EngineStatus
+import com.app.nyx.data.NyxAutoVault
 import com.app.nyx.data.NyxEngineClient
 import com.app.nyx.data.NyxLocalStore
+import com.app.nyx.data.NyxLockMode
 import com.app.nyx.data.NyxPreferences
-import com.app.nyx.data.NyxAutoVault
-import com.app.nyx.data.NyxVaultFallback
 import com.app.nyx.data.NyxTab
 import com.app.nyx.data.NyxThemeMode
+import com.app.nyx.data.NyxVaultFallback
 import com.app.nyx.data.WaChatSummary
 import com.app.nyx.data.WaMessage
 import com.app.nyx.service.NyxEngineService
 import com.app.nyx.service.NyxNotificationListener
 import com.app.nyx.ui.components.NyxLiquidDock
-import androidx.compose.animation.core.spring
-import androidx.compose.ui.unit.IntOffset
 import com.app.nyx.ui.screens.ChatDetailScreen
 import com.app.nyx.ui.screens.ChatListScreen
 import com.app.nyx.ui.screens.DeletedRadarScreen
@@ -72,8 +85,11 @@ class MainActivity : FragmentActivity() {
     private lateinit var localStore: NyxLocalStore
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+        )
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
 
         prefs = NyxPreferences(this)
         engineClient = NyxEngineClient(prefs.getOrCreateEngineToken())
@@ -131,8 +147,8 @@ class MainActivity : FragmentActivity() {
             }
         )
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Buka Kunci NYX")
-            .setSubtitle("Verifikasi untuk mengakses arsip pesan & View-Once")
+            .setTitle("Buka Kunci Nyx")
+            .setSubtitle("Verifikasi untuk mengakses arsip pesan & Media")
             .setAllowedAuthenticators(
                 BiometricManager.Authenticators.BIOMETRIC_WEAK or
                     BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -152,8 +168,16 @@ private fun NyxRoot(
     onSetEngineRunning: (Boolean) -> Unit
 ) {
     var shieldEnabled by remember { mutableStateOf(prefs.shieldEnabled) }
-    var lockEnabled by remember { mutableStateOf(prefs.lockEnabled) }
-    var isLocked by remember { mutableStateOf(prefs.lockEnabled && prefs.hasPin()) }
+    var lockMode by remember { mutableStateOf(prefs.lockMode) }
+    var isLocked by remember {
+        mutableStateOf(
+            when (prefs.lockMode) {
+                NyxLockMode.OFF -> false
+                NyxLockMode.BIOMETRIC_ONLY -> true
+                NyxLockMode.PIN_ONLY, NyxLockMode.BOTH -> prefs.hasPin()
+            }
+        )
+    }
     var selectedTab by remember { mutableStateOf(NyxTab.CHATS) }
     var activeChat by remember { mutableStateOf<WaChatSummary?>(null) }
     var activeChatMessages by remember { mutableStateOf<List<WaMessage>>(emptyList()) }
@@ -165,12 +189,23 @@ private fun NyxRoot(
     var chats by remember { mutableStateOf<List<WaChatSummary>>(emptyList()) }
     var deletedMessages by remember { mutableStateOf<List<WaMessage>>(emptyList()) }
     var mediaMessages by remember { mutableStateOf<List<WaMessage>>(emptyList()) }
+    var typingStates by remember { mutableStateOf<Map<String, TypingState>>(emptyMap()) }
+
+    var pinnedJids by remember { mutableStateOf(prefs.getPinnedChats()) }
+    var archivedJids by remember { mutableStateOf(prefs.getArchivedChats()) }
+    var wallpaperVersion by remember { mutableIntStateOf(0) }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     suspend fun refreshAll() {
+        // Keep Shield state synced if disabled directly from the Notification action button
+        val prefShield = prefs.shieldEnabled
+        if (prefShield != shieldEnabled) {
+            shieldEnabled = prefShield
+        }
+
         val status = client.getStatus()
         if (status.engineReachable) {
             engineStatus = status
@@ -181,7 +216,6 @@ private fun NyxRoot(
                 activeChatMessages = client.getMessages(open.chatJid)
             }
         } else {
-            // Engine is OFF or starting: keep EVERY chat, deleted msg, photo & session status visible from local SQLite!
             val (tot, del, vo) = NyxVaultFallback.readCounts(context)
             val savedWa = NyxVaultFallback.readSavedWaSession(context)
             engineStatus = engineStatus.copy(
@@ -208,7 +242,7 @@ private fun NyxRoot(
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             var tick = 0
             if (NyxAutoVault.autoRestoreIfNeeded(context)) {
-                if (shieldEnabled) {
+                if (prefs.shieldEnabled) {
                     onSetEngineRunning(false)
                     delay(350L)
                     onSetEngineRunning(true)
@@ -226,6 +260,20 @@ private fun NyxRoot(
         }
     }
 
+    // Fast 1s lightweight typing-indicator poller (in-memory loopback, zero DB load)
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (isActive) {
+                if (prefs.shieldEnabled && engineStatus.engineReachable) {
+                    typingStates = client.getTypingStates()
+                } else if (typingStates.isNotEmpty()) {
+                    typingStates = emptyMap()
+                }
+                delay(1_000L)
+            }
+        }
+    }
+
     // Load messages immediately when opening a chat
     LaunchedEffect(activeChat?.chatJid) {
         val open = activeChat
@@ -238,9 +286,9 @@ private fun NyxRoot(
         }
     }
 
-    // Trigger biometric automatically when locked
-    LaunchedEffect(isLocked) {
-        if (isLocked && prefs.biometricEnabled) {
+    // Trigger biometric automatically ONLY when user selected BIOMETRIC_ONLY or BOTH
+    LaunchedEffect(isLocked, lockMode) {
+        if (isLocked && (lockMode == NyxLockMode.BIOMETRIC_ONLY || lockMode == NyxLockMode.BOTH)) {
             onPromptBiometric { isLocked = false }
         }
     }
@@ -259,18 +307,46 @@ private fun NyxRoot(
             drawContent()
         }
 
+        val overlayActive = activeChat != null || showSearch || showPairing
+        val bgParallaxScale by animateFloatAsState(
+            targetValue = if (overlayActive) 0.94f else 1f,
+            animationSpec = AppleMotion.Smooth,
+            label = "bg_parallax_scale"
+        )
+        val bgParallaxAlpha by animateFloatAsState(
+            targetValue = if (overlayActive) 0.72f else 1f,
+            animationSpec = AppleMotion.Smooth,
+            label = "bg_parallax_alpha"
+        )
+
         Box(modifier = Modifier.fillMaxSize()) {
-            // Main tabbed content captured into Liquid Glass backdrop
+            // Main tabbed content captured into Liquid Glass backdrop (with iOS parallax depth motion)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = bgParallaxScale
+                        scaleY = bgParallaxScale
+                        alpha = bgParallaxAlpha
+                    }
                     .layerBackdrop(backdrop)
             ) {
-                when (selectedTab) {
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = {
+                        (fadeIn(tween(340)) + scaleIn(initialScale = 0.985f, animationSpec = AppleMotion.Smooth))
+                            .togetherWith(fadeOut(tween(220)))
+                    },
+                    label = "main_tab_motion"
+                ) { currentTab ->
+                when (currentTab) {
                     NyxTab.CHATS -> ChatListScreen(
                         status = engineStatus,
                         shieldEnabled = shieldEnabled,
                         chats = chats,
+                        typingStates = typingStates,
+                        pinnedJids = pinnedJids,
+                        archivedJids = archivedJids,
                         onToggleShield = { enable ->
                             shieldEnabled = enable
                             prefs.shieldEnabled = enable
@@ -288,7 +364,23 @@ private fun NyxRoot(
                         },
                         onOpenSettings = { selectedTab = NyxTab.SETTINGS },
                         onOpenSearch = { showSearch = true },
-                        onRefresh = { scope.launch { refreshAll() } }
+                        onTogglePin = { jid ->
+                            pinnedJids = prefs.togglePinChat(jid)
+                        },
+                        onToggleArchive = { jid ->
+                            archivedJids = prefs.toggleArchiveChat(jid)
+                            pinnedJids = prefs.getPinnedChats()
+                        },
+                        onDeleteChat = { chat ->
+                            chats = chats.filterNot { it.chatJid == chat.chatJid }
+                            prefs.removeChatMetadata(chat.chatJid)
+                            pinnedJids = prefs.getPinnedChats()
+                            archivedJids = prefs.getArchivedChats()
+                            scope.launch {
+                                NyxVaultFallback.deleteChat(context, chat.chatJid)
+                                refreshAll()
+                            }
+                        }
                     )
 
                     NyxTab.DELETED -> DeletedRadarScreen(
@@ -333,7 +425,7 @@ private fun NyxRoot(
                     NyxTab.SETTINGS -> SettingsScreen(
                         status = engineStatus,
                         shieldEnabled = shieldEnabled,
-                        lockEnabled = lockEnabled,
+                        lockMode = lockMode,
                         hasPin = prefs.hasPin(),
                         onToggleShield = { enable ->
                             shieldEnabled = enable
@@ -341,10 +433,10 @@ private fun NyxRoot(
                             onSetEngineRunning(enable)
                             if (!enable) engineStatus = engineStatus.copy(connected = false, engineReachable = false)
                         },
-                        onToggleLock = { enable, pin ->
+                        onChangeLockMode = { mode, pin ->
                             if (!pin.isNullOrBlank()) prefs.setPin(pin)
-                            lockEnabled = enable
-                            prefs.lockEnabled = enable
+                            lockMode = mode
+                            prefs.lockMode = mode
                         },
                         onOpenPairing = {
                             if (!shieldEnabled) {
@@ -364,13 +456,13 @@ private fun NyxRoot(
                             scope.launch {
                                 client.clearHistory()
                                 localStore.clearAll()
+                                NyxAutoVault.autoSyncToExternal(context, forceAllowEmpty = true)
                                 refreshAll()
                             }
                         },
                         onStorageGranted = {
                             scope.launch {
-                                delay(1200L)
-                                if (NyxAutoVault.autoRestoreIfNeeded(context) && shieldEnabled) {
+                                if (shieldEnabled) {
                                     onSetEngineRunning(false)
                                     delay(350L)
                                     onSetEngineRunning(true)
@@ -381,31 +473,49 @@ private fun NyxRoot(
                         }
                     )
                 }
+                }
             }
 
-            // Floating 120fps Liquid Glass Dock + Search Orb
-            if (activeChat == null && !showSearch && previewMedia == null && !showPairing) {
+            // Floating 120fps Liquid Glass Dock + Search Orb (slow Apple liquid glide)
+            AnimatedVisibility(
+                visible = activeChat == null && !showSearch && previewMedia == null && !showPairing,
+                enter = slideInVertically(
+                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 220f),
+                    initialOffsetY = { it / 2 }
+                ) + fadeIn(tween(340)) + scaleIn(initialScale = 0.94f, animationSpec = AppleMotion.Smooth),
+                exit = slideOutVertically(
+                    animationSpec = spring(dampingRatio = 0.90f, stiffness = 240f),
+                    targetOffsetY = { it / 2 }
+                ) + fadeOut(tween(240)) + scaleOut(targetScale = 0.94f, animationSpec = AppleMotion.Smooth),
+                modifier = Modifier.align(Alignment.BottomCenter)
+            ) {
                 NyxLiquidDock(
                     selectedTab = selectedTab,
                     onSelectTab = { selectedTab = it },
                     onOpenSearch = { showSearch = true },
                     backdrop = backdrop,
                     deletedBadge = engineStatus.deletedCount,
-                    viewOnceBadge = engineStatus.viewOnceCount,
-                    modifier = Modifier.align(Alignment.BottomCenter)
+                    viewOnceBadge = engineStatus.viewOnceCount
                 )
             }
 
-            // Ghost Chat Detail Overlay
+            // Telegram iOS Liquid Glass Chat Detail Overlay
             AnimatedVisibility(
                 visible = activeChat != null,
-                enter = slideInHorizontally(animationSpec = spring(dampingRatio = 0.85f, stiffness = 322.3f), initialOffsetX = { it }) + fadeIn(),
-                exit = slideOutHorizontally(animationSpec = spring(dampingRatio = 0.85f, stiffness = 322.3f), targetOffsetX = { it }) + fadeOut()
+                enter = slideInHorizontally(animationSpec = spring(dampingRatio = 0.92f, stiffness = 200f), initialOffsetX = { it }) + fadeIn(tween(360)),
+                exit = slideOutHorizontally(animationSpec = spring(dampingRatio = 0.92f, stiffness = 220f), targetOffsetX = { it }) + fadeOut(tween(280))
             ) {
                 activeChat?.let { chat ->
+                    val wpSpec = remember(chat.chatJid, wallpaperVersion) { prefs.getWallpaperSpec(chat.chatJid) }
+                    val wpDim = remember(chat.chatJid, wallpaperVersion) { prefs.getWallpaperDim(chat.chatJid) }
                     ChatDetailScreen(
                         chat = chat,
                         messages = activeChatMessages,
+                        typingState = typingStates[chat.chatJid],
+                        isPinned = chat.chatJid in pinnedJids,
+                        isArchived = chat.chatJid in archivedJids,
+                        wallpaperSpec = wpSpec,
+                        wallpaperDim = wpDim,
                         onBack = { activeChat = null },
                         onPreviewMedia = { previewMedia = it },
                         onDeleteMessage = { msg ->
@@ -416,6 +526,28 @@ private fun NyxRoot(
                                 NyxVaultFallback.deleteMessage(context, msg.id, msg.mediaPath)
                                 refreshAll()
                             }
+                        },
+                        onTogglePin = {
+                            pinnedJids = prefs.togglePinChat(chat.chatJid)
+                        },
+                        onToggleArchive = {
+                            archivedJids = prefs.toggleArchiveChat(chat.chatJid)
+                            pinnedJids = prefs.getPinnedChats()
+                        },
+                        onDeleteChat = {
+                            activeChat = null
+                            chats = chats.filterNot { it.chatJid == chat.chatJid }
+                            prefs.removeChatMetadata(chat.chatJid)
+                            pinnedJids = prefs.getPinnedChats()
+                            archivedJids = prefs.getArchivedChats()
+                            scope.launch {
+                                NyxVaultFallback.deleteChat(context, chat.chatJid)
+                                refreshAll()
+                            }
+                        },
+                        onSaveWallpaper = { spec, dim, applyAll ->
+                            prefs.setWallpaper(chat.chatJid, spec, dim, applyAll)
+                            wallpaperVersion++
                         },
                         onSendMessage = { text ->
                             val res = client.sendMessage(chat.chatJid, text)
@@ -429,11 +561,13 @@ private fun NyxRoot(
                 }
             }
 
-            // Unified Search Overlay
+            // Unified Search Overlay (iOS Spotlight slow zoom-glide)
             AnimatedVisibility(
                 visible = showSearch,
-                enter = fadeIn(),
-                exit = fadeOut()
+                enter = scaleIn(initialScale = 0.95f, animationSpec = AppleMotion.Smooth) +
+                    slideInVertically(animationSpec = spring(dampingRatio = 0.90f, stiffness = 220f), initialOffsetY = { -it / 16 }) +
+                    fadeIn(tween(360)),
+                exit = scaleOut(targetScale = 0.96f, animationSpec = AppleMotion.Smooth) + fadeOut(tween(260))
             ) {
                 SearchScreen(
                     onSearchWa = { q -> if (engineStatus.engineReachable) client.searchMessages(q) else NyxVaultFallback.searchMessages(context, q) },
@@ -442,11 +576,11 @@ private fun NyxRoot(
                 )
             }
 
-            // Full-Screen Decrypted View-Once Lightbox
+            // Full-Screen Decrypted Media Lightbox (Apple Photos slow zoom transition)
             AnimatedVisibility(
                 visible = previewMedia != null,
-                enter = fadeIn(),
-                exit = fadeOut()
+                enter = scaleIn(initialScale = 0.88f, animationSpec = AppleMotion.Smooth) + fadeIn(tween(380)),
+                exit = scaleOut(targetScale = 0.90f, animationSpec = AppleMotion.Smooth) + fadeOut(tween(280))
             ) {
                 previewMedia?.let { msg ->
                     MediaPreviewOverlay(
@@ -477,11 +611,14 @@ private fun NyxRoot(
                 )
             }
 
-
-
-            // Biometric / PIN Lock Guard
-            if (isLocked) {
+            // Mode-Aware Lock Guard (Apple Face ID slow bloom-unlock transition)
+            AnimatedVisibility(
+                visible = isLocked,
+                enter = fadeIn(tween(300)),
+                exit = scaleOut(targetScale = 1.06f, animationSpec = AppleMotion.Smooth) + fadeOut(tween(360))
+            ) {
                 NyxLockOverlay(
+                    lockMode = lockMode,
                     onVerifyPin = { prefs.verifyPin(it) },
                     onRequestBiometric = { onPromptBiometric { isLocked = false } },
                     onUnlocked = { isLocked = false }

@@ -127,9 +127,11 @@ fun SearchScreen(
                 Box(modifier = Modifier.weight(1f)) {
                     if (query.isEmpty()) {
                         Text(
-                            text = "Cari pesan WA, dihapus, atau OTP...",
+                            text = "Cari pesan...",
                             color = palette.textMuted,
-                            fontSize = 14.5.sp
+                            fontSize = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     BasicTextField(

@@ -38,6 +38,15 @@ data class WaChatSummary(
 )
 
 @Immutable
+data class TypingState(
+    val chatJid: String,
+    val senderJid: String,
+    val senderName: String,
+    val media: String = "text", // "text" or "audio"
+    val updatedAt: Long = 0L
+)
+
+@Immutable
 data class WaMessage(
     val id: String,
     val chatJid: String,

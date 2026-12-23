@@ -38,7 +38,7 @@ import kotlin.math.exp
 import kotlin.math.sign
 
 /** Shared spring for active icon pop. */
-internal val GlassSpring = spring<Float>(dampingRatio = 0.58f, stiffness = 390f)
+internal val GlassSpring = spring<Float>(dampingRatio = 0.72f, stiffness = 230f)
 
 /**
  * Locked-120fps physics engine for the iOS 26 Liquid Glass dock capsule:

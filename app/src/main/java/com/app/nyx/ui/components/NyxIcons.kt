@@ -492,4 +492,143 @@ object NyxIcons {
             }
         }
     }
+
+    val EclipseEye: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "NyxEclipseEye",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).apply {
+            path(
+                fill = SolidColor(Color.Black),
+                pathFillType = PathFillType.EvenOdd
+            ) {
+                // Almond eye outer silhouette
+                moveTo(2f, 12f)
+                curveTo(4.6f, 7.6f, 8.1f, 5.6f, 12f, 5.6f)
+                curveTo(15.9f, 5.6f, 19.4f, 7.6f, 22f, 12f)
+                curveTo(19.4f, 16.4f, 15.9f, 18.4f, 12f, 18.4f)
+                curveTo(8.1f, 18.4f, 4.6f, 16.4f, 2f, 12f)
+                close()
+                // Inner circular iris cutout
+                moveTo(12f, 8.3f)
+                curveTo(9.96f, 8.3f, 8.3f, 9.96f, 8.3f, 12f)
+                curveTo(8.3f, 14.04f, 9.96f, 15.7f, 12f, 15.7f)
+                curveTo(14.04f, 15.7f, 15.7f, 14.04f, 15.7f, 12f)
+                curveTo(15.7f, 9.96f, 14.04f, 8.3f, 12f, 8.3f)
+                close()
+            }
+            // Crescent pupil mark inside
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(11.3f, 9.6f)
+                curveTo(10.0f, 10.1f, 9.4f, 11.5f, 9.9f, 12.8f)
+                curveTo(10.4f, 14.1f, 11.8f, 14.7f, 13.1f, 14.2f)
+                curveTo(13.6f, 14.0f, 14.0f, 13.6f, 14.3f, 13.1f)
+                curveTo(13.2f, 13.3f, 12.1f, 12.7f, 11.7f, 11.7f)
+                curveTo(11.3f, 10.9f, 11.5f, 10.1f, 12.0f, 9.5f)
+                curveTo(11.8f, 9.5f, 11.5f, 9.5f, 11.3f, 9.6f)
+                close()
+            }
+        }.build()
+    }
+
+    val Pin: ImageVector by lazy {
+        strokeIcon("NyxPin") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(15.5f, 4.5f)
+                lineTo(19.5f, 8.5f)
+                lineTo(16.5f, 11.5f)
+                lineTo(16.5f, 14.5f)
+                lineTo(14.5f, 16.5f)
+                lineTo(7.5f, 9.5f)
+                lineTo(9.5f, 7.5f)
+                lineTo(12.5f, 7.5f)
+                close()
+                moveTo(11f, 13f)
+                lineTo(5f, 19f)
+            }
+        }
+    }
+
+    val Archive: ImageVector by lazy {
+        strokeIcon("NyxArchive") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(4f, 5.5f)
+                lineTo(20f, 5.5f)
+                lineTo(20f, 9f)
+                lineTo(4f, 9f)
+                close()
+                moveTo(5.5f, 9f)
+                lineTo(5.5f, 18.5f)
+                curveTo(5.5f, 19.3f, 6.2f, 20f, 7f, 20f)
+                lineTo(17f, 20f)
+                curveTo(17.8f, 20f, 18.5f, 19.3f, 18.5f, 18.5f)
+                lineTo(18.5f, 9f)
+                moveTo(10f, 13f)
+                lineTo(14f, 13f)
+            }
+        }
+    }
+
+    val Wallpaper: ImageVector by lazy {
+        strokeIcon("NyxWallpaper") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(5f, 4.5f)
+                lineTo(19f, 4.5f)
+                curveTo(20.1f, 4.5f, 21f, 5.4f, 21f, 6.5f)
+                lineTo(21f, 17.5f)
+                curveTo(21f, 18.6f, 20.1f, 19.5f, 19f, 19.5f)
+                lineTo(5f, 19.5f)
+                curveTo(3.9f, 19.5f, 3f, 18.6f, 3f, 17.5f)
+                lineTo(3f, 6.5f)
+                curveTo(3f, 5.4f, 3.9f, 4.5f, 5f, 4.5f)
+                close()
+                moveTo(4.5f, 16.5f)
+                lineTo(9.5f, 11.5f)
+                lineTo(13.5f, 15.5f)
+                lineTo(16f, 13f)
+                lineTo(19.5f, 16.5f)
+            }
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(15.5f, 8.2f)
+                curveTo(14.7f, 8.2f, 14f, 8.9f, 14f, 9.7f)
+                curveTo(14f, 10.5f, 14.7f, 11.2f, 15.5f, 11.2f)
+                curveTo(16.3f, 11.2f, 17f, 10.5f, 17f, 9.7f)
+                curveTo(17f, 8.9f, 16.3f, 8.2f, 15.5f, 8.2f)
+                close()
+            }
+        }
+    }
+
+    val Check: ImageVector by lazy {
+        strokeIcon("NyxCheck") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.1f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(5f, 12.5f)
+                lineTo(9.8f, 17.2f)
+                lineTo(19f, 7.5f)
+            }
+        }
+    }
 }

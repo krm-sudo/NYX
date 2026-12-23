@@ -156,7 +156,7 @@ fun ViewOnceMediaScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Sekali Lihat",
+                        text = "Media",
                         fontSize = 34.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.8).sp,
@@ -186,7 +186,7 @@ fun ViewOnceMediaScreen(
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     IosSegmentItem("Semua Media", !onlyViewOnce, Modifier.weight(1f)) { onlyViewOnce = false }
-                    IosSegmentItem("Khusus 1× View-Once", onlyViewOnce, Modifier.weight(1f)) { onlyViewOnce = true }
+                    IosSegmentItem("Sekali Lihat", onlyViewOnce, Modifier.weight(1f)) { onlyViewOnce = true }
                 }
             }
         }
@@ -564,7 +564,7 @@ fun MediaPreviewOverlay(
                 if (onDelete != null) {
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
                             .background(palette.danger.copy(alpha = 0.24f))
                             .bouncyClickable { showDeleteConfirm = true },
@@ -574,13 +574,13 @@ fun MediaPreviewOverlay(
                             imageVector = NyxIcons.DeletedRadar,
                             contentDescription = "Hapus",
                             tint = Color(0xFFFF6961),
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                 }
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.16f))
                         .bouncyClickable(onClick = onClose),
@@ -590,7 +590,7 @@ fun MediaPreviewOverlay(
                         imageVector = NyxIcons.Close,
                         contentDescription = "Tutup",
                         tint = Color.White,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                 }
             }

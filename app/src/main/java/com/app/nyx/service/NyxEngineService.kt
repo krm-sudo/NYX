@@ -14,6 +14,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.app.nyx.MainActivity
 import com.app.nyx.R
+import com.app.nyx.data.NyxAutoVault
 import com.app.nyx.data.NyxEngineClient
 import com.app.nyx.data.NyxPreferences
 import kotlinx.coroutines.CoroutineScope
@@ -26,8 +27,10 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * Foreground service that supervises the embedded Go whatsmeow binary (libnyx_engine.so)
- * unpacked inside applicationInfo.nativeLibraryDir.
+ * Foreground service that supervises the embedded Go whatsmeow binary (libnyx_engine.so):
+ * - Runs NyxAutoVault.autoRestoreIfNeeded BEFORE booting engine on fresh install/reset.
+ * - Continuously backs up new messages & media to /Documents/NYX/ in background (every 6s).
+ * - Provides a direct "Nonaktifkan" action button in the notification shade to turn off Nyx Shield.
  */
 class NyxEngineService : Service() {
 
@@ -38,20 +41,32 @@ class NyxEngineService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        val notif = buildNotification("NYX Shield aktif di latar belakang")
+        val notif = buildNotification("Nyx Shield aktif di latar belakang")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
             startForeground(NOTIF_ID, notif)
         }
         startSupervisorLoop()
+        startAutoBackupLoop()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopEngineProcess()
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_DISABLE_SHIELD -> {
+                NyxPreferences(applicationContext).shieldEnabled = false
+                serviceScope.launch {
+                    runCatching { NyxAutoVault.autoSyncToExternal(applicationContext) }
+                    stopEngineProcess()
+                    stopSelf()
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_STOP -> {
+                stopEngineProcess()
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
         return START_STICKY
     }
@@ -76,8 +91,23 @@ class NyxEngineService : Service() {
         }.getOrDefault("")
     }
 
+    private fun startAutoBackupLoop() {
+        serviceScope.launch {
+            delay(4_000L)
+            while (isActive) {
+                runCatching {
+                    NyxAutoVault.autoSyncToExternal(applicationContext)
+                }
+                delay(6_000L)
+            }
+        }
+    }
+
     private fun startSupervisorLoop() {
         serviceScope.launch {
+            // Auto-restore from /Documents/NYX/ BEFORE Go engine boots on fresh install/reset
+            runCatching { NyxAutoVault.autoRestoreIfNeeded(applicationContext) }
+
             val prefs = NyxPreferences(applicationContext)
             val token = prefs.getOrCreateEngineToken()
             val dataDir = File(filesDir, "nyx_engine").apply { mkdirs() }
@@ -106,9 +136,8 @@ class NyxEngineService : Service() {
                     }
                     val proc = pb.start()
                     engineProcess = proc
-                    updateNotification("NYX Shield aktif • Auto-Decrypt View-Once & Anti-Hapus")
+                    updateNotification("Nyx Shield aktif • Auto-Decrypt Sekali Lihat & Anti-Hapus")
 
-                    // Drain stdout/stderr so pipe never blocks
                     proc.inputStream.bufferedReader().use { reader ->
                         while (reader.readLine() != null) {
                             // Keep stream drained
@@ -137,10 +166,10 @@ class NyxEngineService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "NYX Shield Engine",
+                "Nyx Shield Engine",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Menjaga koneksi WhatsApp NYX tetap aktif untuk View-Once & Anti-Hapus"
+                description = "Menjaga koneksi WhatsApp Nyx tetap aktif untuk Sekali Lihat & Anti-Hapus"
                 setShowBadge(false)
             }
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -158,13 +187,25 @@ class NyxEngineService : Service() {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+
+        val disableIntent = Intent(this, NyxEngineService::class.java).apply {
+            action = ACTION_DISABLE_SHIELD
+        }
+        val disablePi = PendingIntent.getService(
+            this,
+            1,
+            disableIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_nyx_notif)
-            .setContentTitle("NYX Shield")
+            .setContentTitle("Nyx Shield")
             .setContentText(subtitle)
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(pi)
+            .addAction(0, "Nonaktifkan", disablePi)
             .build()
     }
 
@@ -179,6 +220,7 @@ class NyxEngineService : Service() {
         private const val CHANNEL_ID = "nyx_engine_channel"
         private const val NOTIF_ID = 7071
         const val ACTION_STOP = "com.app.nyx.ACTION_STOP_ENGINE"
+        const val ACTION_DISABLE_SHIELD = "com.app.nyx.ACTION_DISABLE_SHIELD"
 
         fun start(context: Context) {
             val intent = Intent(context, NyxEngineService::class.java)

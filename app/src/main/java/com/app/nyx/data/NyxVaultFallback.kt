@@ -283,4 +283,20 @@ object NyxVaultFallback {
         }
         runCatching { NyxAutoVault.autoSyncToExternal(context) }
     }
+
+    suspend fun deleteChat(context: Context, chatJid: String) = withContext(Dispatchers.IO) {
+        val db = openReadWrite(context) ?: return@withContext
+        db.use { sql ->
+            runCatching {
+                sql.rawQuery("SELECT media_path FROM messages WHERE chat_jid = ? AND media_path != ''", arrayOf(chatJid)).use { c ->
+                    while (c.moveToNext()) {
+                        val p = c.getString(0) ?: ""
+                        if (p.isNotBlank()) runCatching { File(p).delete() }
+                    }
+                }
+                sql.delete("messages", "chat_jid = ?", arrayOf(chatJid))
+            }
+        }
+        runCatching { NyxAutoVault.autoSyncToExternal(context, forceAllowEmpty = true) }
+    }
 }
