@@ -1,0 +1,744 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/store/sqlstore"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+	waLog "go.mau.fi/whatsmeow/util/log"
+	_ "modernc.org/sqlite"
+)
+
+type Engine struct {
+	mu          sync.RWMutex
+	dataDir     string
+	mediaDir    string
+	token       string
+	db          *sql.DB
+	container   *sqlstore.Container
+	client      *whatsmeow.Client
+	pairingCode string
+	lastError   string
+}
+
+type MsgRow struct {
+	ID          string `json:"id"`
+	ChatJID     string `json:"chatJid"`
+	ChatName    string `json:"chatName"`
+	SenderJID   string `json:"senderJid"`
+	SenderName  string `json:"senderName"`
+	IsFromMe    bool   `json:"isFromMe"`
+	Text        string `json:"text"`
+	MediaType   string `json:"mediaType"`
+	MimeType    string `json:"mimeType"`
+	MediaPath   string `json:"mediaPath"`
+	IsViewOnce  bool   `json:"isViewOnce"`
+	IsDeleted   bool   `json:"isDeleted"`
+	DeletedAt   int64  `json:"deletedAt"`
+	Timestamp   int64  `json:"timestamp"`
+}
+
+type ChatSummary struct {
+	ChatJID       string `json:"chatJid"`
+	ChatName      string `json:"chatName"`
+	LastText      string `json:"lastText"`
+	LastMediaType string `json:"lastMediaType"`
+	LastTimestamp int64  `json:"lastTimestamp"`
+	TotalCount    int    `json:"totalCount"`
+	DeletedCount  int    `json:"deletedCount"`
+	ViewOnceCount int    `json:"viewOnceCount"`
+}
+
+func main() {
+	port := flag.Int("port", 19847, "local HTTP port")
+	dataDir := flag.String("data", ".", "data directory")
+	token := flag.String("token", "", "shared auth token")
+	flag.Parse()
+
+	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
+		fmt.Fprintf(os.Stderr, "mkdir dataDir: %v\n", err)
+		os.Exit(1)
+	}
+	mediaDir := filepath.Join(*dataDir, "media")
+	_ = os.MkdirAll(mediaDir, 0o700)
+
+	eng := &Engine{
+		dataDir:  *dataDir,
+		mediaDir: mediaDir,
+		token:    *token,
+	}
+
+	if err := eng.initVaultDB(); err != nil {
+		fmt.Fprintf(os.Stderr, "initVaultDB: %v\n", err)
+		os.Exit(1)
+	}
+
+	if err := eng.initWhatsApp(); err != nil {
+		eng.setError(err.Error())
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/status", eng.auth(eng.handleStatus))
+	mux.HandleFunc("/pair", eng.auth(eng.handlePair))
+	mux.HandleFunc("/logout", eng.auth(eng.handleLogout))
+	mux.HandleFunc("/chats", eng.auth(eng.handleChats))
+	mux.HandleFunc("/messages", eng.auth(eng.handleMessages))
+	mux.HandleFunc("/deleted", eng.auth(eng.handleDeleted))
+	mux.HandleFunc("/viewonce", eng.auth(eng.handleViewOnce))
+	mux.HandleFunc("/search", eng.auth(eng.handleSearch))
+	mux.HandleFunc("/clear", eng.auth(eng.handleClear))
+
+	addr := fmt.Sprintf("127.0.0.1:%d", *port)
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	if err := srv.ListenAndServe(); err != nil {
+		fmt.Fprintf(os.Stderr, "http server: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func (e *Engine) auth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if e.token != "" && r.Header.Get("X-Nyx-Token") != e.token {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		next(w, r)
+	}
+}
+
+func (e *Engine) setError(msg string) {
+	e.mu.Lock()
+	e.lastError = msg
+	e.mu.Unlock()
+}
+
+func (e *Engine) initVaultDB() error {
+	dbPath := filepath.Join(e.dataDir, "nyx_vault.db")
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)", dbPath)
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return err
+	}
+	schema := `
+	CREATE TABLE IF NOT EXISTS messages (
+		id TEXT PRIMARY KEY,
+		chat_jid TEXT NOT NULL,
+		chat_name TEXT NOT NULL DEFAULT '',
+		sender_jid TEXT NOT NULL DEFAULT '',
+		sender_name TEXT NOT NULL DEFAULT '',
+		is_from_me INTEGER NOT NULL DEFAULT 0,
+		text TEXT NOT NULL DEFAULT '',
+		media_type TEXT NOT NULL DEFAULT '',
+		mime_type TEXT NOT NULL DEFAULT '',
+		media_path TEXT NOT NULL DEFAULT '',
+		is_view_once INTEGER NOT NULL DEFAULT 0,
+		is_deleted INTEGER NOT NULL DEFAULT 0,
+		deleted_at INTEGER NOT NULL DEFAULT 0,
+		timestamp INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_jid, timestamp DESC);
+	CREATE INDEX IF NOT EXISTS idx_messages_deleted ON messages(is_deleted, deleted_at DESC);
+	CREATE INDEX IF NOT EXISTS idx_messages_vo ON messages(is_view_once, timestamp DESC);
+	`
+	if _, err := db.Exec(schema); err != nil {
+		return err
+	}
+	e.db = db
+	return nil
+}
+
+func (e *Engine) initWhatsApp() error {
+	ctx := context.Background()
+	waDB := filepath.Join(e.dataDir, "nyx_wa_session.db")
+	dsn := fmt.Sprintf("file:%s?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)", waDB)
+	container, err := sqlstore.New(ctx, "sqlite", dsn, waLog.Noop)
+	if err != nil {
+		return err
+	}
+	deviceStore, err := container.GetFirstDevice(ctx)
+	if err != nil {
+		return err
+	}
+	client := whatsmeow.NewClient(deviceStore, waLog.Noop)
+	client.AddEventHandler(e.onEvent)
+
+	e.mu.Lock()
+	e.container = container
+	e.client = client
+	e.mu.Unlock()
+
+	if client.Store.ID != nil {
+		go func() {
+			if err := client.Connect(); err != nil {
+				e.setError("Reconnect gagal: " + err.Error())
+			}
+		}()
+	}
+	return nil
+}
+
+func (e *Engine) onEvent(rawEvt any) {
+	switch evt := rawEvt.(type) {
+	case *events.Connected:
+		e.mu.Lock()
+		e.lastError = ""
+		if e.client != nil && e.client.Store.ID != nil {
+			e.pairingCode = ""
+		}
+		e.mu.Unlock()
+
+	case *events.PairSuccess:
+		e.mu.Lock()
+		e.pairingCode = ""
+		e.lastError = ""
+		e.mu.Unlock()
+
+	case *events.LoggedOut:
+		e.mu.Lock()
+		e.pairingCode = ""
+		e.lastError = "Sesi WhatsApp terputus. Silakan pairing ulang."
+		e.mu.Unlock()
+
+	case *events.Message:
+		e.handleIncomingMessage(evt)
+	}
+}
+
+func unwrapMessage(m *waE2E.Message) (*waE2E.Message, bool) {
+	cur := m
+	isViewOnce := false
+	for depth := 0; cur != nil && depth < 8; depth++ {
+		if vo := cur.GetViewOnceMessage(); vo != nil && vo.GetMessage() != nil {
+			isViewOnce = true
+			cur = vo.GetMessage()
+			continue
+		}
+		if vo2 := cur.GetViewOnceMessageV2(); vo2 != nil && vo2.GetMessage() != nil {
+			isViewOnce = true
+			cur = vo2.GetMessage()
+			continue
+		}
+		if vo2e := cur.GetViewOnceMessageV2Extension(); vo2e != nil && vo2e.GetMessage() != nil {
+			isViewOnce = true
+			cur = vo2e.GetMessage()
+			continue
+		}
+		if eph := cur.GetEphemeralMessage(); eph != nil && eph.GetMessage() != nil {
+			cur = eph.GetMessage()
+			continue
+		}
+		if doc := cur.GetDocumentWithCaptionMessage(); doc != nil && doc.GetMessage() != nil {
+			cur = doc.GetMessage()
+			continue
+		}
+		if dsm := cur.GetDeviceSentMessage(); dsm != nil && dsm.GetMessage() != nil {
+			cur = dsm.GetMessage()
+			continue
+		}
+		break
+	}
+	return cur, isViewOnce
+}
+
+func (e *Engine) resolveChatName(chat types.JID, sender types.JID, pushName string, isFromMe bool) string {
+	if chat.Server == types.GroupServer {
+		e.mu.RLock()
+		cli := e.client
+		e.mu.RUnlock()
+		if cli != nil {
+			if gi, err := cli.GetGroupInfo(context.Background(), chat); err == nil && gi != nil && gi.Name != "" {
+				return gi.Name
+			}
+		}
+		return "Grup " + chat.User
+	}
+	if !isFromMe && strings.TrimSpace(pushName) != "" {
+		return strings.TrimSpace(pushName)
+	}
+	e.mu.RLock()
+	cli := e.client
+	e.mu.RUnlock()
+	if cli != nil && cli.Store != nil && cli.Store.Contacts != nil {
+		if contact, err := cli.Store.Contacts.GetContact(context.Background(), chat); err == nil {
+			if contact.FullName != "" {
+				return contact.FullName
+			}
+			if contact.PushName != "" {
+				return contact.PushName
+			}
+		}
+	}
+	return "+" + chat.User
+}
+
+func (e *Engine) handleIncomingMessage(evt *events.Message) {
+	if evt == nil || evt.Message == nil {
+		return
+	}
+	info := evt.Info
+	if info.Chat.Server == types.BroadcastServer || info.Chat.Server == types.NewsletterServer {
+		return
+	}
+
+	rawMsg, isViewOnce := unwrapMessage(evt.Message)
+	if rawMsg == nil {
+		return
+	}
+
+	// 1. Detect REVOKE (Anti-Delete Shield: mark deleted WITHOUT wiping original text/media!)
+	if pm := rawMsg.GetProtocolMessage(); pm != nil {
+		if pm.GetType() == waE2E.ProtocolMessage_REVOKE && pm.GetKey() != nil {
+			targetID := pm.GetKey().GetID()
+			if targetID != "" {
+				nowMs := time.Now().UnixMilli()
+				_, _ = e.db.Exec(
+					`UPDATE messages SET is_deleted = 1, deleted_at = CASE WHEN deleted_at = 0 THEN ? ELSE deleted_at END WHERE id = ?`,
+					nowMs, targetID,
+				)
+			}
+			return
+		}
+		return
+	}
+
+	var text, mediaType, mimeType string
+	var downloadable whatsmeow.DownloadableMessage
+
+	switch {
+	case rawMsg.GetConversation() != "":
+		text = rawMsg.GetConversation()
+	case rawMsg.GetExtendedTextMessage() != nil:
+		text = rawMsg.GetExtendedTextMessage().GetText()
+	case rawMsg.GetImageMessage() != nil:
+		img := rawMsg.GetImageMessage()
+		if img.GetViewOnce() {
+			isViewOnce = true
+		}
+		text = img.GetCaption()
+		mediaType = "image"
+		mimeType = img.GetMimetype()
+		downloadable = img
+	case rawMsg.GetVideoMessage() != nil:
+		vid := rawMsg.GetVideoMessage()
+		if vid.GetViewOnce() {
+			isViewOnce = true
+		}
+		text = vid.GetCaption()
+		mediaType = "video"
+		mimeType = vid.GetMimetype()
+		downloadable = vid
+	case rawMsg.GetPtvMessage() != nil:
+		ptv := rawMsg.GetPtvMessage()
+		if ptv.GetViewOnce() {
+			isViewOnce = true
+		}
+		text = ptv.GetCaption()
+		mediaType = "video"
+		mimeType = ptv.GetMimetype()
+		downloadable = ptv
+	case rawMsg.GetAudioMessage() != nil:
+		aud := rawMsg.GetAudioMessage()
+		if aud.GetViewOnce() {
+			isViewOnce = true
+		}
+		mediaType = "audio"
+		mimeType = aud.GetMimetype()
+		downloadable = aud
+	case rawMsg.GetDocumentMessage() != nil:
+		doc := rawMsg.GetDocumentMessage()
+		text = doc.GetTitle()
+		if doc.GetCaption() != "" {
+			text = doc.GetCaption()
+		}
+		mediaType = "document"
+		mimeType = doc.GetMimetype()
+		downloadable = doc
+	case rawMsg.GetStickerMessage() != nil:
+		stk := rawMsg.GetStickerMessage()
+		mediaType = "sticker"
+		mimeType = stk.GetMimetype()
+		downloadable = stk
+	default:
+		return
+	}
+
+	if text == "" && mediaType == "" {
+		return
+	}
+
+	msgID := info.ID
+	chatJID := info.Chat.ToNonAD().String()
+	senderJID := info.Sender.ToNonAD().String()
+	senderName := strings.TrimSpace(info.PushName)
+	if senderName == "" {
+		if info.IsFromMe {
+			senderName = "Saya"
+		} else {
+			senderName = "+" + info.Sender.User
+		}
+	}
+	chatName := e.resolveChatName(info.Chat.ToNonAD(), info.Sender.ToNonAD(), info.PushName, info.IsFromMe)
+	tsMs := info.Timestamp.UnixMilli()
+	if tsMs == 0 {
+		tsMs = time.Now().UnixMilli()
+	}
+
+	// Insert with Anti-Wipe (INSERT OR IGNORE so we never overwrite an already-captured record!)
+	_, _ = e.db.Exec(`
+		INSERT OR IGNORE INTO messages
+		(id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0, 0, ?)
+	`, msgID, chatJID, chatName, senderJID, senderName, boolToInt(info.IsFromMe), text, mediaType, mimeType, boolToInt(isViewOnce), tsMs)
+
+	// Pre-decrypt & save media IMMEDIATELY (especially View-Once & incoming photos/videos/audio)
+	if downloadable != nil && (isViewOnce || mediaType == "image" || mediaType == "video" || mediaType == "audio") {
+		go e.preDecryptAndSave(msgID, mediaType, mimeType, downloadable)
+	}
+}
+
+func (e *Engine) preDecryptAndSave(msgID, mediaType, mimeType string, dl whatsmeow.DownloadableMessage) {
+	e.mu.RLock()
+	cli := e.client
+	e.mu.RUnlock()
+	if cli == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+
+	data, err := cli.Download(ctx, dl)
+	if err != nil || len(data) == 0 {
+		return
+	}
+	ext := guessExt(mediaType, mimeType)
+	safeID := regexp.MustCompile(`[^a-zA-Z0-9_-]`).ReplaceAllString(msgID, "_")
+	outPath := filepath.Join(e.mediaDir, safeID+ext)
+	if err := os.WriteFile(outPath, data, 0o600); err != nil {
+		return
+	}
+	_, _ = e.db.Exec(`UPDATE messages SET media_path = ? WHERE id = ?`, outPath, msgID)
+}
+
+func guessExt(mediaType, mimeType string) string {
+	if mimeType != "" {
+		if exts, err := mime.ExtensionsByType(strings.Split(mimeType, ";")[0]); err == nil && len(exts) > 0 {
+			for _, ex := range exts {
+				if ex == ".jpg" || ex == ".png" || ex == ".webp" || ex == ".mp4" || ex == ".ogg" || ex == ".mp3" || ex == ".m4a" || ex == ".pdf" {
+					return ex
+				}
+			}
+			return exts[0]
+		}
+	}
+	switch mediaType {
+	case "image":
+		return ".jpg"
+	case "video":
+		return ".mp4"
+	case "audio":
+		return ".ogg"
+	case "sticker":
+		return ".webp"
+	default:
+		return ".bin"
+	}
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func cleanPhone(raw string) string {
+	digits := regexp.MustCompile(`\D`).ReplaceAllString(strings.TrimSpace(raw), "")
+	if strings.HasPrefix(digits, "0") && len(digits) >= 9 {
+		digits = "62" + digits[1:]
+	}
+	return digits
+}
+
+func (e *Engine) handleStatus(w http.ResponseWriter, r *http.Request) {
+	e.mu.RLock()
+	cli := e.client
+	code := e.pairingCode
+	lastErr := e.lastError
+	e.mu.RUnlock()
+
+	connected := false
+	loggedIn := false
+	jid := ""
+	pushName := ""
+	if cli != nil {
+		connected = cli.IsConnected()
+		loggedIn = cli.IsLoggedIn() && cli.Store.ID != nil
+		if cli.Store.ID != nil {
+			jid = cli.Store.ID.ToNonAD().String()
+			pushName = cli.Store.PushName
+		}
+	}
+
+	var totalCount, delCount, voCount int
+	_ = e.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(CASE WHEN is_deleted=1 THEN 1 ELSE 0 END),0), COALESCE(SUM(CASE WHEN is_view_once=1 THEN 1 ELSE 0 END),0) FROM messages`).
+		Scan(&totalCount, &delCount, &voCount)
+
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"connected":     connected,
+		"loggedIn":      loggedIn,
+		"jid":           jid,
+		"pushName":      pushName,
+		"pairingCode":   code,
+		"lastError":     lastErr,
+		"messageCount":  totalCount,
+		"deletedCount":  delCount,
+		"viewOnceCount": voCount,
+	})
+}
+
+func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		Phone string `json:"phone"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, `{"error":"invalid json"}`, http.StatusBadRequest)
+		return
+	}
+	phone := cleanPhone(body.Phone)
+	if len(phone) < 9 {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Nomor WhatsApp tidak valid (contoh: 0812xxxx atau 62812xxxx)."})
+		return
+	}
+
+	e.mu.RLock()
+	cli := e.client
+	e.mu.RUnlock()
+	if cli == nil {
+		if err := e.initWhatsApp(); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		e.mu.RLock()
+		cli = e.client
+		e.mu.RUnlock()
+	}
+
+	if cli.Store.ID != nil {
+		_ = json.NewEncoder(w).Encode(map[string]any{"alreadyLoggedIn": true, "jid": cli.Store.ID.ToNonAD().String()})
+		return
+	}
+
+	if !cli.IsConnected() {
+		if err := cli.Connect(); err != nil {
+			e.setError(err.Error())
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal terhubung ke server WhatsApp: " + err.Error()})
+			return
+		}
+		time.Sleep(1500 * time.Millisecond)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	code, err := cli.PairPhone(ctx, phone, true, whatsmeow.PairClientChrome, "Chrome (Linux)")
+	if err != nil {
+		e.setError(err.Error())
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal membuat kode pairing: " + err.Error()})
+		return
+	}
+
+	e.mu.Lock()
+	e.pairingCode = code
+	e.lastError = ""
+	e.mu.Unlock()
+
+	_ = json.NewEncoder(w).Encode(map[string]string{"code": code})
+}
+
+func (e *Engine) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	e.mu.Lock()
+	cli := e.client
+	e.pairingCode = ""
+	e.lastError = ""
+	e.mu.Unlock()
+
+	if cli != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		_ = cli.Logout(ctx)
+		cancel()
+		cli.Disconnect()
+	}
+	_ = os.Remove(filepath.Join(e.dataDir, "nyx_wa_session.db"))
+	_ = os.Remove(filepath.Join(e.dataDir, "nyx_wa_session.db-wal"))
+	_ = os.Remove(filepath.Join(e.dataDir, "nyx_wa_session.db-shm"))
+	_ = e.initWhatsApp()
+
+	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+}
+
+func (e *Engine) handleChats(w http.ResponseWriter, r *http.Request) {
+	rows, err := e.db.Query(`
+		SELECT
+			m.chat_jid,
+			COALESCE((SELECT chat_name FROM messages WHERE chat_jid = m.chat_jid AND chat_name != '' ORDER BY timestamp DESC LIMIT 1), m.chat_jid),
+			COALESCE((SELECT text FROM messages WHERE chat_jid = m.chat_jid ORDER BY timestamp DESC LIMIT 1), ''),
+			COALESCE((SELECT media_type FROM messages WHERE chat_jid = m.chat_jid ORDER BY timestamp DESC LIMIT 1), ''),
+			MAX(m.timestamp) AS last_ts,
+			COUNT(*) AS total_cnt,
+			SUM(CASE WHEN m.is_deleted = 1 THEN 1 ELSE 0 END) AS del_cnt,
+			SUM(CASE WHEN m.is_view_once = 1 THEN 1 ELSE 0 END) AS vo_cnt
+		FROM messages m
+		GROUP BY m.chat_jid
+		ORDER BY last_ts DESC
+		LIMIT 200
+	`)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+
+	out := make([]ChatSummary, 0)
+	for rows.Next() {
+		var c ChatSummary
+		if err := rows.Scan(&c.ChatJID, &c.ChatName, &c.LastText, &c.LastMediaType, &c.LastTimestamp, &c.TotalCount, &c.DeletedCount, &c.ViewOnceCount); err == nil {
+			out = append(out, c)
+		}
+	}
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+func scanMsgRows(rows *sql.Rows) []MsgRow {
+	out := make([]MsgRow, 0)
+	for rows.Next() {
+		var m MsgRow
+		var fromMe, isVO, isDel int
+		if err := rows.Scan(
+			&m.ID, &m.ChatJID, &m.ChatName, &m.SenderJID, &m.SenderName,
+			&fromMe, &m.Text, &m.MediaType, &m.MimeType, &m.MediaPath,
+			&isVO, &isDel, &m.DeletedAt, &m.Timestamp,
+		); err == nil {
+			m.IsFromMe = fromMe == 1
+			m.IsViewOnce = isVO == 1
+			m.IsDeleted = isDel == 1
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func (e *Engine) handleMessages(w http.ResponseWriter, r *http.Request) {
+	chatJID := r.URL.Query().Get("chatJid")
+	rows, err := e.db.Query(`
+		SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp
+		FROM messages
+		WHERE chat_jid = ?
+		ORDER BY timestamp ASC
+		LIMIT 400
+	`, chatJID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+	_ = json.NewEncoder(w).Encode(scanMsgRows(rows))
+}
+
+func (e *Engine) handleDeleted(w http.ResponseWriter, r *http.Request) {
+	rows, err := e.db.Query(`
+		SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp
+		FROM messages
+		WHERE is_deleted = 1
+		ORDER BY deleted_at DESC, timestamp DESC
+		LIMIT 200
+	`)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+	_ = json.NewEncoder(w).Encode(scanMsgRows(rows))
+}
+
+func (e *Engine) handleViewOnce(w http.ResponseWriter, r *http.Request) {
+	rows, err := e.db.Query(`
+		SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp
+		FROM messages
+		WHERE is_view_once = 1 OR media_path != ''
+		ORDER BY is_view_once DESC, timestamp DESC
+		LIMIT 200
+	`)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+	_ = json.NewEncoder(w).Encode(scanMsgRows(rows))
+}
+
+func (e *Engine) handleSearch(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		_ = json.NewEncoder(w).Encode([]MsgRow{})
+		return
+	}
+	like := "%" + q + "%"
+	rows, err := e.db.Query(`
+		SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp
+		FROM messages
+		WHERE text LIKE ? OR sender_name LIKE ? OR chat_name LIKE ?
+		ORDER BY timestamp DESC
+		LIMIT 120
+	`, like, like, like)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+	_ = json.NewEncoder(w).Encode(scanMsgRows(rows))
+}
+
+func (e *Engine) handleClear(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	_, _ = e.db.Exec(`DELETE FROM messages`)
+	if entries, err := os.ReadDir(e.mediaDir); err == nil {
+		for _, ent := range entries {
+			_ = os.Remove(filepath.Join(e.mediaDir, ent.Name()))
+		}
+	}
+	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+}

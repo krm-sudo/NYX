@@ -1,0 +1,282 @@
+package com.app.nyx.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+class NyxEngineClient(private val token: String) {
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .build()
+
+    private val baseUrl = "http://127.0.0.1:$ENGINE_PORT"
+
+    suspend fun getStatus(): EngineStatus = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$baseUrl/status")
+                .header("X-Nyx-Token", token)
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext EngineStatus(engineReachable = false)
+                val body = resp.body?.string().orEmpty()
+                val obj = JSONObject(body)
+                EngineStatus(
+                    engineReachable = true,
+                    connected = obj.optBoolean("connected", false),
+                    loggedIn = obj.optBoolean("loggedIn", false),
+                    jid = obj.optString("jid", ""),
+                    pushName = obj.optString("pushName", ""),
+                    pairingCode = obj.optString("pairingCode", ""),
+                    lastError = obj.optString("lastError", ""),
+                    messageCount = obj.optInt("messageCount", 0),
+                    deletedCount = obj.optInt("deletedCount", 0),
+                    viewOnceCount = obj.optInt("viewOnceCount", 0)
+                )
+            }
+        } catch (_: Exception) {
+            EngineStatus(engineReachable = false)
+        }
+    }
+
+    suspend fun requestPairCode(phone: String): PairResult = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().put("phone", phone).toString()
+            val req = Request.Builder()
+                .url("$baseUrl/pair")
+                .header("X-Nyx-Token", token)
+                .post(payload.toRequestBody(JSON_MEDIA))
+                .build()
+            http.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val obj = runCatching { JSONObject(raw) }.getOrNull()
+                if (!resp.isSuccessful) {
+                    val errMsg = obj?.optString("error").takeIf { !it.isNullOrBlank() }
+                        ?: "Gagal meminta kode pairing (HTTP ${resp.code})."
+                    return@withContext PairResult(ok = false, error = errMsg)
+                }
+                if (obj?.optBoolean("alreadyLoggedIn", false) == true) {
+                    return@withContext PairResult(ok = true, alreadyLoggedIn = true)
+                }
+                val code = obj?.optString("code", "").orEmpty()
+                if (code.isBlank()) {
+                    return@withContext PairResult(ok = false, error = "Kode pairing kosong dari engine.")
+                }
+                PairResult(ok = true, code = code)
+            }
+        } catch (e: Exception) {
+            PairResult(ok = false, error = "Engine NYX belum siap: ${e.message ?: "koneksi gagal"}")
+        }
+    }
+
+    suspend fun logout(): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$baseUrl/logout")
+                .header("X-Nyx-Token", token)
+                .post("{}".toRequestBody(JSON_MEDIA))
+                .build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun clearHistory(): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$baseUrl/clear")
+                .header("X-Nyx-Token", token)
+                .post("{}".toRequestBody(JSON_MEDIA))
+                .build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun getChats(): List<WaChatSummary> = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$baseUrl/chats")
+                .header("X-Nyx-Token", token)
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                val arr = JSONArray(resp.body?.string().orEmpty())
+                buildList(arr.length()) {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        add(
+                            WaChatSummary(
+                                chatJid = o.optString("chatJid"),
+                                chatName = o.optString("chatName"),
+                                lastText = o.optString("lastText"),
+                                lastMediaType = o.optString("lastMediaType"),
+                                lastTimestamp = o.optLong("lastTimestamp"),
+                                totalCount = o.optInt("totalCount"),
+                                deletedCount = o.optInt("deletedCount"),
+                                viewOnceCount = o.optInt("viewOnceCount")
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun getMessages(chatJid: String): List<WaMessage> = withContext(Dispatchers.IO) {
+        val enc = URLEncoder.encode(chatJid, "UTF-8")
+        fetchMessageList("$baseUrl/messages?chatJid=$enc")
+    }
+
+    suspend fun getDeletedMessages(): List<WaMessage> = withContext(Dispatchers.IO) {
+        fetchMessageList("$baseUrl/deleted")
+    }
+
+    suspend fun getViewOnceMedia(): List<WaMessage> = withContext(Dispatchers.IO) {
+        fetchMessageList("$baseUrl/viewonce")
+    }
+
+    suspend fun searchMessages(query: String): List<WaMessage> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return@withContext emptyList()
+        val enc = URLEncoder.encode(trimmed, "UTF-8")
+        fetchMessageList("$baseUrl/search?q=$enc")
+    }
+
+    private fun fetchMessageList(url: String): List<WaMessage> {
+        return try {
+            val req = Request.Builder()
+                .url(url)
+                .header("X-Nyx-Token", token)
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList()
+                val arr = JSONArray(resp.body?.string().orEmpty())
+                buildList(arr.length()) {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        add(
+                            WaMessage(
+                                id = o.optString("id"),
+                                chatJid = o.optString("chatJid"),
+                                chatName = o.optString("chatName"),
+                                senderJid = o.optString("senderJid"),
+                                senderName = o.optString("senderName"),
+                                isFromMe = o.optBoolean("isFromMe"),
+                                text = o.optString("text"),
+                                mediaType = o.optString("mediaType"),
+                                mimeType = o.optString("mimeType"),
+                                mediaPath = o.optString("mediaPath"),
+                                isViewOnce = o.optBoolean("isViewOnce"),
+                                isDeleted = o.optBoolean("isDeleted"),
+                                deletedAt = o.optLong("deletedAt"),
+                                timestamp = o.optLong("timestamp")
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    companion object {
+        const val ENGINE_PORT = 19847
+        private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+
+        /**
+         * Exports a decrypted local View-Once/media file into Android public Gallery / Downloads
+         * (Pictures/NYX, Movies/NYX, Music/NYX, or Download/NYX) via MediaStore.
+         */
+        suspend fun saveMediaToGallery(context: Context, msg: WaMessage): Result<String> =
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val src = File(msg.mediaPath)
+                    require(src.exists() && src.length() > 0L) {
+                        "File media belum tersedia atau sudah dihapus dari cache."
+                    }
+
+                    val ext = src.extension.ifBlank {
+                        when (msg.mediaType) {
+                            "image" -> "jpg"
+                            "video" -> "mp4"
+                            "audio" -> "ogg"
+                            "sticker" -> "webp"
+                            else -> "bin"
+                        }
+                    }
+                    val safePrefix = if (msg.isViewOnce) "NYX_VO" else "NYX"
+                    val displayName = "${safePrefix}_${msg.timestamp}.$ext"
+                    val mime = msg.mimeType.ifBlank {
+                        when (msg.mediaType) {
+                            "image" -> "image/jpeg"
+                            "video" -> "video/mp4"
+                            "audio" -> "audio/ogg"
+                            "sticker" -> "image/webp"
+                            else -> "application/octet-stream"
+                        }
+                    }
+
+                    val resolver = context.contentResolver
+                    val (collectionUri, relDir) = when (msg.mediaType) {
+                        "video" -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_MOVIES}/NYX"
+                        "audio" -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_MUSIC}/NYX"
+                        "image", "sticker" -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_PICTURES}/NYX"
+                        else -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_DOWNLOADS}/NYX"
+                        } else {
+                            MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_PICTURES}/NYX"
+                        }
+                    }
+
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                        put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            put(MediaStore.MediaColumns.RELATIVE_PATH, relDir)
+                            put(MediaStore.MediaColumns.IS_PENDING, 1)
+                        }
+                    }
+
+                    val uri = resolver.insert(collectionUri, values)
+                        ?: error("Gagal membuat entry MediaStore.")
+
+                    resolver.openOutputStream(uri)?.use { out ->
+                        src.inputStream().use { input -> input.copyTo(out) }
+                    } ?: error("Gagal menulis file ke Galeri.")
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val done = ContentValues().apply {
+                            put(MediaStore.MediaColumns.IS_PENDING, 0)
+                        }
+                        resolver.update(uri, done, null, null)
+                    }
+
+                    "$relDir/$displayName"
+                }
+            }
+    }
+}
