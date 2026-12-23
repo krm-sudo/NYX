@@ -293,12 +293,41 @@ private fun NyxRoot(
 
                     NyxTab.DELETED -> DeletedRadarScreen(
                         deletedMessages = deletedMessages,
-                        onPreviewMedia = { previewMedia = it }
+                        onPreviewMedia = { previewMedia = it },
+                        onDeleteItem = { msg ->
+                            deletedMessages = deletedMessages.filterNot { it.id == msg.id }
+                            scope.launch {
+                                NyxVaultFallback.deleteMessage(context, msg.id, msg.mediaPath)
+                                refreshAll()
+                            }
+                        },
+                        onClearAll = {
+                            deletedMessages = emptyList()
+                            scope.launch {
+                                NyxVaultFallback.clearDeletedHistory(context)
+                                refreshAll()
+                            }
+                        }
                     )
 
                     NyxTab.VIEW_ONCE -> ViewOnceMediaScreen(
                         mediaMessages = mediaMessages,
-                        onPreviewMedia = { previewMedia = it }
+                        onPreviewMedia = { previewMedia = it },
+                        onDeleteSavedOnly = { items ->
+                            val dropIds = items.map { it.id }.toSet()
+                            mediaMessages = mediaMessages.filterNot { it.id in dropIds }
+                            scope.launch {
+                                NyxVaultFallback.deleteMessagesByIds(context, items.map { it.id to it.mediaPath })
+                                refreshAll()
+                            }
+                        },
+                        onClearAll = { viewOnceOnly ->
+                            mediaMessages = if (viewOnceOnly) mediaMessages.filterNot { it.isViewOnce } else emptyList()
+                            scope.launch {
+                                NyxVaultFallback.clearMediaHistory(context, viewOnceOnly)
+                                refreshAll()
+                            }
+                        }
                     )
 
                     NyxTab.SETTINGS -> SettingsScreen(
@@ -379,6 +408,15 @@ private fun NyxRoot(
                         messages = activeChatMessages,
                         onBack = { activeChat = null },
                         onPreviewMedia = { previewMedia = it },
+                        onDeleteMessage = { msg ->
+                            activeChatMessages = activeChatMessages.filterNot { it.id == msg.id }
+                            deletedMessages = deletedMessages.filterNot { it.id == msg.id }
+                            mediaMessages = mediaMessages.filterNot { it.id == msg.id }
+                            scope.launch {
+                                NyxVaultFallback.deleteMessage(context, msg.id, msg.mediaPath)
+                                refreshAll()
+                            }
+                        },
                         onSendMessage = { text ->
                             val res = client.sendMessage(chat.chatJid, text)
                             if (res.isSuccess) {
@@ -413,7 +451,17 @@ private fun NyxRoot(
                 previewMedia?.let { msg ->
                     MediaPreviewOverlay(
                         msg = msg,
-                        onClose = { previewMedia = null }
+                        onClose = { previewMedia = null },
+                        onDelete = {
+                            previewMedia = null
+                            mediaMessages = mediaMessages.filterNot { it.id == msg.id }
+                            deletedMessages = deletedMessages.filterNot { it.id == msg.id }
+                            activeChatMessages = activeChatMessages.filterNot { it.id == msg.id }
+                            scope.launch {
+                                NyxVaultFallback.deleteMessage(context, msg.id, msg.mediaPath)
+                                refreshAll()
+                            }
+                        }
                     )
                 }
             }

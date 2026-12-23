@@ -211,4 +211,76 @@ object NyxVaultFallback {
         val f = File(avatarDir, "$digest.jpg")
         return if (f.exists() && f.length() > 100L) f.absolutePath else ""
     }
+
+    private fun openReadWrite(context: Context): SQLiteDatabase? {
+        val dbFile = File(File(context.filesDir, "nyx_engine"), "nyx_vault.db")
+        if (!dbFile.exists() || dbFile.length() == 0L) return null
+        return runCatching {
+            SQLiteDatabase.openDatabase(
+                dbFile.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+            )
+        }.getOrNull()
+    }
+
+    suspend fun deleteMessage(context: Context, msgId: String, mediaPath: String) = withContext(Dispatchers.IO) {
+        if (mediaPath.isNotBlank()) {
+            runCatching { File(mediaPath).delete() }
+        }
+        val db = openReadWrite(context) ?: return@withContext
+        db.use { sql ->
+            runCatching { sql.delete("messages", "id = ?", arrayOf(msgId)) }
+        }
+        runCatching { NyxAutoVault.autoSyncToExternal(context) }
+    }
+
+    suspend fun clearDeletedHistory(context: Context) = withContext(Dispatchers.IO) {
+        val db = openReadWrite(context) ?: return@withContext
+        db.use { sql ->
+            runCatching {
+                sql.rawQuery("SELECT media_path FROM messages WHERE is_deleted = 1 AND media_path != ''", null).use { c ->
+                    while (c.moveToNext()) {
+                        val p = c.getString(0) ?: ""
+                        if (p.isNotBlank()) runCatching { File(p).delete() }
+                    }
+                }
+                sql.delete("messages", "is_deleted = 1", null)
+            }
+        }
+        runCatching { NyxAutoVault.autoSyncToExternal(context) }
+    }
+
+    suspend fun clearMediaHistory(context: Context, viewOnceOnly: Boolean) = withContext(Dispatchers.IO) {
+        val db = openReadWrite(context) ?: return@withContext
+        val where = if (viewOnceOnly) "is_view_once = 1 AND media_path != ''" else "media_path != ''"
+        db.use { sql ->
+            runCatching {
+                sql.rawQuery("SELECT media_path FROM messages WHERE $where", null).use { c ->
+                    while (c.moveToNext()) {
+                        val p = c.getString(0) ?: ""
+                        if (p.isNotBlank()) runCatching { File(p).delete() }
+                    }
+                }
+                sql.delete("messages", where, null)
+            }
+        }
+        runCatching { NyxAutoVault.autoSyncToExternal(context) }
+    }
+
+    suspend fun deleteMessagesByIds(context: Context, items: List<Pair<String, String>>) = withContext(Dispatchers.IO) {
+        if (items.isEmpty()) return@withContext
+        items.forEach { (_, path) ->
+            if (path.isNotBlank()) runCatching { File(path).delete() }
+        }
+        val db = openReadWrite(context) ?: return@withContext
+        db.use { sql ->
+            runCatching {
+                items.forEach { (id, _) ->
+                    sql.delete("messages", "id = ?", arrayOf(id))
+                }
+            }
+        }
+        runCatching { NyxAutoVault.autoSyncToExternal(context) }
+    }
 }

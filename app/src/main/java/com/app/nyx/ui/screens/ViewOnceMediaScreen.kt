@@ -29,7 +29,9 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -64,11 +66,17 @@ import java.io.File
 fun ViewOnceMediaScreen(
     mediaMessages: List<WaMessage>,
     onPreviewMedia: (WaMessage) -> Unit,
+    onDeleteSavedOnly: (List<WaMessage>) -> Unit,
+    onClearAll: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalNyxPalette.current
     val context = LocalContext.current
     var onlyViewOnce by remember { mutableStateOf(false) }
+    var showClearConfirm by remember { mutableStateOf(false) }
+    val savedIds = remember(mediaMessages, showClearConfirm) {
+        NyxEngineClient.getSavedMediaIds(context)
+    }
 
     val filtered = remember(mediaMessages, onlyViewOnce) {
         mediaMessages.filter { msg ->
@@ -92,13 +100,81 @@ fun ViewOnceMediaScreen(
                     .statusBarsPadding()
                     .padding(top = 12.dp, bottom = 8.dp)
             ) {
-                Text(
-                    text = "Sekali Lihat",
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.8).sp,
-                    color = palette.textPrimary
-                )
+                if (showClearConfirm) {
+                    val savedItems = filtered.filter { it.id in savedIds }
+                    val unsavedCount = filtered.size - savedItems.size
+                    AlertDialog(
+                        onDismissRequest = { showClearConfirm = false },
+                        containerColor = palette.surfaceElevated,
+                        title = {
+                            Text(
+                                text = if (unsavedCount > 0) "Ada Media Belum Diunduh" else "Bersihkan Riwayat Media?",
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        },
+                        text = {
+                            val msgText = when {
+                                unsavedCount == 0 -> "Semua ${filtered.size} media di sini sudah tersimpan di Galeri. Bersihkan daftar sekarang?"
+                                savedItems.isNotEmpty() -> "${savedItems.size} media sudah diunduh ke Galeri, tapi masih ada $unsavedCount media yang belum kamu unduh. Pilih hapus yang sudah diunduh saja atau hapus semua?"
+                                else -> "Belum ada media di sini yang diunduh ke Galeri ($unsavedCount media). Tetap hapus semuanya dari Nyx?"
+                            }
+                            Text(text = msgText, color = palette.textSecondary)
+                        },
+                        confirmButton = {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (unsavedCount > 0 && savedItems.isNotEmpty()) {
+                                    TextButton(onClick = {
+                                        showClearConfirm = false
+                                        onDeleteSavedOnly(savedItems)
+                                    }) {
+                                        Text("Hapus yg Diunduh (${savedItems.size})", color = palette.accent, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                TextButton(onClick = {
+                                    showClearConfirm = false
+                                    onClearAll(onlyViewOnce)
+                                }) {
+                                    Text(
+                                        text = if (unsavedCount > 0) "Hapus Semua" else "Bersihkan",
+                                        color = palette.danger,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showClearConfirm = false }) {
+                                Text("Batal", color = palette.textMuted)
+                            }
+                        }
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Sekali Lihat",
+                        fontSize = 34.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.8).sp,
+                        color = palette.textPrimary
+                    )
+                    if (filtered.isNotEmpty()) {
+                        Text(
+                            text = "Bersihkan",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.danger,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .bouncyClickable { showClearConfirm = true }
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
+                    }
+                }
                 Spacer(Modifier.height(12.dp))
                 // Authentic iOS Segmented Control
                 Row(
@@ -285,11 +361,51 @@ internal fun IosSegmentItem(
 @Composable
 fun MediaPreviewOverlay(
     msg: WaMessage,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onDelete: (() -> Unit)? = null
 ) {
     val palette = LocalNyxPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var isSaved by remember(msg.id) { mutableStateOf(NyxEngineClient.isMediaSaved(context, msg.id)) }
+    var showDeleteConfirm by remember(msg.id) { mutableStateOf(false) }
+
+    if (showDeleteConfirm && onDelete != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = palette.surfaceElevated,
+            title = {
+                Text(
+                    text = if (isSaved) "Hapus dari Nyx?" else "Media Belum Diunduh",
+                    color = palette.textPrimary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Text(
+                    text = if (isSaved) {
+                        "Media ini sudah tersimpan di Galeri. Hapus riwayatnya dari Nyx?"
+                    } else {
+                        "Kamu belum menekan tombol Unduh ke Galeri untuk media ini. Tetap hapus permanen?"
+                    },
+                    color = palette.textSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteConfirm = false
+                    onDelete()
+                }) {
+                    Text("Hapus", color = palette.danger, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Batal", color = palette.accent)
+                }
+            }
+        )
+    }
 
     Box(
         modifier = Modifier
@@ -441,20 +557,42 @@ fun MediaPreviewOverlay(
                     fontSize = 12.sp
                 )
             }
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.16f))
-                    .bouncyClickable(onClick = onClose),
-                contentAlignment = Alignment.Center
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = NyxIcons.Close,
-                    contentDescription = "Tutup",
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp)
-                )
+                if (onDelete != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(palette.danger.copy(alpha = 0.24f))
+                            .bouncyClickable { showDeleteConfirm = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = NyxIcons.DeletedRadar,
+                            contentDescription = "Hapus",
+                            tint = Color(0xFFFF6961),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .bouncyClickable(onClick = onClose),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = NyxIcons.Close,
+                        contentDescription = "Tutup",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
 
@@ -485,11 +623,12 @@ fun MediaPreviewOverlay(
                     .fillMaxWidth()
                     .height(50.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(palette.accent)
+                    .background(if (isSaved) palette.success else palette.accent)
                     .bouncyClickable {
                         scope.launch {
                             val res = NyxEngineClient.saveMediaToGallery(context, msg)
                             res.onSuccess { savedPath ->
+                                isSaved = true
                                 Toast.makeText(context, "Tersimpan di $savedPath", Toast.LENGTH_LONG).show()
                             }.onFailure { err ->
                                 Toast.makeText(context, err.message ?: "Gagal menyimpan", Toast.LENGTH_SHORT).show()
@@ -507,7 +646,7 @@ fun MediaPreviewOverlay(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Unduh ke Galeri",
+                        text = if (isSaved) "Tersimpan di Galeri ✓" else "Unduh ke Galeri",
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 16.sp

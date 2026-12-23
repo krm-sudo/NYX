@@ -228,6 +228,25 @@ class NyxEngineClient(private val token: String) {
 
     companion object {
         const val ENGINE_PORT = 19847
+        private const val PREF_SAVED_MEDIA = "nyx_saved_media"
+        private const val KEY_SAVED_IDS = "saved_ids"
+
+        fun getSavedMediaIds(context: Context): Set<String> {
+            val prefs = context.getSharedPreferences(PREF_SAVED_MEDIA, Context.MODE_PRIVATE)
+            return prefs.getStringSet(KEY_SAVED_IDS, emptySet())?.toSet() ?: emptySet()
+        }
+
+        fun isMediaSaved(context: Context, msgId: String): Boolean =
+            msgId in getSavedMediaIds(context)
+
+        fun markMediaSaved(context: Context, msgId: String) {
+            if (msgId.isBlank()) return
+            val prefs = context.getSharedPreferences(PREF_SAVED_MEDIA, Context.MODE_PRIVATE)
+            val current = prefs.getStringSet(KEY_SAVED_IDS, emptySet())?.toMutableSet() ?: mutableSetOf()
+            current.add(msgId)
+            prefs.edit().putStringSet(KEY_SAVED_IDS, current).apply()
+        }
+
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
         /**
@@ -298,6 +317,7 @@ class NyxEngineClient(private val token: String) {
                         resolver.update(uri, done, null, null)
                     }
 
+                    markMediaSaved(context, msg.id)
                     "$relDir/$displayName"
                 }
             }

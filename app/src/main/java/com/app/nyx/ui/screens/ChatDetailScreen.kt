@@ -91,6 +91,7 @@ fun ChatDetailScreen(
     messages: List<WaMessage>,
     onBack: () -> Unit,
     onPreviewMedia: (WaMessage) -> Unit,
+    onDeleteMessage: (WaMessage) -> Unit,
     onSendMessage: suspend (String) -> Result<Unit>,
     modifier: Modifier = Modifier
 ) {
@@ -493,6 +494,16 @@ fun ChatDetailScreen(
                                     selectedMenuMsg = null
                                 }
                             )
+                            HorizontalDivider(thickness = 0.5.dp, color = palette.divider.copy(alpha = 0.6f))
+                            IosContextActionRow(
+                                label = "Hapus dari Nyx",
+                                icon = NyxIcons.DeletedRadar,
+                                tintColor = palette.danger,
+                                onClick = {
+                                    selectedMenuMsg = null
+                                    onDeleteMessage(menuMsg)
+                                }
+                            )
                         }
                     }
                 }
@@ -506,9 +517,11 @@ fun ChatDetailScreen(
 private fun IosContextActionRow(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tintColor: Color? = null,
     onClick: () -> Unit
 ) {
     val palette = LocalNyxPalette.current
+    val fg = tintColor ?: palette.textPrimary
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -521,12 +534,12 @@ private fun IosContextActionRow(
             text = label,
             fontSize = 15.5.sp,
             fontWeight = FontWeight.Normal,
-            color = palette.textPrimary
+            color = fg
         )
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = palette.textPrimary.copy(alpha = 0.8f),
+            tint = fg.copy(alpha = 0.85f),
             modifier = Modifier.size(18.dp)
         )
     }

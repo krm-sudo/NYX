@@ -19,7 +19,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,11 +55,36 @@ import java.io.File
 fun DeletedRadarScreen(
     deletedMessages: List<WaMessage>,
     onPreviewMedia: (WaMessage) -> Unit,
+    onDeleteItem: (WaMessage) -> Unit,
+    onClearAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalNyxPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var showClearConfirm by remember { mutableStateOf(false) }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            containerColor = palette.surfaceElevated,
+            title = { Text("Bersihkan Riwayat Dihapus?", color = palette.textPrimary, fontWeight = FontWeight.SemiBold) },
+            text = { Text("Semua pesan di daftar Dihapus akan dihapus permanen dari Nyx.", color = palette.textSecondary) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showClearConfirm = false
+                    onClearAll()
+                }) {
+                    Text("Bersihkan", color = palette.danger, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("Batal", color = palette.accent)
+                }
+            }
+        )
+    }
 
     LazyColumn(
         modifier = modifier
@@ -69,13 +100,31 @@ fun DeletedRadarScreen(
                     .statusBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 12.dp)
             ) {
-                Text(
-                    text = "Dihapus",
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.8).sp,
-                    color = palette.textPrimary
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Dihapus",
+                        fontSize = 34.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.8).sp,
+                        color = palette.textPrimary
+                    )
+                    if (deletedMessages.isNotEmpty()) {
+                        Text(
+                            text = "Bersihkan",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.danger,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .bouncyClickable { showClearConfirm = true }
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -139,18 +188,38 @@ fun DeletedRadarScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(palette.dangerSoft)
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = "Dihapus",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.danger
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(palette.dangerSoft)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = "Dihapus",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.danger
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.surfaceElevated)
+                                    .bouncyClickable { onDeleteItem(msg) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = NyxIcons.DeletedRadar,
+                                    contentDescription = "Hapus",
+                                    tint = palette.textMuted,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
                         }
                     }
 
