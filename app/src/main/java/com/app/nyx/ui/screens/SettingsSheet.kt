@@ -29,7 +29,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,6 +86,24 @@ fun SettingsScreen(
     var settingPin by remember { mutableStateOf(false) }
     var newPin by remember { mutableStateOf("") }
     var hasAutoVault by remember { mutableStateOf(NyxAutoVault.hasStorageAccess(context)) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = NyxAutoVault.hasStorageAccess(context)
+                if (granted && !hasAutoVault) {
+                    hasAutoVault = true
+                    onStorageGranted()
+                    scope.launch { NyxAutoVault.autoSyncToExternal(context) }
+                } else {
+                    hasAutoVault = granted
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(status.messageCount) {
         hasAutoVault = NyxAutoVault.hasStorageAccess(context)
@@ -305,7 +327,7 @@ fun SettingsScreen(
         Spacer(Modifier.height(16.dp))
 
         Text(
-            text = "NYX v1.0.6",
+            text = "Nyx v1.0.6",
             fontSize = 12.sp,
             color = palette.textMuted,
             modifier = Modifier.align(Alignment.CenterHorizontally)

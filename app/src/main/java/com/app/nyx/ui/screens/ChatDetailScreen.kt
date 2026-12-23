@@ -3,7 +3,20 @@ package com.app.nyx.ui.screens
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -86,8 +99,10 @@ fun ChatDetailScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
+    val haptic = LocalHapticFeedback.current
     var draft by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
+    var selectedMenuMsg by remember { mutableStateOf<WaMessage?>(null) }
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
@@ -95,11 +110,14 @@ fun ChatDetailScreen(
         }
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(palette.background)
             .imePadding()
+    ) {
+    Column(
+        modifier = Modifier.fillMaxSize()
     ) {
         // Minimal Editorial Chat Header (matching clean iOS reference: Back | Name+Status | Avatar)
         Column(
@@ -239,6 +257,10 @@ fun ChatDetailScreen(
                     msg = msg,
                     sameAsPrev = sameAsPrev,
                     sameAsNext = sameAsNext,
+                    onLongPress = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        selectedMenuMsg = msg
+                    },
                     onPreviewMedia = { onPreviewMedia(msg) },
                     onDownloadMedia = {
                         scope.launch {
@@ -254,95 +276,222 @@ fun ChatDetailScreen(
             }
         }
 
-        // Authentic Apple Messages iMessage Pill Input Bar
-        Column(
+        // Redesigned Floating iOS 26 Composer: Frosted Pill + Detached Circular iOS Blue Send Orb
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(palette.background)
                 .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Bottom
         ) {
-            HorizontalDivider(thickness = 0.5.dp, color = palette.divider.copy(alpha = 0.5f))
-            Row(
+            val pillShape = RoundedCornerShape(24.dp)
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.Bottom
+                    .weight(1f)
+                    .heightIn(min = 44.dp)
+                    .clip(pillShape)
+                    .background(palette.surface)
+                    .border(0.75.dp, palette.divider.copy(alpha = 0.7f), pillShape)
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                contentAlignment = Alignment.CenterStart
             ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(palette.surface)
-                        
-                        .padding(start = 15.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                if (draft.isEmpty()) {
+                    Text(
+                        text = "Pesan...",
+                        color = palette.textMuted,
+                        fontSize = 15.5.sp
+                    )
+                }
+                BasicTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    maxLines = 4,
+                    textStyle = TextStyle(
+                        color = palette.textPrimary,
+                        fontSize = 15.5.sp,
+                        lineHeight = 20.5.sp
+                    ),
+                    cursorBrush = SolidColor(palette.accent),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            val canSend = draft.trim().isNotEmpty() && !sending
+            val sendScale by animateFloatAsState(
+                targetValue = if (canSend) 1f else 0.92f,
+                animationSpec = spring(dampingRatio = 0.68f, stiffness = 460f),
+                label = "send_orb_scale"
+            )
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .graphicsLayer {
+                        scaleX = sendScale
+                        scaleY = sendScale
+                    }
+                    .clip(CircleShape)
+                    .background(if (canSend) palette.accent else palette.surface)
+                    .then(
+                        if (!canSend) Modifier.border(0.75.dp, palette.divider.copy(alpha = 0.7f), CircleShape)
+                        else Modifier
+                    )
+                    .bouncyClickable(scaleDown = 0.88f) {
+                        if (!canSend) return@bouncyClickable
+                        val textToSend = draft.trim()
+                        draft = ""
+                        sending = true
+                        scope.launch {
+                            val res = onSendMessage(textToSend)
+                            sending = false
+                            res.onFailure { err ->
+                                draft = textToSend
+                                Toast.makeText(
+                                    context,
+                                    err.message ?: "Gagal mengirim pesan",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                if (sending) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White
+                    )
+                } else {
+                    Icon(
+                        imageVector = NyxIcons.ArrowUp,
+                        contentDescription = "Kirim",
+                        tint = if (canSend) Color.White else palette.textMuted,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    // Apple iOS Spring Long-Press Action Menu Overlay
+    AnimatedVisibility(
+        visible = selectedMenuMsg != null,
+        enter = fadeIn(animationSpec = spring(stiffness = 500f)),
+        exit = fadeOut(animationSpec = spring(stiffness = 500f)),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        val menuMsg = selectedMenuMsg
+        if (menuMsg != null) {
+            val hasMedia = menuMsg.mediaPath.isNotBlank() && File(menuMsg.mediaPath).exists()
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (palette.isDark) 0.62f else 0.35f))
+                    .clickable { selectedMenuMsg = null },
+                contentAlignment = Alignment.Center
+            ) {
+                AnimatedVisibility(
+                    visible = true,
+                    enter = scaleIn(
+                        initialScale = 0.88f,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f)
+                    ) + fadeIn(),
+                    exit = scaleOut(targetScale = 0.90f) + fadeOut()
                 ) {
-                    Box(
+                    Column(
                         modifier = Modifier
-                            .weight(1f)
-                            .padding(vertical = 4.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = 32.dp),
+                        horizontalAlignment = if (menuMsg.isFromMe) Alignment.End else Alignment.Start
                     ) {
-                        if (draft.isEmpty()) {
+                        // Focused Bubble Preview
+                        Box(
+                            modifier = Modifier
+                                .widthIn(max = 260.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(
+                                    when {
+                                        menuMsg.isDeleted -> palette.bubbleDeletedBg
+                                        menuMsg.isFromMe -> palette.bubbleOutgoing
+                                        else -> palette.bubbleIncoming
+                                    }
+                                )
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
                             Text(
-                                text = "Pesan...",
-                                color = palette.textMuted,
-                                fontSize = 15.5.sp
+                                text = menuMsg.text.ifBlank {
+                                    NyxFormatters.mediaBadgeLabel(menuMsg.mediaType, menuMsg.isViewOnce)
+                                },
+                                color = if (menuMsg.isFromMe && !menuMsg.isDeleted) Color.White else palette.textPrimary,
+                                fontSize = 15.sp,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        BasicTextField(
-                            value = draft,
-                            onValueChange = { draft = it },
-                            maxLines = 4,
-                            textStyle = TextStyle(
-                                color = palette.textPrimary,
-                                fontSize = 15.5.sp,
-                                lineHeight = 20.sp
-                            ),
-                            cursorBrush = SolidColor(palette.accent),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
 
-                    Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.height(10.dp))
 
-                    val canSend = draft.trim().isNotEmpty() && !sending
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(if (canSend) palette.accent else palette.surfaceElevated)
-                            .bouncyClickable(scaleDown = 0.88f) {
-                                if (!canSend) return@bouncyClickable
-                                val textToSend = draft.trim()
-                                draft = ""
-                                sending = true
-                                scope.launch {
-                                    val res = onSendMessage(textToSend)
-                                    sending = false
-                                    res.onFailure { err ->
-                                        draft = textToSend
-                                        Toast.makeText(
-                                            context,
-                                            err.message ?: "Gagal mengirim pesan",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                        // Apple iOS Grouped Action Menu Card
+                        Column(
+                            modifier = Modifier
+                                .width(236.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(palette.surfaceElevated)
+                                .border(0.6.dp, palette.divider.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                        ) {
+                            if (menuMsg.text.isNotBlank()) {
+                                IosContextActionRow(
+                                    label = "Salin Teks",
+                                    icon = NyxIcons.Chats,
+                                    onClick = {
+                                        NyxFormatters.copyToClipboard(context, "Pesan Nyx", menuMsg.text, "Pesan disalin")
+                                        selectedMenuMsg = null
                                     }
+                                )
+                                HorizontalDivider(thickness = 0.5.dp, color = palette.divider.copy(alpha = 0.6f))
+                            }
+                            if (hasMedia) {
+                                IosContextActionRow(
+                                    label = if (menuMsg.mediaType == "video") "Putar Video" else "Lihat Media",
+                                    icon = if (menuMsg.mediaType == "video") NyxIcons.Play else NyxIcons.ViewOnceEye,
+                                    onClick = {
+                                        selectedMenuMsg = null
+                                        onPreviewMedia(menuMsg)
+                                    }
+                                )
+                                HorizontalDivider(thickness = 0.5.dp, color = palette.divider.copy(alpha = 0.6f))
+                                IosContextActionRow(
+                                    label = "Simpan ke Galeri",
+                                    icon = NyxIcons.Download,
+                                    onClick = {
+                                        selectedMenuMsg = null
+                                        scope.launch {
+                                            val res = NyxEngineClient.saveMediaToGallery(context, menuMsg)
+                                            res.onSuccess { path ->
+                                                Toast.makeText(context, "Tersimpan di $path", Toast.LENGTH_LONG).show()
+                                            }.onFailure { err ->
+                                                Toast.makeText(context, err.message ?: "Gagal menyimpan", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                )
+                                HorizontalDivider(thickness = 0.5.dp, color = palette.divider.copy(alpha = 0.6f))
+                            }
+                            IosContextActionRow(
+                                label = "Info Pesan",
+                                icon = NyxIcons.Shield,
+                                onClick = {
+                                    val tags = buildList {
+                                        if (menuMsg.isViewOnce) add("Sekali Lihat")
+                                        if (menuMsg.isDeleted) add("Dihapus")
+                                    }.joinToString(" • ")
+                                    val info = NyxFormatters.formatFullDateTime(menuMsg.timestamp) +
+                                        if (tags.isNotBlank()) " ($tags)" else ""
+                                    Toast.makeText(context, info, Toast.LENGTH_LONG).show()
+                                    selectedMenuMsg = null
                                 }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (sending) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                                color = Color.White
-                            )
-                        } else {
-                            Icon(
-                                imageVector = NyxIcons.ArrowUp,
-                                contentDescription = "Kirim",
-                                tint = if (canSend) Color.White else palette.textMuted,
-                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
@@ -350,13 +499,46 @@ fun ChatDetailScreen(
             }
         }
     }
+    }
 }
 
+@Composable
+private fun IosContextActionRow(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit
+) {
+    val palette = LocalNyxPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            fontSize = 15.5.sp,
+            fontWeight = FontWeight.Normal,
+            color = palette.textPrimary
+        )
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = palette.textPrimary.copy(alpha = 0.8f),
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun IosMessageBubble(
     msg: WaMessage,
     sameAsPrev: Boolean,
     sameAsNext: Boolean,
+    onLongPress: () -> Unit,
     onPreviewMedia: () -> Unit,
     onDownloadMedia: () -> Unit
 ) {
@@ -406,11 +588,12 @@ private fun IosMessageBubble(
                     if (msg.isDeleted) Modifier.border(0.8.dp, palette.bubbleDeletedBorder, shape)
                     else Modifier
                 )
-                .clickable {
-                    if (msg.text.isNotBlank()) {
-                        NyxFormatters.copyToClipboard(context, "Pesan NYX", msg.text, "Pesan disalin")
-                    }
-                }
+                .combinedClickable(
+                    onClick = {
+                        if (isVisualMedia) onPreviewMedia()
+                    },
+                    onLongClick = onLongPress
+                )
                 .padding(
                     horizontal = if (isVisualMedia && msg.text.isBlank()) 4.dp else 12.dp,
                     vertical = if (isVisualMedia && msg.text.isBlank()) 4.dp else 7.dp

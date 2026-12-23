@@ -1,6 +1,11 @@
 package com.app.nyx.ui.screens
 
+import android.net.Uri
 import android.widget.Toast
+import android.widget.VideoView
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -315,6 +320,90 @@ fun MediaPreviewOverlay(
                     color = Color.White.copy(alpha = 0.7f),
                     fontSize = 13.sp
                 )
+            }
+        } else if (msg.mediaType == "video" && File(msg.mediaPath).exists()) {
+            val videoFile = File(msg.mediaPath)
+            var isPlaying by remember(msg.id) { mutableStateOf(true) }
+            var progress by remember(msg.id) { mutableStateOf(0f) }
+            var videoViewRef by remember(msg.id) { mutableStateOf<VideoView?>(null) }
+
+            LaunchedEffect(msg.id, isPlaying) {
+                while (isPlaying) {
+                    val vv = videoViewRef
+                    if (vv != null && vv.duration > 0) {
+                        progress = (vv.currentPosition.toFloat() / vv.duration.toFloat()).coerceIn(0f, 1f)
+                    }
+                    delay(120)
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable {
+                        val vv = videoViewRef
+                        if (vv != null) {
+                            if (vv.isPlaying) {
+                                vv.pause()
+                                isPlaying = false
+                            } else {
+                                vv.start()
+                                isPlaying = true
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        VideoView(ctx).apply {
+                            setVideoURI(Uri.fromFile(videoFile))
+                            setOnPreparedListener { mp ->
+                                mp.isLooping = true
+                                start()
+                                isPlaying = true
+                            }
+                            videoViewRef = this
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                if (!isPlaying) {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.58f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = NyxIcons.Play,
+                            contentDescription = "Putar",
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(start = 20.dp, end = 20.dp, bottom = 86.dp)
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.25f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress)
+                            .height(3.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                    )
+                }
             }
         } else {
             AsyncImage(
