@@ -434,16 +434,25 @@ fun StatusViewerOverlay(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (item.mediaType != "text" && item.text.isNotBlank()) {
-                Text(
-                    text = item.text,
-                    color = Color(0xFFEDEDED),
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth(),
-                    textAlign = TextAlign.Center
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xCC16161B))
+                        .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 9.dp)
+                ) {
+                    Text(
+                        text = item.text,
+                        color = Color(0xFFF4F4F6),
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
 
             Row(

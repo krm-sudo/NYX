@@ -4,25 +4,22 @@
     android:height="288dp"
     android:viewportWidth="288"
     android:viewportHeight="288">
-    <!-- Only the Ghost Peek character (no squircle), scaled large inside Android 12+ 192dp safe zone -->
+    <!-- Centered Ghost Peek scaled cleanly to Instagram splash proportion inside Android 12+ safe zone -->
     <group
         android:pivotX="144"
         android:pivotY="144"
-        android:scaleX="0.82"
-        android:scaleY="0.82"
+        android:scaleX="0.58"
+        android:scaleY="0.58"
         android:translateX="16"
-        android:translateY="16">
-        <!-- Matte obsidian Ghost Peek silhouette with soft violet rim so it stands out on dark purple/black -->
+        android:translateY="14">
         <path
             android:fillColor="#FF0C0A14"
             android:strokeColor="#55C4B5FD"
-            android:strokeWidth="2.4"
+            android:strokeWidth="2.8"
             android:pathData="M128,44 C180,44 206,82 206,146 C206,188 193,216 170,216 C155,216 147,203 128,203 C109,203 101,216 86,216 C63,216 50,188 50,146 C50,82 76,44 128,44 Z" />
-        <!-- Left luminous white tilted oval eye -->
         <path
             android:fillColor="#FFFFFFFF"
             android:pathData="M101,112 C113,111 119,124 117,142 C115,160 105,172 94,171 C82,170 77,156 79,138 C81,122 90,113 101,112 Z" />
-        <!-- Right luminous white tilted oval eye -->
         <path
             android:fillColor="#FFFFFFFF"
             android:pathData="M155,112 C166,113 175,122 177,138 C179,156 174,170 162,171 C151,172 141,160 139,142 C137,124 143,111 155,112 Z" />

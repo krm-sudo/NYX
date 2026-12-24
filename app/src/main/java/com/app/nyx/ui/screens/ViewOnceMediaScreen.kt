@@ -72,23 +72,32 @@ import java.io.File
 @Composable
 fun ViewOnceMediaScreen(
     mediaMessages: List<WaMessage>,
+    downloadedIds: Set<String> = emptySet(),
     onPreviewMedia: (WaMessage) -> Unit,
     onDeleteSavedOnly: (List<WaMessage>) -> Unit,
     onClearAll: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val c = LocalNyxPalette.current
-    var viewOnceOnly by remember { mutableStateOf(false) }
+    var showUnsavedClearConfirm by remember { mutableStateOf(false) }
 
-    val visible = remember(mediaMessages, viewOnceOnly) {
-        val ready = mediaMessages.filter { m ->
-            m.mediaPath.isNotBlank() && File(m.mediaPath).exists() && File(m.mediaPath).length() > 0L
+    // Media tab is strictly for View-Once (1x) photos & videos; regular chat media & stickers stay in chat rooms
+    val visible = remember(mediaMessages) {
+        mediaMessages.filter { m ->
+            m.isViewOnce &&
+                (m.mediaType == "image" || m.mediaType == "video") &&
+                m.mediaPath.isNotBlank() &&
+                File(m.mediaPath).exists() &&
+                File(m.mediaPath).length() > 0L
         }
-        if (viewOnceOnly) ready.filter { it.isViewOnce } else ready
+    }
+    val unsavedCount = remember(visible, downloadedIds) {
+        visible.count { it.id !in downloadedIds }
     }
 
+    Box(modifier = modifier.fillMaxSize()) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .background(c.background)
             .statusBarsPadding()
@@ -117,7 +126,13 @@ fun ViewOnceMediaScreen(
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .bouncyClickable { onClearAll(viewOnceOnly) }
+                        .bouncyClickable {
+                            if (unsavedCount > 0) {
+                                showUnsavedClearConfirm = true
+                            } else {
+                                onClearAll(true)
+                            }
+                        }
                         .padding(horizontal = 6.dp, vertical = 6.dp)
                 )
             }
@@ -131,8 +146,7 @@ fun ViewOnceMediaScreen(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            MediaFilterTab("Semua", !viewOnceOnly) { viewOnceOnly = false }
-            MediaFilterTab("Sekali Lihat", viewOnceOnly) { viewOnceOnly = true }
+            MediaFilterTab("Semua", true) { }
         }
         HorizontalDivider(color = c.divider, thickness = 1.dp)
 
@@ -263,21 +277,86 @@ fun ViewOnceMediaScreen(
                                     fontFamily = NyxMonoFontFamily,
                                     fontSize = 11.sp
                                 )
-                                if (msg.isViewOnce) {
-                                    Text(
-                                        text = "1×",
-                                        color = c.accent,
-                                        fontFamily = NyxMonoFontFamily,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
+                                Text(
+                                    text = "1×",
+                                    color = c.accent,
+                                    fontFamily = NyxMonoFontFamily,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showUnsavedClearConfirm) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.62f))
+                .bouncyClickable(scaleDown = 1f) { showUnsavedClearConfirm = false }
+                .padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(c.surface)
+                    .border(1.dp, c.divider, RoundedCornerShape(18.dp))
+                    .padding(20.dp)
+            ) {
+                Text(
+                    text = "Media Belum Diunduh",
+                    color = c.textPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Masih ada $unsavedCount media sekali lihat yang belum kamu unduh. Yakin mau bersihkan semuanya?",
+                    color = c.textSecondary,
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp
+                )
+                Spacer(Modifier.height(18.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(c.surfaceElevated)
+                            .border(1.dp, c.divider, RoundedCornerShape(10.dp))
+                            .bouncyClickable { showUnsavedClearConfirm = false },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Batal", color = c.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(c.danger)
+                            .bouncyClickable {
+                                showUnsavedClearConfirm = false
+                                onClearAll(true)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Tetap Bersihkan", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
     }
 }
 
@@ -322,12 +401,14 @@ private fun MediaFilterTab(
 @Composable
 fun MediaPreviewOverlay(
     msg: WaMessage,
+    isAlreadyDownloaded: Boolean = false,
+    onDownloaded: (String) -> Unit = {},
     onClose: () -> Unit,
     onDelete: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var saved by remember(msg.id) { mutableStateOf(false) }
+    var saved by remember(msg.id, isAlreadyDownloaded) { mutableStateOf(isAlreadyDownloaded) }
 
     Column(
         modifier = Modifier
@@ -476,6 +557,7 @@ fun MediaPreviewOverlay(
                             }
                             res.onSuccess {
                                 saved = true
+                                onDownloaded(msg.id)
                                 Toast.makeText(context, "Tersimpan di Galeri (NYX)", Toast.LENGTH_SHORT).show()
                             }.onFailure { err ->
                                 Toast.makeText(context, err.message ?: "Gagal menyimpan", Toast.LENGTH_SHORT).show()

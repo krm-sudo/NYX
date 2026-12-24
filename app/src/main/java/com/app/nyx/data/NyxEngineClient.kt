@@ -221,6 +221,7 @@ class NyxEngineClient(private val token: String) {
                                 totalCount = o.optInt("totalCount"),
                                 deletedCount = o.optInt("deletedCount"),
                                 viewOnceCount = o.optInt("viewOnceCount"),
+                                unreadCount = o.optInt("unreadCount", 0),
                                 avatarPath = o.optString("avatarPath", "")
                             )
                         )
@@ -229,6 +230,23 @@ class NyxEngineClient(private val token: String) {
             }
         } catch (_: Exception) {
             emptyList()
+        }
+    }
+
+    suspend fun markChatRead(chatJid: String, timestamp: Long): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject()
+                .put("chatJid", chatJid)
+                .put("timestamp", timestamp)
+                .toString()
+            val req = Request.Builder()
+                .url("$baseUrl/mark-read")
+                .header("X-Nyx-Token", token)
+                .post(payload.toRequestBody(JSON_MEDIA))
+                .build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -353,7 +371,8 @@ class NyxEngineClient(private val token: String) {
                                 timestamp = o.optLong("timestamp"),
                                 quotedId = o.optString("quotedId"),
                                 quotedSender = o.optString("quotedSender"),
-                                quotedText = o.optString("quotedText")
+                                quotedText = o.optString("quotedText"),
+                                reactions = o.optString("reactions", "")
                             )
                         )
                     }

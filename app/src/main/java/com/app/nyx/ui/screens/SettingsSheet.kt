@@ -369,14 +369,12 @@ fun SettingsScreen(
 
         Spacer(Modifier.height(22.dp))
 
-        // Sumber Resmi & Keaslian Developer (Mfkm_)
-        BeeperSectionLabel("Sumber Resmi & Keaslian")
-        val fullSha = remember { NyxIntegrityGuard.getSigningSha256(context) }
-        val shortSha = remember { NyxIntegrityGuard.shortFingerprint(context) }
+        // Sumber Resmi Developer (Mfkm_)
+        BeeperSectionLabel("Sumber Resmi")
         BeeperGroupedCard {
             BeeperSettingRow(
                 icon = NyxIcons.Chats,
-                title = "Saluran WhatsApp Resmi",
+                title = "Saluran WhatsApp",
                 onClick = {
                     NyxIntegrityGuard.openExternalUrl(context, NyxIntegrityGuard.OFFICIAL_WA_CHANNEL)
                 },
@@ -403,7 +401,7 @@ fun SettingsScreen(
             BeeperRowDivider()
             BeeperSettingRow(
                 icon = NyxIcons.Share,
-                title = "Instagram Developer",
+                title = "Instagram",
                 onClick = {
                     NyxIntegrityGuard.openExternalUrl(context, NyxIntegrityGuard.OFFICIAL_IG_URL)
                 },
@@ -423,32 +421,6 @@ fun SettingsScreen(
                             contentDescription = null,
                             tint = c.textMuted,
                             modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            )
-            BeeperRowDivider()
-            BeeperSettingRow(
-                icon = NyxIcons.ShieldCheck,
-                title = "Keaslian APK",
-                onClick = {
-                    if (fullSha.isNotBlank()) {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("Nyx SHA-256", fullSha))
-                        Toast.makeText(context, "SHA-256 resmi disalin", Toast.LENGTH_SHORT).show()
-                    }
-                },
-                trailing = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "Terverifikasi · $shortSha",
-                            color = c.success,
-                            fontFamily = NyxMonoFontFamily,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium
                         )
                     }
                 }

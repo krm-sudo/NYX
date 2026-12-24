@@ -117,6 +117,17 @@ class NyxPreferences(context: Context) {
     fun getArchivedChats(): Set<String> =
         prefs.getStringSet(KEY_ARCHIVED_CHATS, emptySet())?.toSet() ?: emptySet()
 
+    fun getDownloadedViewOnceIds(): Set<String> =
+        prefs.getStringSet(KEY_DOWNLOADED_VO_IDS, emptySet())?.toSet() ?: emptySet()
+
+    fun markViewOnceDownloaded(msgId: String): Set<String> {
+        if (msgId.isBlank()) return getDownloadedViewOnceIds()
+        val next = getDownloadedViewOnceIds().toMutableSet()
+        next.add(msgId)
+        prefs.edit().putStringSet(KEY_DOWNLOADED_VO_IDS, next).apply()
+        return next
+    }
+
     fun toggleArchiveChat(chatJid: String): Set<String> {
         val next = getArchivedChats().toMutableSet()
         val nowArchived = next.add(chatJid)
@@ -188,6 +199,7 @@ class NyxPreferences(context: Context) {
         private const val KEY_LAST_PHONE = "last_phone"
         private const val KEY_PINNED_CHATS = "pinned_chats"
         private const val KEY_ARCHIVED_CHATS = "archived_chats"
+        private const val KEY_DOWNLOADED_VO_IDS = "downloaded_vo_ids"
         private const val KEY_WP_GLOBAL = "wallpaper_global"
         private const val KEY_WP_DIM_GLOBAL = "wallpaper_dim_global"
         private const val KEY_WP_PREFIX = "wallpaper_chat_"

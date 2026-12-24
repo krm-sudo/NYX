@@ -34,6 +34,7 @@ data class WaChatSummary(
     val totalCount: Int,
     val deletedCount: Int,
     val viewOnceCount: Int,
+    val unreadCount: Int = 0,
     val avatarPath: String = ""
 )
 
@@ -64,7 +65,8 @@ data class WaMessage(
     val timestamp: Long,
     val quotedId: String = "",
     val quotedSender: String = "",
-    val quotedText: String = ""
+    val quotedText: String = "",
+    val reactions: String = ""
 )
 
 @Immutable

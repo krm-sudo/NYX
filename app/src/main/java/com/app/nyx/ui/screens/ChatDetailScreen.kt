@@ -33,6 +33,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +48,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -455,7 +458,13 @@ fun ChatDetailScreen(
 
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(selectedMessage) {
+                            if (selectedMessage != null) {
+                                detectTapGestures(onTap = { selectedMessage = null })
+                            }
+                        },
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -495,6 +504,8 @@ fun ChatDetailScreen(
                                 msg = msg,
                                 isGroup = isGroup,
                                 isPending = isPending,
+                                hasActiveSelection = selectedMessage != null,
+                                onDismissSelection = { selectedMessage = null },
                                 onPreviewMedia = {
                                     if (selectedMessage != null) selectedMessage = null else onPreviewMedia(msg)
                                 },
@@ -1093,6 +1104,8 @@ private fun BeeperMessageBubble(
     msg: WaMessage,
     isGroup: Boolean,
     isPending: Boolean,
+    hasActiveSelection: Boolean = false,
+    onDismissSelection: () -> Unit = {},
     onPreviewMedia: () -> Unit,
     onLongPress: () -> Unit
 ) {
@@ -1132,7 +1145,10 @@ private fun BeeperMessageBubble(
                                 )
                             }
                             .combinedClickable(
-                                onClick = { if (msg.mediaPath.isNotBlank()) onPreviewMedia() },
+                                onClick = {
+                                    if (hasActiveSelection) onDismissSelection()
+                                    else if (msg.mediaPath.isNotBlank()) onPreviewMedia()
+                                },
                                 onLongClick = onLongPress
                             )
                             .padding(start = 14.dp, end = 14.dp, top = 9.dp, bottom = 10.dp)
@@ -1461,7 +1477,7 @@ private fun BeeperMessageBubble(
                             .background(bg)
                             .border(1.dp, stroke, shape)
                             .combinedClickable(
-                                onClick = {},
+                                onClick = { if (hasActiveSelection) onDismissSelection() },
                                 onLongClick = onLongPress
                             )
                             .padding(
@@ -1506,6 +1522,51 @@ private fun BeeperMessageBubble(
                                 color = c.textMuted,
                                 fontFamily = NyxMonoFontFamily,
                                 fontSize = 10.5.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (msg.reactions.isNotBlank()) {
+                val reactionSummary = remember(msg.reactions) {
+                    val tokens = msg.reactions.split("|").map { it.trim() }.filter { it.isNotEmpty() }
+                    val unique = linkedSetOf<String>()
+                    tokens.forEach { unique.add(it) }
+                    Pair(unique.take(3), tokens.size)
+                }
+                if (reactionSummary.second > 0) {
+                    Row(
+                        modifier = Modifier
+                            .offset(y = (-6).dp)
+                            .padding(
+                                start = if (msg.isFromMe) 0.dp else 10.dp,
+                                end = if (msg.isFromMe) 10.dp else 0.dp
+                            )
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(c.surfaceElevated)
+                            .border(1.5.dp, c.background, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 7.dp, vertical = 2.5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        reactionSummary.first.forEach { emoji ->
+                            Text(
+                                text = emoji,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        if (reactionSummary.second > 1) {
+                            Text(
+                                text = reactionSummary.second.toString(),
+                                color = c.textSecondary,
+                                fontFamily = NyxMonoFontFamily,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }

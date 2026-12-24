@@ -20,9 +20,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import java.io.File
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -174,24 +180,93 @@ fun DeletedRadarScreen(
                             )
                         }
                         Spacer(Modifier.height(6.dp))
+                        val mediaFile = remember(msg.mediaPath) {
+                            if (msg.mediaPath.isNotBlank()) File(msg.mediaPath) else null
+                        }
+                        val hasMediaThumb = mediaFile != null && mediaFile.exists() && mediaFile.length() > 0L &&
+                            (msg.mediaType == "image" || msg.mediaType == "video" || msg.mediaType == "sticker")
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.Bottom,
+                            verticalAlignment = if (hasMediaThumb) Alignment.CenterVertically else Alignment.Bottom,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = when {
-                                    msg.text.isNotBlank() -> msg.text
-                                    msg.mediaType == "image" -> "Foto dihapus"
-                                    msg.mediaType == "video" -> "Video dihapus"
-                                    msg.mediaType == "audio" -> "Pesan suara dihapus"
-                                    else -> "Media dihapus"
-                                },
-                                color = c.textSecondary,
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp,
-                                modifier = Modifier.weight(1f)
-                            )
+                            if (hasMediaThumb) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(58.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(c.surfaceElevated)
+                                        .border(1.dp, c.divider, RoundedCornerShape(10.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    AsyncImage(
+                                        model = mediaFile,
+                                        contentDescription = "Media dihapus",
+                                        contentScale = if (msg.mediaType == "sticker") ContentScale.Fit else ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    if (msg.mediaType == "video") {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(24.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.62f))
+                                                .border(0.75.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = NyxIcons.Play,
+                                                contentDescription = "Putar Video",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(11.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.width(10.dp))
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                if (hasMediaThumb) {
+                                    Text(
+                                        text = when (msg.mediaType) {
+                                            "video" -> if (msg.isViewOnce) "Video 1× dihapus" else "Video dihapus"
+                                            "sticker" -> "Stiker dihapus"
+                                            else -> if (msg.isViewOnce) "Foto 1× dihapus" else "Foto dihapus"
+                                        },
+                                        color = c.accent,
+                                        fontFamily = NyxMonoFontFamily,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (msg.text.isNotBlank()) {
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = msg.text,
+                                            color = c.textPrimary,
+                                            fontSize = 13.5.sp,
+                                            lineHeight = 19.sp,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = when {
+                                            msg.text.isNotBlank() -> msg.text
+                                            msg.mediaType == "image" -> "Foto dihapus"
+                                            msg.mediaType == "video" -> "Video dihapus"
+                                            msg.mediaType == "audio" -> "Pesan suara dihapus"
+                                            else -> "Media dihapus"
+                                        },
+                                        color = c.textSecondary,
+                                        fontSize = 14.sp,
+                                        lineHeight = 20.sp
+                                    )
+                                }
+                            }
+
                             Spacer(Modifier.width(10.dp))
                             Icon(
                                 imageVector = NyxIcons.Close,

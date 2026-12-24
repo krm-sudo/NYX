@@ -72,7 +72,6 @@ import com.app.nyx.data.WaStatusItem
 import com.app.nyx.service.NyxEngineService
 import com.app.nyx.service.NyxNotificationListener
 import com.app.nyx.ui.components.NyxLiquidDock
-import com.app.nyx.ui.components.NyxSplashOverlay
 import com.app.nyx.ui.screens.ChatDetailScreen
 import com.app.nyx.ui.screens.ChatListScreen
 import com.app.nyx.ui.screens.DeletedRadarScreen
@@ -197,11 +196,7 @@ private fun NyxRoot(
     var activeStatusGroup by remember { mutableStateOf<WaStatusGroup?>(null) }
     var statusStartAtEnd by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
-    var showSplash by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) {
-        delay(520)
-        showSplash = false
-    }
+    var downloadedVoIds by remember { mutableStateOf(prefs.getDownloadedViewOnceIds()) }
     var showPairing by remember { mutableStateOf(false) }
 
     var engineStatus by remember { mutableStateOf(EngineStatus()) }
@@ -338,15 +333,38 @@ private fun NyxRoot(
         }
     }
 
-    // Load messages immediately when opening a chat
+    fun markChatReadLocal(chatJid: String, latestTs: Long) {
+        val ts = maxOf(latestTs, System.currentTimeMillis())
+        chats = chats.map {
+            if (it.chatJid == chatJid && it.unreadCount > 0) it.copy(unreadCount = 0) else it
+        }
+        scope.launch {
+            val ok = client.markChatRead(chatJid, ts)
+            if (!ok) {
+                NyxVaultFallback.markChatRead(context, chatJid, ts)
+            }
+        }
+    }
+
+    // Load messages immediately when opening a chat & mark as read locally in Nyx
     LaunchedEffect(activeChat?.chatJid) {
         val open = activeChat
         if (open != null) {
+            markChatReadLocal(open.chatJid, open.lastTimestamp)
             val live = client.getMessages(open.chatJid)
             activeChatMessages = if (live.isNotEmpty() || engineStatus.engineReachable) live
             else NyxVaultFallback.readMessages(context, open.chatJid)
         } else {
             activeChatMessages = emptyList()
+        }
+    }
+
+    // Keep chat marked read when new incoming messages arrive while user is inside the chat
+    LaunchedEffect(activeChat?.chatJid, activeChatMessages.lastOrNull()?.timestamp) {
+        val open = activeChat ?: return@LaunchedEffect
+        val latestMsgTs = activeChatMessages.lastOrNull()?.timestamp ?: open.lastTimestamp
+        if (latestMsgTs > 0L) {
+            markChatReadLocal(open.chatJid, latestMsgTs)
         }
     }
 
@@ -510,6 +528,7 @@ private fun NyxRoot(
 
                     NyxTab.VIEW_ONCE -> ViewOnceMediaScreen(
                         mediaMessages = mediaMessages,
+                        downloadedIds = downloadedVoIds,
                         onPreviewMedia = { previewMedia = it },
                         onDeleteSavedOnly = { items ->
                             val dropIds = items.map { it.id }.toSet()
@@ -727,6 +746,8 @@ private fun NyxRoot(
                 previewMedia?.let { msg ->
                     MediaPreviewOverlay(
                         msg = msg,
+                        isAlreadyDownloaded = msg.id in downloadedVoIds,
+                        onDownloaded = { id -> downloadedVoIds = prefs.markViewOnceDownloaded(id) },
                         onClose = { previewMedia = null },
                         onDelete = {
                             previewMedia = null
@@ -788,8 +809,7 @@ private fun NyxRoot(
                 )
             }
 
-            // Smooth Dark-Purple-to-Black Ghost Peek Splash Overlay
-            NyxSplashOverlay(visible = showSplash)
+
 
             // Mode-Aware Lock Guard (Apple Face ID slow bloom-unlock transition)
             AnimatedVisibility(

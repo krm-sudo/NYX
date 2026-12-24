@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -17,13 +18,15 @@ import java.io.File
  * Reliable Automatic Persistent Vault in /Documents/NYX/ that survives uninstall or app reset:
  * - Row-count guarded restore: checks real SELECT COUNT(*) FROM messages instead of file size.
  * - Anti-overwrite guard: NEVER overwrites a non-empty external backup with an empty 0-message DB.
- * - Atomic-safe incremental sync called automatically from NyxEngineService in background whenever
- *   new messages or media arrive, plus on Settings grant and explicit deletes.
+ * - Gallery-invisible storage (FRAMR Trash style): writes .nomedia AND stores external backup media
+ *   with a .nyxbin suffix so Android Gallery, Google Photos, and FRAMR NEVER index Nyx avatars,
+ *   chat photos/videos, stickers, statuses, or View-Once files until the user explicitly clicks Save.
  */
 object NyxAutoVault {
 
     private val SYNC_DIRS = listOf("avatars", "rvo_vault", "media", "status_media")
     private val DB_FILES = listOf("nyx_vault.db", "nyx_vault.db-wal", "nyx_vault.db-shm")
+    private const val VAULT_SUFFIX = ".nyxbin"
     private val syncMutex = Mutex()
 
     fun hasStorageAccess(context: Context): Boolean {
@@ -56,6 +59,30 @@ object NyxAutoVault {
     private fun internalEngineDir(context: Context): File =
         File(context.filesDir, "nyx_engine").apply { mkdirs() }
 
+    private fun ensureNoMedia(dir: File) {
+        runCatching {
+            if (!dir.exists()) dir.mkdirs()
+            val nomedia = File(dir, ".nomedia")
+            if (!nomedia.exists()) nomedia.createNewFile()
+        }
+    }
+
+    /**
+     * Purges any previously-leaked MediaStore entries under Documents/NYX/ so albums like
+     * "avatars" and "rvo_vault" disappear immediately from Gallery & FRAMR.
+     */
+    private fun purgeLeakedMediaStore(context: Context, extRoot: File) {
+        runCatching {
+            val prefix = extRoot.absolutePath.trimEnd('/') + "/%"
+            val cr = context.contentResolver
+            val selection = "${MediaStore.MediaColumns.DATA} LIKE ?"
+            val args = arrayOf(prefix)
+            cr.delete(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, selection, args)
+            cr.delete(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, selection, args)
+            cr.delete(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, selection, args)
+        }
+    }
+
     private fun countMessagesInDb(dbFile: File): Int {
         if (!dbFile.exists() || dbFile.length() == 0L) return 0
         return runCatching {
@@ -72,7 +99,7 @@ object NyxAutoVault {
     }
 
     /**
-     * Automatically restores chats + photos + View-Once + avatars from /Documents/NYX/
+     * Automatically restores chats + photos + View-Once + avatars + statuses from /Documents/NYX/
      * whenever internal DB has 0 messages while /Documents/NYX/ has saved messages.
      */
     suspend fun autoRestoreIfNeeded(context: Context): Boolean = withContext(Dispatchers.IO) {
@@ -80,6 +107,9 @@ object NyxAutoVault {
         syncMutex.withLock {
             runCatching {
                 val extRoot = externalVaultDir()
+                if (extRoot.exists()) {
+                    ensureNoMedia(extRoot)
+                }
                 val extDb = File(extRoot, "nyx_vault.db")
                 val extCount = countMessagesInDb(extDb)
                 if (extCount <= 0) return@withLock false
@@ -105,8 +135,9 @@ object NyxAutoVault {
                     val dstDir = File(intRoot, dirName).apply { mkdirs() }
                     if (srcDir.exists() && srcDir.isDirectory) {
                         srcDir.listFiles()?.forEach { f ->
-                            if (f.isFile) {
-                                val target = File(dstDir, f.name)
+                            if (f.isFile && f.name != ".nomedia") {
+                                val restoredName = f.name.removeSuffix(VAULT_SUFFIX)
+                                val target = File(dstDir, restoredName)
                                 if (!target.exists() || target.length() != f.length()) {
                                     f.copyTo(target, overwrite = true)
                                 }
@@ -120,9 +151,8 @@ object NyxAutoVault {
     }
 
     /**
-     * Incrementally mirrors internal nyx_vault.db + media/rvo_vault/avatars to /Documents/NYX/.
-     * Refuses to overwrite a non-empty external backup with a 0-message internal DB unless
-     * forceAllowEmpty = true (explicit user "Bersihkan Arsip Chat").
+     * Incrementally mirrors internal nyx_vault.db + avatars/rvo_vault/media/status_media to /Documents/NYX/
+     * using .nomedia + .nyxbin obfuscation so no Gallery app can ever index vault files.
      */
     suspend fun autoSyncToExternal(
         context: Context,
@@ -136,16 +166,15 @@ object NyxAutoVault {
                 if (!intDb.exists() || intDb.length() == 0L) return@withLock false
 
                 val extRoot = externalVaultDir().apply { mkdirs() }
+                ensureNoMedia(extRoot)
                 val extDb = File(extRoot, "nyx_vault.db")
 
                 val intCount = countMessagesInDb(intDb)
                 val extCount = countMessagesInDb(extDb)
                 if (!forceAllowEmpty && intCount == 0 && extCount > 0) {
-                    // Safety guard: never clobber valid backup with empty DB!
                     return@withLock false
                 }
 
-                // Copy DB + WAL/SHM together when any of them changed
                 val dbChanged = DB_FILES.any { name ->
                     val src = File(intRoot, name)
                     val dst = File(extRoot, name)
@@ -165,19 +194,38 @@ object NyxAutoVault {
                     }
                 }
 
+                var migratedLegacy = false
                 SYNC_DIRS.forEach { dirName ->
                     val srcDir = File(intRoot, dirName)
                     val dstDir = File(extRoot, dirName).apply { mkdirs() }
+                    ensureNoMedia(dstDir)
+
+                    // Migrate/remove any legacy plain .jpg/.mp4/.webp files in /Documents/NYX/<dir>
+                    dstDir.listFiles()?.forEach { existing ->
+                        if (existing.isFile && existing.name != ".nomedia" && !existing.name.endsWith(VAULT_SUFFIX)) {
+                            val hiddenTarget = File(dstDir, existing.name + VAULT_SUFFIX)
+                            if (!hiddenTarget.exists()) {
+                                existing.renameTo(hiddenTarget)
+                            } else {
+                                existing.delete()
+                            }
+                            migratedLegacy = true
+                        }
+                    }
+
                     if (srcDir.exists() && srcDir.isDirectory) {
                         srcDir.listFiles()?.forEach { f ->
-                            if (f.isFile) {
-                                val target = File(dstDir, f.name)
+                            if (f.isFile && f.name != ".nomedia") {
+                                val target = File(dstDir, f.name + VAULT_SUFFIX)
                                 if (!target.exists() || target.length() != f.length()) {
                                     f.copyTo(target, overwrite = true)
                                 }
                             }
                         }
                     }
+                }
+                if (migratedLegacy) {
+                    purgeLeakedMediaStore(context, extRoot)
                 }
                 true
             }.getOrDefault(false)

@@ -81,24 +81,64 @@ object NyxVaultFallback {
         val avatarDir = File(File(context.filesDir, "nyx_engine"), "avatars")
         db.use { sql ->
             runCatching {
+                val hasReadState = runCatching {
+                    sql.rawQuery(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name='chat_read_state'",
+                        null
+                    ).use { it.moveToFirst() }
+                }.getOrDefault(false)
+                val hasSavedChats = runCatching {
+                    sql.rawQuery(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name='saved_chats'",
+                        null
+                    ).use { it.moveToFirst() }
+                }.getOrDefault(false)
+                val unreadExpr = if (hasReadState) {
+                    """
+                    COALESCE((SELECT SUM(CASE WHEN is_from_me = 0 AND timestamp > MAX(
+                        COALESCE((SELECT last_read_ts FROM chat_read_state WHERE chat_jid = c.chat_jid), 0),
+                        COALESCE((SELECT MAX(timestamp) FROM messages WHERE chat_jid = c.chat_jid AND is_from_me = 1), 0)
+                    ) THEN 1 ELSE 0 END) FROM messages WHERE chat_jid = c.chat_jid), 0) AS unread_cnt
+                    """.trimIndent()
+                } else {
+                    """
+                    COALESCE((SELECT SUM(CASE WHEN is_from_me = 0 AND timestamp > COALESCE(
+                        (SELECT MAX(timestamp) FROM messages WHERE chat_jid = c.chat_jid AND is_from_me = 1), 0
+                    ) THEN 1 ELSE 0 END) FROM messages WHERE chat_jid = c.chat_jid), 0) AS unread_cnt
+                    """.trimIndent()
+                }
+                val fromClause = if (hasSavedChats) {
+                    "(SELECT chat_jid FROM messages UNION SELECT chat_jid FROM saved_chats) c"
+                } else {
+                    "(SELECT DISTINCT chat_jid FROM messages) c"
+                }
+                val savedNameExpr = if (hasSavedChats) {
+                    "NULLIF((SELECT chat_name FROM saved_chats WHERE chat_jid = c.chat_jid), ''),"
+                } else ""
+                val lastTsExpr = if (hasSavedChats) {
+                    "MAX(COALESCE((SELECT MAX(timestamp) FROM messages WHERE chat_jid = c.chat_jid), 0), COALESCE((SELECT last_timestamp FROM saved_chats WHERE chat_jid = c.chat_jid), 0))"
+                } else {
+                    "COALESCE((SELECT MAX(timestamp) FROM messages WHERE chat_jid = c.chat_jid), 0)"
+                }
                 val out = mutableListOf<WaChatSummary>()
                 sql.rawQuery(
                     """
                     SELECT
-                        m.chat_jid,
+                        c.chat_jid,
                         COALESCE(
-                    (SELECT chat_name FROM messages WHERE chat_jid = m.chat_jid AND chat_name != '' AND chat_name NOT LIKE '+%' AND chat_name NOT LIKE '%@%' ORDER BY timestamp DESC LIMIT 1),
-                    (SELECT chat_name FROM messages WHERE chat_jid = m.chat_jid AND chat_name != '' ORDER BY timestamp DESC LIMIT 1),
-                    m.chat_jid
-                ),
-                        COALESCE((SELECT text FROM messages WHERE chat_jid = m.chat_jid ORDER BY timestamp DESC LIMIT 1), ''),
-                        COALESCE((SELECT media_type FROM messages WHERE chat_jid = m.chat_jid ORDER BY timestamp DESC LIMIT 1), ''),
-                        MAX(m.timestamp) AS last_ts,
-                        COUNT(*) AS total_cnt,
-                        SUM(CASE WHEN m.is_deleted = 1 THEN 1 ELSE 0 END) AS del_cnt,
-                        SUM(CASE WHEN m.is_view_once = 1 THEN 1 ELSE 0 END) AS vo_cnt
-                    FROM messages m
-                    GROUP BY m.chat_jid
+                            (SELECT chat_name FROM messages WHERE chat_jid = c.chat_jid AND chat_name != '' AND chat_name NOT LIKE '+%' AND chat_name NOT LIKE '%@%' ORDER BY timestamp DESC LIMIT 1),
+                            (SELECT chat_name FROM messages WHERE chat_jid = c.chat_jid AND chat_name != '' ORDER BY timestamp DESC LIMIT 1),
+                            $savedNameExpr
+                            c.chat_jid
+                        ),
+                        COALESCE((SELECT text FROM messages WHERE chat_jid = c.chat_jid ORDER BY timestamp DESC LIMIT 1), ''),
+                        COALESCE((SELECT media_type FROM messages WHERE chat_jid = c.chat_jid ORDER BY timestamp DESC LIMIT 1), ''),
+                        $lastTsExpr AS last_ts,
+                        COALESCE((SELECT COUNT(*) FROM messages WHERE chat_jid = c.chat_jid), 0) AS total_cnt,
+                        COALESCE((SELECT SUM(CASE WHEN is_deleted = 1 THEN 1 ELSE 0 END) FROM messages WHERE chat_jid = c.chat_jid), 0) AS del_cnt,
+                        COALESCE((SELECT SUM(CASE WHEN is_view_once = 1 THEN 1 ELSE 0 END) FROM messages WHERE chat_jid = c.chat_jid), 0) AS vo_cnt,
+                        $unreadExpr
+                    FROM $fromClause
                     ORDER BY last_ts DESC
                     LIMIT 200
                     """.trimIndent(),
@@ -117,6 +157,7 @@ object NyxVaultFallback {
                                 totalCount = c.getInt(5),
                                 deletedCount = c.getInt(6),
                                 viewOnceCount = c.getInt(7),
+                                unreadCount = c.getInt(8),
                                 avatarPath = avPath
                             )
                         )
@@ -214,8 +255,20 @@ object NyxVaultFallback {
         val db = openReadOnly(context) ?: return emptyList()
         return db.use { sql ->
             runCatching {
+                val hasReactions = runCatching {
+                    sql.rawQuery(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name='message_reactions'",
+                        null
+                    ).use { it.moveToFirst() }
+                }.getOrDefault(false)
+                val finalQuery = if (hasReactions && sqlQuery.contains("FROM messages")) {
+                    sqlQuery.replaceFirst(
+                        "FROM messages",
+                        ", COALESCE((SELECT GROUP_CONCAT(emoji, '|') FROM message_reactions WHERE message_id = messages.id), '') FROM messages"
+                    )
+                } else sqlQuery
                 val out = mutableListOf<WaMessage>()
-                sql.rawQuery(sqlQuery, args).use { c ->
+                sql.rawQuery(finalQuery, args).use { c ->
                     while (c.moveToNext()) {
                         out.add(
                             WaMessage(
@@ -235,7 +288,8 @@ object NyxVaultFallback {
                                 timestamp = c.getLong(13),
                                 quotedId = if (c.columnCount > 14) c.getString(14) ?: "" else "",
                                 quotedSender = if (c.columnCount > 15) c.getString(15) ?: "" else "",
-                                quotedText = if (c.columnCount > 16) c.getString(16) ?: "" else ""
+                                quotedText = if (c.columnCount > 16) c.getString(16) ?: "" else "",
+                                reactions = if (c.columnCount > 17) c.getString(17) ?: "" else ""
                             )
                         )
                     }
@@ -289,13 +343,49 @@ object NyxVaultFallback {
         }.getOrNull()
     }
 
+    private fun snapshotAllChatsBeforeCleanup(sql: SQLiteDatabase) {
+        runCatching {
+            sql.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS saved_chats (
+                    chat_jid TEXT PRIMARY KEY,
+                    chat_name TEXT NOT NULL DEFAULT '',
+                    last_timestamp INTEGER NOT NULL DEFAULT 0
+                )
+                """.trimIndent()
+            )
+            sql.execSQL(
+                """
+                INSERT INTO saved_chats (chat_jid, chat_name, last_timestamp)
+                SELECT
+                    m.chat_jid,
+                    COALESCE(
+                        (SELECT chat_name FROM messages WHERE chat_jid = m.chat_jid AND chat_name != '' AND chat_name NOT LIKE '+%' AND chat_name NOT LIKE '%@%' ORDER BY timestamp DESC LIMIT 1),
+                        (SELECT chat_name FROM messages WHERE chat_jid = m.chat_jid AND chat_name != '' ORDER BY timestamp DESC LIMIT 1),
+                        m.chat_jid
+                    ),
+                    MAX(m.timestamp)
+                FROM messages m
+                GROUP BY m.chat_jid
+                ON CONFLICT(chat_jid) DO UPDATE SET
+                    chat_name = CASE WHEN excluded.chat_name != '' AND excluded.chat_name NOT LIKE '+%' AND excluded.chat_name NOT LIKE '%@%' THEN excluded.chat_name WHEN saved_chats.chat_name = '' THEN excluded.chat_name ELSE saved_chats.chat_name END,
+                    last_timestamp = MAX(saved_chats.last_timestamp, excluded.last_timestamp)
+                """.trimIndent()
+            )
+        }
+    }
+
     suspend fun deleteMessage(context: Context, msgId: String, mediaPath: String) = withContext(Dispatchers.IO) {
         if (mediaPath.isNotBlank()) {
             runCatching { File(mediaPath).delete() }
         }
         val db = openReadWrite(context) ?: return@withContext
         db.use { sql ->
-            runCatching { sql.delete("messages", "id = ?", arrayOf(msgId)) }
+            runCatching {
+                snapshotAllChatsBeforeCleanup(sql)
+                sql.delete("messages", "id = ?", arrayOf(msgId))
+                runCatching { sql.delete("message_reactions", "message_id = ?", arrayOf(msgId)) }
+            }
         }
         runCatching { NyxAutoVault.autoSyncToExternal(context) }
     }
@@ -304,6 +394,7 @@ object NyxVaultFallback {
         val db = openReadWrite(context) ?: return@withContext
         db.use { sql ->
             runCatching {
+                snapshotAllChatsBeforeCleanup(sql)
                 sql.rawQuery("SELECT media_path FROM messages WHERE is_deleted = 1 AND media_path != ''", null).use { c ->
                     while (c.moveToNext()) {
                         val p = c.getString(0) ?: ""
@@ -321,6 +412,7 @@ object NyxVaultFallback {
         val where = if (viewOnceOnly) "is_view_once = 1 AND media_path != ''" else "media_path != ''"
         db.use { sql ->
             runCatching {
+                snapshotAllChatsBeforeCleanup(sql)
                 sql.rawQuery("SELECT media_path FROM messages WHERE $where", null).use { c ->
                     while (c.moveToNext()) {
                         val p = c.getString(0) ?: ""
@@ -341,8 +433,10 @@ object NyxVaultFallback {
         val db = openReadWrite(context) ?: return@withContext
         db.use { sql ->
             runCatching {
+                snapshotAllChatsBeforeCleanup(sql)
                 items.forEach { (id, _) ->
                     sql.delete("messages", "id = ?", arrayOf(id))
+                    runCatching { sql.delete("message_reactions", "message_id = ?", arrayOf(id)) }
                 }
             }
         }
@@ -359,9 +453,42 @@ object NyxVaultFallback {
                         if (p.isNotBlank()) runCatching { File(p).delete() }
                     }
                 }
+                runCatching {
+                    sql.execSQL(
+                        "DELETE FROM message_reactions WHERE message_id IN (SELECT id FROM messages WHERE chat_jid = ?)",
+                        arrayOf<Any>(chatJid)
+                    )
+                }
                 sql.delete("messages", "chat_jid = ?", arrayOf(chatJid))
+                runCatching { sql.delete("saved_chats", "chat_jid = ?", arrayOf(chatJid)) }
+                runCatching { sql.delete("chat_read_state", "chat_jid = ?", arrayOf(chatJid)) }
             }
         }
         runCatching { NyxAutoVault.autoSyncToExternal(context, forceAllowEmpty = true) }
+    }
+
+    suspend fun markChatRead(context: Context, chatJid: String, timestamp: Long) = withContext(Dispatchers.IO) {
+        val db = openReadWrite(context) ?: return@withContext
+        val ts = if (timestamp > 0L) timestamp else System.currentTimeMillis()
+        db.use { sql ->
+            runCatching {
+                sql.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS chat_read_state (
+                        chat_jid TEXT PRIMARY KEY,
+                        last_read_ts INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                sql.execSQL(
+                    """
+                    INSERT INTO chat_read_state (chat_jid, last_read_ts)
+                    VALUES (?, ?)
+                    ON CONFLICT(chat_jid) DO UPDATE SET last_read_ts = MAX(chat_read_state.last_read_ts, excluded.last_read_ts)
+                    """.trimIndent(),
+                    arrayOf<Any>(chatJid, ts)
+                )
+            }
+        }
     }
 }

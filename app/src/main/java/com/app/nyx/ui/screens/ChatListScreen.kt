@@ -47,8 +47,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -70,6 +72,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -140,13 +143,40 @@ fun ChatListScreen(
     var archiveRowRevealed by remember { mutableStateOf(false) }
     var contextMenuChat by remember { mutableStateOf<WaChatSummary?>(null) }
 
+    val archivedChats = remember(chats, archivedJids) {
+        chats.filter { it.chatJid in archivedJids }
+    }
+    val hasArchived by rememberUpdatedState(archivedChats.isNotEmpty())
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    var pullAccum by remember { mutableFloatStateOf(0f) }
 
-    val archiveNestedScroll = remember {
+    val pullOffsetPx = remember { Animatable(0f) }
+    var armedHapticFired by remember { mutableStateOf(false) }
+    val pullThresholdPx = with(density) { 56.dp.toPx() }
+    val maxPullPx = with(density) { 84.dp.toPx() }
+
+    LaunchedEffect(archivedChats.isEmpty(), showArchivedView) {
+        if (archivedChats.isEmpty() || showArchivedView) {
+            archiveRowRevealed = false
+            armedHapticFired = false
+            if (pullOffsetPx.value > 0f) pullOffsetPx.snapTo(0f)
+        }
+    }
+
+    val archiveNestedScroll = remember(pullThresholdPx, maxPullPx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (!showArchivedView && archiveRowRevealed && available.y < -18f) {
+                if (showArchivedView || !hasArchived) return Offset.Zero
+                // If user pushes finger back up while pulling elastic bar, collapse bar first
+                if (pullOffsetPx.value > 0f && available.y < 0f) {
+                    val next = (pullOffsetPx.value + available.y * 0.65f).coerceAtLeast(0f)
+                    scope.launch { pullOffsetPx.snapTo(next) }
+                    if (next < pullThresholdPx * 0.85f) armedHapticFired = false
+                    return Offset(0f, available.y)
+                }
+                // Auto-hide revealed "Arsip Obrolan" row smoothly when user scrolls down/up
+                if (archiveRowRevealed && available.y < -12f) {
                     archiveRowRevealed = false
                 }
                 return Offset.Zero
@@ -157,25 +187,47 @@ fun ChatListScreen(
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
-                if (!showArchivedView && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
-                    if (available.y > 0f) {
-                        pullAccum += available.y
-                        if (pullAccum > 80f && !archiveRowRevealed) {
-                            archiveRowRevealed = true
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            pullAccum = 0f
-                        }
-                    } else {
-                        pullAccum = 0f
+                if (showArchivedView || !hasArchived || archiveRowRevealed) return Offset.Zero
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 && available.y > 0f) {
+                    val next = (pullOffsetPx.value + available.y * 0.55f).coerceIn(0f, maxPullPx)
+                    scope.launch { pullOffsetPx.snapTo(next) }
+                    if (next >= pullThresholdPx && !armedHapticFired) {
+                        armedHapticFired = true
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    } else if (next < pullThresholdPx * 0.85f && armedHapticFired) {
+                        armedHapticFired = false
                     }
+                    return Offset(0f, available.y)
                 }
                 return Offset.Zero
             }
-        }
-    }
 
-    val archivedChats = remember(chats, archivedJids) {
-        chats.filter { it.chatJid in archivedJids }
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (pullOffsetPx.value > 0f) {
+                    val shouldReveal = pullOffsetPx.value >= pullThresholdPx
+                    armedHapticFired = false
+                    if (shouldReveal && hasArchived && !showArchivedView) {
+                        archiveRowRevealed = true
+                    }
+                    pullOffsetPx.animateTo(0f, animationSpec = AppleMotion.Snappy)
+                    return available
+                }
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (pullOffsetPx.value > 0f) {
+                    val shouldReveal = pullOffsetPx.value >= pullThresholdPx
+                    armedHapticFired = false
+                    if (shouldReveal && hasArchived && !showArchivedView) {
+                        archiveRowRevealed = true
+                    }
+                    pullOffsetPx.animateTo(0f, animationSpec = AppleMotion.Snappy)
+                }
+                return Velocity.Zero
+            }
+        }
     }
     val activeChats = remember(chats, archivedJids, pinnedJids, selectedFilter) {
         val base = chats.filter { it.chatJid !in archivedJids }
@@ -421,48 +473,130 @@ fun ChatListScreen(
             HorizontalDivider(color = c.divider, thickness = 1.dp)
         }
 
-        // 4. INSET ARCHIVE ROW (12dp radius, 48dp height, NEVER clipped/mepet!)
-        val showArchiveBanner = !showArchivedView && (archivedChats.isNotEmpty() || archiveRowRevealed)
-        AnimatedVisibility(
-            visible = showArchiveBanner,
-            enter = expandVertically(animationSpec = AppleMotion.sheetOpen()) + fadeIn(tween(340)),
-            exit = shrinkVertically(animationSpec = AppleMotion.sheetOpen()) + fadeOut(tween(260))
-        ) {
-            Row(
+        // 4a. TELEGRAM-STYLE LIVE ELASTIC PULL BAR (hidden by default; expands smoothly on pull-down)
+        val currentPullPx = pullOffsetPx.value
+        if (!showArchivedView && archivedChats.isNotEmpty() && !archiveRowRevealed && currentPullPx > 1f) {
+            val pullProgress = (currentPullPx / pullThresholdPx).coerceIn(0f, 1f)
+            val pullArmed = currentPullPx >= pullThresholdPx
+            val pullBg by animateColorAsState(
+                targetValue = if (pullArmed) c.accent else c.surfaceElevated,
+                animationSpec = tween(220),
+                label = "archive_pull_bg"
+            )
+            val pullFg by animateColorAsState(
+                targetValue = if (pullArmed) Color.White else c.textSecondary,
+                animationSpec = tween(220),
+                label = "archive_pull_fg"
+            )
+            val pullHeightDp = with(density) { currentPullPx.toDp() }
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(c.surface)
-                    .border(1.dp, c.divider, RoundedCornerShape(12.dp))
-                    .bouncyClickable(scaleDown = 0.98f) { showArchivedView = true }
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .height(pullHeightDp)
+                    .clipToBounds()
+                    .background(pullBg),
+                contentAlignment = Alignment.Center
             ) {
                 Row(
+                    modifier = Modifier.graphicsLayer {
+                        val s = 0.88f + 0.12f * pullProgress
+                        scaleX = s
+                        scaleY = s
+                        alpha = (pullProgress * 1.45f).coerceIn(0f, 1f)
+                    },
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = NyxIcons.Archive,
                         contentDescription = null,
-                        tint = c.textSecondary,
+                        tint = pullFg,
                         modifier = Modifier.size(17.dp)
                     )
                     Text(
-                        text = "Diarsipkan",
-                        color = c.textSecondary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
+                        text = if (pullArmed) "Lepas untuk menampilkan arsip" else "Tarik untuk melihat arsip",
+                        color = pullFg,
+                        fontSize = 13.5.sp,
+                        fontWeight = if (pullArmed) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
-                Text(
-                    text = archivedChats.size.toString(),
-                    color = c.textMuted,
-                    fontFamily = NyxMonoFontFamily,
-                    fontSize = 12.sp
+            }
+        }
+
+        // 4b. TELEGRAM-STYLE REVEALED "ARSIP OBROLAN" ROW (hidden by default; auto-hides on scroll!)
+        val showArchiveBanner = !showArchivedView && archivedChats.isNotEmpty() && archiveRowRevealed
+        AnimatedVisibility(
+            visible = showArchiveBanner,
+            enter = expandVertically(animationSpec = AppleMotion.sheetOpen()) + fadeIn(tween(260)),
+            exit = shrinkVertically(animationSpec = AppleMotion.sheetOpen()) + fadeOut(tween(200))
+        ) {
+            val archivePreview = remember(archivedChats) {
+                archivedChats.take(4).joinToString(", ") {
+                    it.chatName.ifBlank { it.chatJid.substringBefore("@") }
+                }
+            }
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(68.dp)
+                        .clickable {
+                            archiveRowRevealed = false
+                            showArchivedView = true
+                        }
+                        .padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(c.accentSoft)
+                            .border(1.dp, c.accentBorder, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = NyxIcons.Archive,
+                            contentDescription = "Arsip Obrolan",
+                            tint = c.accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Arsip Obrolan",
+                            color = c.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = archivePreview.ifBlank { "${archivedChats.size} percakapan diarsipkan" },
+                            color = c.textSecondary,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = formatChatCounter(archivedChats.size),
+                        color = c.textMuted,
+                        fontFamily = NyxMonoFontFamily,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 76.dp, end = 20.dp),
+                    thickness = 1.dp,
+                    color = c.divider
                 )
             }
         }
@@ -505,6 +639,25 @@ fun ChatListScreen(
                                 color = c.ctaText,
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    } else if (!showArchivedView && archivedChats.isNotEmpty()) {
+                        Spacer(Modifier.height(14.dp))
+                        Box(
+                            modifier = Modifier
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(c.surface)
+                                .border(1.dp, c.divider, RoundedCornerShape(10.dp))
+                                .bouncyClickable { showArchivedView = true }
+                                .padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Buka Arsip (${archivedChats.size})",
+                                color = c.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
                             )
                         }
                     }
@@ -779,6 +932,10 @@ private fun SwipeableBeeperChatRow(
     }
 }
 
+private fun formatChatCounter(count: Int, suffix: String = ""): String {
+    return if (count > 999) "999+" else "$count$suffix"
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BeeperChatRow(
@@ -834,7 +991,7 @@ private fun BeeperChatRow(
                             text = displayName,
                             color = c.textPrimary,
                             fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = if (chat.unreadCount > 0) FontWeight.SemiBold else FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -842,9 +999,12 @@ private fun BeeperChatRow(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = formatChatTime(chat.lastTimestamp),
-                        color = c.textMuted,
+                        color = if (chat.unreadCount > 0) c.success else c.textMuted,
                         fontFamily = NyxMonoFontFamily,
-                        fontSize = 12.sp
+                        fontSize = 12.sp,
+                        fontWeight = if (chat.unreadCount > 0) FontWeight.Medium else FontWeight.Normal,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
 
@@ -878,6 +1038,7 @@ private fun BeeperChatRow(
                             chat.lastMediaType == "audio" -> "Pesan Suara"
                             chat.lastMediaType == "sticker" -> "Stiker"
                             chat.lastMediaType == "document" -> "Dokumen"
+                            chat.totalCount == 0 -> "Belum ada pesan"
                             else -> "Pesan"
                         }
                         Text(
@@ -890,29 +1051,47 @@ private fun BeeperChatRow(
                         )
                     }
 
-                    // PART 9: Quiet Mono Counters (ZERO circles/buletan!)
-                    if (chat.viewOnceCount > 0 || chat.deletedCount > 0) {
+                    // PART 9: Quiet Mono Counters berderet rapih (Sekali Lihat · Dihapus · Belum Dibaca, ZERO buletan, max 999+)
+                    if (chat.viewOnceCount > 0 || chat.deletedCount > 0 || chat.unreadCount > 0) {
                         Spacer(Modifier.width(10.dp))
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (chat.viewOnceCount > 0) {
                                 Text(
-                                    text = if (chat.viewOnceCount > 1) "${chat.viewOnceCount}×" else "1×",
+                                    text = formatChatCounter(chat.viewOnceCount, "×"),
                                     color = c.accent,
                                     fontFamily = NyxMonoFontFamily,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = (-0.3).sp,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                             if (chat.deletedCount > 0) {
                                 Text(
-                                    text = chat.deletedCount.toString(),
+                                    text = formatChatCounter(chat.deletedCount),
                                     color = c.danger,
                                     fontFamily = NyxMonoFontFamily,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = (-0.3).sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            if (chat.unreadCount > 0) {
+                                Text(
+                                    text = formatChatCounter(chat.unreadCount),
+                                    color = c.success,
+                                    fontFamily = NyxMonoFontFamily,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = (-0.3).sp,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
