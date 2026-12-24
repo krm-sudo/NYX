@@ -103,7 +103,9 @@ fun StatusViewerOverlay(
     var isPaused by remember { mutableStateOf(false) }
     var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
 
-    val isVideo = item.mediaType == "video" && item.mediaPath.isNotBlank() && File(item.mediaPath).exists()
+    val hasFile = item.mediaPath.isNotBlank() && File(item.mediaPath).exists()
+    val isThumbOnly = item.mediaPath.endsWith("_thumb.jpg")
+    val isVideo = item.mediaType == "video" && hasFile && !isThumbOnly
 
     fun goNext() {
         if (safeIndex < items.lastIndex) {
@@ -316,16 +318,23 @@ fun StatusViewerOverlay(
             contentAlignment = Alignment.Center
         ) {
             when {
-                item.mediaType == "image" && item.mediaPath.isNotBlank() && File(item.mediaPath).exists() -> {
+                (item.mediaType == "image" || (item.mediaType == "video" && isThumbOnly)) && hasFile -> {
                     videoViewRef = null
                     AsyncImage(
                         model = File(item.mediaPath),
-                        contentDescription = "Status Foto",
+                        contentDescription = if (item.mediaType == "video") "Preview Video" else "Status Foto",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
                 isVideo -> {
+                    // Instant first-frame thumbnail under VideoView so zero black flash on open/tap
+                    AsyncImage(
+                        model = File(item.mediaPath),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
                     AndroidView(
                         factory = { ctx ->
                             VideoView(ctx).apply {
@@ -357,6 +366,14 @@ fun StatusViewerOverlay(
                             }
                         },
                         modifier = Modifier.fillMaxSize()
+                    )
+                }
+                item.mediaType == "image" || item.mediaType == "video" -> {
+                    videoViewRef = null
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xFF111113))
                     )
                 }
                 else -> {

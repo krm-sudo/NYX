@@ -77,6 +77,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -97,6 +98,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
@@ -339,6 +341,7 @@ fun ChatDetailScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .zIndex(2f)
                     .background(c.background)
                     .statusBarsPadding()
             ) {
@@ -436,11 +439,12 @@ fun ChatDetailScreen(
                 HorizontalDivider(color = c.divider, thickness = 1.dp)
             }
 
-            // 2. MESSAGE STREAM OVER PATTERNED WALLPAPER (weight 1f — always stays above composer!)
+            // 2. MESSAGE STREAM OVER PATTERNED WALLPAPER (weight 1f — clipped strictly between top bar & composer!)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .clipToBounds()
             ) {
                 ChatWallpaperLayer(
                     spec = wallpaperSpec,
@@ -1521,7 +1525,7 @@ fun ChatWallpaperLayer(
     isDark: Boolean,
     fallbackColor: Color
 ) {
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
         if (spec.startsWith("uri:")) {
             val uriStr = spec.removePrefix("uri:")
             AsyncImage(
@@ -1710,7 +1714,9 @@ private fun BeeperContactProfileScreen(
         else raw
     }
     val mediaItems = remember(messages) {
-        messages.filter { it.mediaPath.isNotBlank() || it.isViewOnce }.reversed()
+        messages.filter { m ->
+            m.mediaPath.isNotBlank() && File(m.mediaPath).exists() && File(m.mediaPath).length() > 0L
+        }.reversed()
     }
     val viewOnceCount = remember(messages) { messages.count { it.isViewOnce } }
     val deletedCount = remember(messages) { messages.count { it.isDeleted } }

@@ -498,6 +498,7 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 	}
 
 	var text, mediaType, mimeType string
+	var thumbBytes []byte
 	var downloadable whatsmeow.DownloadableMessage
 
 	switch {
@@ -513,6 +514,7 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 		text = img.GetCaption()
 		mediaType = "image"
 		mimeType = img.GetMimetype()
+		thumbBytes = img.GetJPEGThumbnail()
 		downloadable = img
 	case rawMsg.GetVideoMessage() != nil:
 		vid := rawMsg.GetVideoMessage()
@@ -522,6 +524,7 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 		text = vid.GetCaption()
 		mediaType = "video"
 		mimeType = vid.GetMimetype()
+		thumbBytes = vid.GetJPEGThumbnail()
 		downloadable = vid
 	case rawMsg.GetPtvMessage() != nil:
 		ptv := rawMsg.GetPtvMessage()
@@ -531,6 +534,7 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 		text = ptv.GetCaption()
 		mediaType = "video"
 		mimeType = ptv.GetMimetype()
+		thumbBytes = ptv.GetJPEGThumbnail()
 		downloadable = ptv
 	case rawMsg.GetAudioMessage() != nil:
 		aud := rawMsg.GetAudioMessage()
@@ -581,17 +585,43 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 
 	quotedID, quotedSender, quotedText := e.extractQuotedContext(rawMsg)
 
+	initialMediaPath := ""
+	stickerAlreadySaved := false
+	if len(thumbBytes) > 0 && e.mediaDir != "" {
+		safeID := regexp.MustCompile(`[^a-zA-Z0-9_-]`).ReplaceAllString(msgID, "_")
+		thumbPath := filepath.Join(e.mediaDir, safeID+"_thumb.jpg")
+		if os.WriteFile(thumbPath, thumbBytes, 0o600) == nil {
+			initialMediaPath = thumbPath
+		}
+	} else if mediaType == "sticker" && downloadable != nil && e.mediaDir != "" {
+		e.mu.RLock()
+		cli := e.client
+		e.mu.RUnlock()
+		if cli != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			if data, err := cli.Download(ctx, downloadable); err == nil && len(data) > 0 && len(data) <= 5*1024*1024 {
+				safeID := regexp.MustCompile(`[^a-zA-Z0-9_-]`).ReplaceAllString(msgID, "_")
+				outPath := filepath.Join(e.mediaDir, safeID+guessExt(mediaType, mimeType))
+				if os.WriteFile(outPath, data, 0o600) == nil {
+					initialMediaPath = outPath
+					stickerAlreadySaved = true
+				}
+			}
+			cancel()
+		}
+	}
+
 	// Insert with Anti-Wipe (INSERT OR IGNORE so we never overwrite an already-captured record!)
 	_, _ = e.db.Exec(`
 		INSERT OR IGNORE INTO messages
 		(id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, quoted_id, quoted_sender, quoted_text)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0, 0, ?, ?, ?, ?)
-	`, msgID, chatJID, chatName, senderJID, senderName, boolToInt(info.IsFromMe), text, mediaType, mimeType, boolToInt(isViewOnce), tsMs, quotedID, quotedSender, quotedText)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)
+	`, msgID, chatJID, chatName, senderJID, senderName, boolToInt(info.IsFromMe), text, mediaType, mimeType, initialMediaPath, boolToInt(isViewOnce), tsMs, quotedID, quotedSender, quotedText)
 
 	go e.ensureAvatarAsync(chatJID)
 
 	// Pre-decrypt & save media IMMEDIATELY in background (RVO Vault + Anti-Wipe Shield)
-	if downloadable != nil && (isViewOnce || mediaType == "image" || mediaType == "video" || mediaType == "audio" || mediaType == "sticker") {
+	if !stickerAlreadySaved && downloadable != nil && (isViewOnce || mediaType == "image" || mediaType == "video" || mediaType == "audio" || mediaType == "sticker") {
 		go e.preDecryptAndSave(msgID, mediaType, mimeType, isViewOnce, downloadable)
 	}
 }
@@ -746,7 +776,7 @@ func (e *Engine) preDecryptAndSave(msgID, mediaType, mimeType string, isViewOnce
 		_ = os.WriteFile(filepath.Join(e.rvoVaultDir, safeID+ext), data, 0o600)
 	}
 	// Anti-Wipe Shield: only populate media_path if still empty (never overwrite an already-saved file)
-	_, _ = e.db.Exec(`UPDATE messages SET media_path = ? WHERE id = ? AND (media_path = '' OR media_path IS NULL)`, outPath, msgID)
+	_, _ = e.db.Exec(`UPDATE messages SET media_path = ? WHERE id = ? AND (media_path = '' OR media_path IS NULL OR media_path LIKE '%_thumb.jpg')`, outPath, msgID)
 }
 
 func guessExt(mediaType, mimeType string) string {
@@ -1585,6 +1615,7 @@ func (e *Engine) handleIncomingStatus(evt *events.Message) {
 	}
 
 	var text, mediaType, mimeType string
+	var thumbBytes []byte
 	var downloadable whatsmeow.DownloadableMessage
 
 	switch {
@@ -1593,18 +1624,21 @@ func (e *Engine) handleIncomingStatus(evt *events.Message) {
 		text = img.GetCaption()
 		mediaType = "image"
 		mimeType = img.GetMimetype()
+		thumbBytes = img.GetJPEGThumbnail()
 		downloadable = img
 	case rawMsg.GetVideoMessage() != nil:
 		vid := rawMsg.GetVideoMessage()
 		text = vid.GetCaption()
 		mediaType = "video"
 		mimeType = vid.GetMimetype()
+		thumbBytes = vid.GetJPEGThumbnail()
 		downloadable = vid
 	case rawMsg.GetPtvMessage() != nil:
 		ptv := rawMsg.GetPtvMessage()
 		text = ptv.GetCaption()
 		mediaType = "video"
 		mimeType = ptv.GetMimetype()
+		thumbBytes = ptv.GetJPEGThumbnail()
 		downloadable = ptv
 	case rawMsg.GetAudioMessage() != nil:
 		aud := rawMsg.GetAudioMessage()
@@ -1637,11 +1671,20 @@ func (e *Engine) handleIncomingStatus(evt *events.Message) {
 		tsMs = time.Now().UnixMilli()
 	}
 
+	initialMediaPath := ""
+	if len(thumbBytes) > 0 && e.statusDir != "" {
+		safeID := regexp.MustCompile(`[^a-zA-Z0-9_-]`).ReplaceAllString(msgID, "_")
+		thumbPath := filepath.Join(e.statusDir, safeID+"_thumb.jpg")
+		if os.WriteFile(thumbPath, thumbBytes, 0o600) == nil {
+			initialMediaPath = thumbPath
+		}
+	}
+
 	_, _ = e.db.Exec(`
 		INSERT OR IGNORE INTO statuses
 		(id, sender_jid, sender_name, text, media_type, mime_type, media_path, is_deleted, timestamp)
-		VALUES (?, ?, ?, ?, ?, ?, '', 0, ?)
-	`, msgID, senderJID, senderName, text, mediaType, mimeType, tsMs)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
+	`, msgID, senderJID, senderName, text, mediaType, mimeType, initialMediaPath, tsMs)
 
 	go e.ensureAvatarAsync(senderJID)
 
@@ -1661,7 +1704,7 @@ func (e *Engine) preDecryptStatusMedia(msgID, mediaType, mimeType string, dl wha
 	const maxStatusBytes = 35 * 1024 * 1024
 	var data []byte
 	var err error
-	backoffs := []time.Duration{0, 800 * time.Millisecond, 2000 * time.Millisecond}
+	backoffs := []time.Duration{0, 800 * time.Millisecond, 2000 * time.Millisecond, 5000 * time.Millisecond}
 	for _, wait := range backoffs {
 		if wait > 0 {
 			time.Sleep(wait)
@@ -1683,7 +1726,7 @@ func (e *Engine) preDecryptStatusMedia(msgID, mediaType, mimeType string, dl wha
 	if err := os.WriteFile(outPath, data, 0o600); err != nil {
 		return
 	}
-	_, _ = e.db.Exec(`UPDATE statuses SET media_path = ? WHERE id = ? AND (media_path = '' OR media_path IS NULL)`, outPath, msgID)
+	_, _ = e.db.Exec(`UPDATE statuses SET media_path = ? WHERE id = ? AND (media_path = '' OR media_path IS NULL OR media_path LIKE '%_thumb.jpg')`, outPath, msgID)
 }
 
 func (e *Engine) handleStatuses(w http.ResponseWriter, r *http.Request) {
@@ -1706,6 +1749,14 @@ func (e *Engine) handleStatuses(w http.ResponseWriter, r *http.Request) {
 		var s StatusRow
 		var isDel int
 		if err := rows.Scan(&s.ID, &s.SenderJID, &s.SenderName, &s.Text, &s.MediaType, &s.MimeType, &s.MediaPath, &isDel, &s.Timestamp); err == nil {
+			if (s.MediaType == "image" || s.MediaType == "video") {
+				if s.MediaPath == "" {
+					continue
+				}
+				if fi, err := os.Stat(s.MediaPath); err != nil || fi.Size() == 0 {
+					continue
+				}
+			}
 			s.IsDeleted = isDel == 1
 			av := e.avatarFilePath(s.SenderJID)
 			if fi, err := os.Stat(av); err == nil && fi.Size() > 100 {

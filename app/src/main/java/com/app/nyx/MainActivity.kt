@@ -250,9 +250,16 @@ private fun NyxRoot(
             } else {
                 val freshChats = client.getChats()
                 if (freshChats != chats) chats = freshChats
-                if (fullSync || selectedTab == NyxTab.CHATS) {
+                if (fullSync || selectedTab == NyxTab.CHATS || activeStatusGroup != null) {
                     val freshStatuses = groupStatuses(client.getStatuses(), freshChats)
-                    if (freshStatuses != statusGroups) statusGroups = freshStatuses
+                    if (freshStatuses != statusGroups) {
+                        statusGroups = freshStatuses
+                        activeStatusGroup?.let { openGroup ->
+                            freshStatuses.firstOrNull { it.senderJid == openGroup.senderJid }?.let { updated ->
+                                if (updated != openGroup) activeStatusGroup = updated
+                            }
+                        }
+                    }
                 }
                 if (fullSync || selectedTab == NyxTab.DELETED) {
                     val freshDel = client.getDeletedMessages()

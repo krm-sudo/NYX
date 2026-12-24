@@ -80,7 +80,10 @@ fun ViewOnceMediaScreen(
     var viewOnceOnly by remember { mutableStateOf(false) }
 
     val visible = remember(mediaMessages, viewOnceOnly) {
-        if (viewOnceOnly) mediaMessages.filter { it.isViewOnce } else mediaMessages
+        val ready = mediaMessages.filter { m ->
+            m.mediaPath.isNotBlank() && File(m.mediaPath).exists() && File(m.mediaPath).length() > 0L
+        }
+        if (viewOnceOnly) ready.filter { it.isViewOnce } else ready
     }
 
     Column(

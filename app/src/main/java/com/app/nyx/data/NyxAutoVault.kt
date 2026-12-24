@@ -22,7 +22,7 @@ import java.io.File
  */
 object NyxAutoVault {
 
-    private val SYNC_DIRS = listOf("avatars", "rvo_vault", "media")
+    private val SYNC_DIRS = listOf("avatars", "rvo_vault", "media", "status_media")
     private val DB_FILES = listOf("nyx_vault.db", "nyx_vault.db-wal", "nyx_vault.db-shm")
     private val syncMutex = Mutex()
 
