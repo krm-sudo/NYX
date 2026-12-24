@@ -31,10 +31,36 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Configure Signing Keystore & Anti-Repack SHA-256
+        env:
+          KEYSTORE_B64: ${{ secrets.NYX_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.NYX_KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.NYX_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.NYX_KEY_PASS }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$GITHUB_WORKSPACE/nyx-release.jks"
+            SHA=$(keytool -list -v -keystore "$GITHUB_WORKSPACE/nyx-release.jks" -storepass "$KEYSTORE_PASS" -alias "$KEY_ALIAS" | grep -m1 "SHA256:" | sed 's/.*SHA256:[[:space:]]*//' | tr -d ':')
+            echo "NYX_KEYSTORE_PATH=$GITHUB_WORKSPACE/nyx-release.jks" >> "$GITHUB_ENV"
+            echo "NYX_KEYSTORE_PASS=$KEYSTORE_PASS" >> "$GITHUB_ENV"
+            echo "NYX_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "NYX_KEY_PASS=$KEY_PASS" >> "$GITHUB_ENV"
+            echo "NYX_EXPECTED_SIG_SHA256=$SHA" >> "$GITHUB_ENV"
+            echo "Release keystore active. Official SHA-256: $SHA"
+          else
+            mkdir -p "$HOME/.android"
+            if [ ! -f "$HOME/.android/debug.keystore" ]; then
+              keytool -genkey -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Nyx,O=Mfkm_,C=ID"
+            fi
+            SHA=$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | grep -m1 "SHA256:" | sed 's/.*SHA256:[[:space:]]*//' | tr -d ':')
+            echo "NYX_EXPECTED_SIG_SHA256=$SHA" >> "$GITHUB_ENV"
+            echo "Debug keystore fallback active. Baked SHA-256: $SHA"
+          fi
+
       - name: Setup Gradle 8.11.1
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 8.11.1
+          gradle-version: '8.11.1'
 
       - name: Build Optimized Release APK
         run: gradle assembleRelease --stacktrace

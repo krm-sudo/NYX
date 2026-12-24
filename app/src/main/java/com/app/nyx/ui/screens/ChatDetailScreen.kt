@@ -1007,6 +1007,82 @@ fun ChatDetailScreen(
     }
 }
 
+@Composable
+private fun QuotedReplyCard(
+    sender: String,
+    text: String,
+    modifier: Modifier = Modifier
+) {
+    val c = LocalNyxPalette.current
+    val accent = remember(sender, c.isDark) {
+        if (sender == "Anda" || sender == "Saya" || sender.isBlank()) c.accent
+        else groupSenderColor(sender, c.isDark)
+    }
+    val boxBg = if (c.isDark) Color(0x42000000) else Color(0x11000000)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(boxBg)
+            .drawBehind {
+                drawRect(
+                    color = accent,
+                    topLeft = Offset.Zero,
+                    size = Size(3.dp.toPx(), size.height)
+                )
+            }
+            .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)
+    ) {
+        if (sender.isNotBlank()) {
+            Text(
+                text = sender,
+                color = accent,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(1.dp))
+        }
+        Text(
+            text = text.ifBlank { "Pesan" },
+            color = c.textSecondary,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+private fun groupSenderColor(senderKey: String, isDark: Boolean): Color {
+    val palette = if (isDark) {
+        listOf(
+            Color(0xFFFB923C), // Warm Amber
+            Color(0xFFF472B6), // Coral Rose
+            Color(0xFF34D399), // Mint
+            Color(0xFF60A5FA), // Sky
+            Color(0xFFA78BFA), // Lavender
+            Color(0xFFFBBF24), // Gold
+            Color(0xFF2DD4BF), // Teal
+            Color(0xFFFB7185)  // Salmon
+        )
+    } else {
+        listOf(
+            Color(0xFFC2410C),
+            Color(0xFFBE185D),
+            Color(0xFF047857),
+            Color(0xFF1D4ED8),
+            Color(0xFF6D28D9),
+            Color(0xFFB45309),
+            Color(0xFF0F766E),
+            Color(0xFFBE123C)
+        )
+    }
+    val idx = (senderKey.hashCode() and Int.MAX_VALUE) % palette.size
+    return palette[idx]
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BeeperMessageBubble(
@@ -1019,6 +1095,11 @@ private fun BeeperMessageBubble(
     val c = LocalNyxPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val showGroupSender = isGroup && !msg.isFromMe && msg.senderName.isNotBlank()
+    val senderTint = remember(msg.senderName, c.isDark) {
+        groupSenderColor(msg.senderName, c.isDark)
+    }
+    val hasQuoted = msg.quotedText.isNotBlank() || msg.quotedSender.isNotBlank()
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1028,15 +1109,6 @@ private fun BeeperMessageBubble(
             modifier = Modifier.widthIn(max = 290.dp),
             horizontalAlignment = if (msg.isFromMe) Alignment.End else Alignment.Start
         ) {
-            if (isGroup && !msg.isFromMe && msg.senderName.isNotBlank()) {
-                Text(
-                    text = msg.senderName,
-                    color = c.accent,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(start = 4.dp, bottom = 3.dp)
-                )
-            }
 
             when {
                 // 1. Forensic Deleted Intercept Card (3dp crimson left bar, mono header)
@@ -1059,8 +1131,19 @@ private fun BeeperMessageBubble(
                                 onClick = { if (msg.mediaPath.isNotBlank()) onPreviewMedia() },
                                 onLongClick = onLongPress
                             )
-                            .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 10.dp)
+                            .padding(start = 14.dp, end = 14.dp, top = 9.dp, bottom = 10.dp)
                     ) {
+                        if (showGroupSender) {
+                            Text(
+                                text = msg.senderName,
+                                color = senderTint,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(bottom = 3.dp)
+                            )
+                        }
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -1080,12 +1163,106 @@ private fun BeeperMessageBubble(
                             )
                         }
                         Spacer(Modifier.height(4.dp))
+                        if (hasQuoted) {
+                            QuotedReplyCard(
+                                sender = msg.quotedSender,
+                                text = msg.quotedText,
+                                modifier = Modifier.padding(bottom = 5.dp)
+                            )
+                        }
                         Text(
                             text = msg.text.ifBlank { "Media dihapus" },
                             color = c.textPrimary,
                             fontSize = 14.5.sp,
                             lineHeight = 20.sp
                         )
+                    }
+                }
+
+                // 1b. Frameless WhatsApp-Style Sticker (compact, no bubble box)
+                msg.mediaType == "sticker" && !msg.isDeleted -> {
+                    val file = remember(msg.mediaPath) {
+                        if (msg.mediaPath.isNotBlank()) File(msg.mediaPath) else null
+                    }
+                    Column(
+                        horizontalAlignment = if (msg.isFromMe) Alignment.End else Alignment.Start,
+                        modifier = Modifier.combinedClickable(
+                            onClick = onPreviewMedia,
+                            onLongClick = onLongPress
+                        )
+                    ) {
+                        if (showGroupSender) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(bottom = 4.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(c.surface.copy(alpha = 0.82f))
+                                    .border(0.75.dp, c.divider.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = msg.senderName,
+                                    color = senderTint,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(148.dp)
+                                .clip(RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (file != null && file.exists()) {
+                                AsyncImage(
+                                    model = file,
+                                    contentDescription = "Stiker",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(c.surface.copy(alpha = 0.72f))
+                                        .border(1.dp, c.divider, RoundedCornerShape(14.dp)),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = NyxIcons.Wallpaper,
+                                        contentDescription = null,
+                                        tint = c.textMuted,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = "Stiker",
+                                        color = c.textMuted,
+                                        fontFamily = NyxMonoFontFamily,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(c.surface.copy(alpha = 0.78f))
+                                .border(0.75.dp, c.divider.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = formatChatTime(msg.timestamp),
+                                color = c.textMuted,
+                                fontFamily = NyxMonoFontFamily,
+                                fontSize = 10.5.sp
+                            )
+                        }
                     }
                 }
 
@@ -1108,6 +1285,24 @@ private fun BeeperMessageBubble(
                             )
                             .padding(4.dp)
                     ) {
+                        if (showGroupSender) {
+                            Text(
+                                text = msg.senderName,
+                                color = senderTint,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 5.dp)
+                            )
+                        }
+                        if (hasQuoted) {
+                            QuotedReplyCard(
+                                sender = msg.quotedSender,
+                                text = msg.quotedText,
+                                modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 5.dp)
+                            )
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1124,13 +1319,32 @@ private fun BeeperMessageBubble(
                             val file = remember(msg.mediaPath) {
                                 if (msg.mediaPath.isNotBlank()) File(msg.mediaPath) else null
                             }
-                            if (file != null && file.exists() && msg.mediaType == "image") {
+                            val canThumb = file != null && file.exists() &&
+                                (msg.mediaType == "image" || msg.mediaType == "video" || msg.mediaType == "sticker")
+                            if (canThumb) {
                                 AsyncImage(
                                     model = file,
                                     contentDescription = "Media",
-                                    contentScale = ContentScale.Crop,
+                                    contentScale = if (msg.mediaType == "sticker") ContentScale.Fit else ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
+                                if (msg.mediaType == "video") {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xAA0A0A0D))
+                                            .border(1.dp, Color(0x40FFFFFF), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = NyxIcons.Play,
+                                            contentDescription = "Putar Video",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                             } else {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Icon(
@@ -1246,8 +1460,31 @@ private fun BeeperMessageBubble(
                                 onClick = {},
                                 onLongClick = onLongPress
                             )
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .padding(
+                                start = 14.dp,
+                                end = 14.dp,
+                                top = if (showGroupSender) 8.dp else 10.dp,
+                                bottom = 10.dp
+                            )
                     ) {
+                        if (showGroupSender) {
+                            Text(
+                                text = msg.senderName,
+                                color = senderTint,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(bottom = 3.dp)
+                            )
+                        }
+                        if (hasQuoted) {
+                            QuotedReplyCard(
+                                sender = msg.quotedSender,
+                                text = msg.quotedText,
+                                modifier = Modifier.padding(bottom = 6.dp)
+                            )
+                        }
                         Text(
                             text = msg.text.ifBlank { msg.mediaType.ifBlank { "Pesan" } },
                             color = c.textPrimary,
@@ -1656,13 +1893,32 @@ private fun BeeperContactProfileScreen(
                                 val f = remember(m.mediaPath) {
                                     if (m.mediaPath.isNotBlank()) File(m.mediaPath) else null
                                 }
-                                if (f != null && f.exists() && m.mediaType == "image") {
+                                val canThumb = f != null && f.exists() &&
+                                    (m.mediaType == "image" || m.mediaType == "video" || m.mediaType == "sticker")
+                                if (canThumb) {
                                     AsyncImage(
                                         model = f,
                                         contentDescription = null,
-                                        contentScale = ContentScale.Crop,
+                                        contentScale = if (m.mediaType == "sticker") ContentScale.Fit else ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
                                     )
+                                    if (m.mediaType == "video") {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(24.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xAA0A0A0D))
+                                                .border(0.75.dp, Color(0x40FFFFFF), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = NyxIcons.Play,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(11.dp)
+                                            )
+                                        }
+                                    }
                                 } else {
                                     Icon(
                                         imageVector = NyxIcons.Wallpaper,

@@ -1,5 +1,7 @@
 package com.app.nyx
 
+import com.app.nyx.security.NyxTamperedOverlay
+import com.app.nyx.security.NyxIntegrityGuard
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
 import com.app.nyx.ui.theme.LocalNyxPalette
@@ -193,6 +195,7 @@ private fun NyxRoot(
     var activeChatMessages by remember { mutableStateOf<List<WaMessage>>(emptyList()) }
     var previewMedia by remember { mutableStateOf<WaMessage?>(null) }
     var activeStatusGroup by remember { mutableStateOf<WaStatusGroup?>(null) }
+    var statusStartAtEnd by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var showSplash by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
@@ -217,7 +220,13 @@ private fun NyxRoot(
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    suspend fun refreshAll() {
+    var refreshCycle by remember { mutableIntStateOf(0) }
+
+    suspend fun refreshAll(forceFull: Boolean = false) {
+        val cycle = refreshCycle
+        refreshCycle = cycle + 1
+        val fullSync = forceFull || cycle == 0 || (cycle % 4 == 0)
+
         // Keep Shield state synced if disabled directly from the Notification action button
         val prefShield = prefs.shieldEnabled
         if (prefShield != shieldEnabled) {
@@ -226,21 +235,38 @@ private fun NyxRoot(
 
         val status = client.getStatus()
         if (status.engineReachable) {
-            engineStatus = status
-            chats = client.getChats()
-            statusGroups = groupStatuses(client.getStatuses(), chats)
-            deletedMessages = client.getDeletedMessages()
-            mediaMessages = client.getViewOnceMedia()
-            activeChat?.let { open ->
-                chats.firstOrNull { it.chatJid == open.chatJid }?.let { fresh ->
-                    if (fresh != open) activeChat = fresh
+            if (status != engineStatus) engineStatus = status
+            val open = activeChat
+            if (open != null) {
+                val freshMsgs = client.getMessages(open.chatJid)
+                if (freshMsgs != activeChatMessages) activeChatMessages = freshMsgs
+                if (fullSync) {
+                    val freshChats = client.getChats()
+                    if (freshChats != chats) chats = freshChats
+                    freshChats.firstOrNull { it.chatJid == open.chatJid }?.let { fresh ->
+                        if (fresh != open) activeChat = fresh
+                    }
                 }
-                activeChatMessages = client.getMessages(open.chatJid)
+            } else {
+                val freshChats = client.getChats()
+                if (freshChats != chats) chats = freshChats
+                if (fullSync || selectedTab == NyxTab.CHATS) {
+                    val freshStatuses = groupStatuses(client.getStatuses(), freshChats)
+                    if (freshStatuses != statusGroups) statusGroups = freshStatuses
+                }
+                if (fullSync || selectedTab == NyxTab.DELETED) {
+                    val freshDel = client.getDeletedMessages()
+                    if (freshDel != deletedMessages) deletedMessages = freshDel
+                }
+                if (fullSync || selectedTab == NyxTab.VIEW_ONCE) {
+                    val freshMedia = client.getViewOnceMedia()
+                    if (freshMedia != mediaMessages) mediaMessages = freshMedia
+                }
             }
         } else {
             val (tot, del, vo) = NyxVaultFallback.readCounts(context)
             val savedWa = NyxVaultFallback.readSavedWaSession(context)
-            engineStatus = engineStatus.copy(
+            val nextStatus = engineStatus.copy(
                 engineReachable = false,
                 connected = false,
                 loggedIn = savedWa.loggedIn,
@@ -250,12 +276,20 @@ private fun NyxRoot(
                 deletedCount = del,
                 viewOnceCount = vo
             )
-            chats = NyxVaultFallback.readChats(context)
-            statusGroups = groupStatuses(NyxVaultFallback.readStatuses(context), chats)
-            deletedMessages = NyxVaultFallback.readDeleted(context)
-            mediaMessages = NyxVaultFallback.readViewOnce(context)
+            if (nextStatus != engineStatus) engineStatus = nextStatus
+            val freshChats = NyxVaultFallback.readChats(context)
+            if (freshChats != chats) chats = freshChats
+            if (fullSync) {
+                val freshStatuses = groupStatuses(NyxVaultFallback.readStatuses(context), freshChats)
+                if (freshStatuses != statusGroups) statusGroups = freshStatuses
+                val freshDel = NyxVaultFallback.readDeleted(context)
+                if (freshDel != deletedMessages) deletedMessages = freshDel
+                val freshMedia = NyxVaultFallback.readViewOnce(context)
+                if (freshMedia != mediaMessages) mediaMessages = freshMedia
+            }
             activeChat?.let { open ->
-                activeChatMessages = NyxVaultFallback.readMessages(context, open.chatJid)
+                val freshMsgs = NyxVaultFallback.readMessages(context, open.chatJid)
+                if (freshMsgs != activeChatMessages) activeChatMessages = freshMsgs
             }
         }
     }
@@ -344,6 +378,12 @@ private fun NyxRoot(
             label = "bg_parallax_alpha"
         )
 
+        val isAuthenticApk = remember { NyxIntegrityGuard.isAuthentic(context) }
+        if (!isAuthenticApk) {
+            NyxTamperedOverlay()
+            return@NyxTheme
+        }
+
         val rootBg = LocalNyxPalette.current.background
         val globalFocusManager = LocalFocusManager.current
         val globalKeyboard = LocalSoftwareKeyboardController.current
@@ -402,7 +442,7 @@ private fun NyxRoot(
                             if (!enable) engineStatus = engineStatus.copy(connected = false, engineReachable = false)
                         },
                         onOpenChat = { activeChat = it },
-                        onOpenStatus = { activeStatusGroup = it },
+                        onOpenStatus = { statusStartAtEnd = false; activeStatusGroup = it },
                         onOpenPairing = {
                             if (!shieldEnabled) {
                                 shieldEnabled = true
@@ -702,9 +742,26 @@ private fun NyxRoot(
                 exit = scaleOut(targetScale = 0.94f, animationSpec = AppleMotion.Smooth) + fadeOut(tween(200))
             ) {
                 activeStatusGroup?.let { group ->
+                    val groupIdx = statusGroups.indexOfFirst { it.senderJid == group.senderJid }
                     StatusViewerOverlay(
                         group = group,
-                        onDismiss = { activeStatusGroup = null }
+                        startAtEnd = statusStartAtEnd,
+                        onNextGroup = if (groupIdx >= 0 && groupIdx < statusGroups.lastIndex) {
+                            {
+                                statusStartAtEnd = false
+                                activeStatusGroup = statusGroups[groupIdx + 1]
+                            }
+                        } else null,
+                        onPrevGroup = if (groupIdx > 0) {
+                            {
+                                statusStartAtEnd = true
+                                activeStatusGroup = statusGroups[groupIdx - 1]
+                            }
+                        } else null,
+                        onDismiss = {
+                            statusStartAtEnd = false
+                            activeStatusGroup = null
+                        }
                     )
                 }
             }

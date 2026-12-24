@@ -12,7 +12,7 @@ android {
         applicationId = "com.app.nyx"
         minSdk = 26
         targetSdk = 35
-        versionCode = 34
+        versionCode = 37
         versionName = "1.0.0"
 
         vectorDrawables {
@@ -22,6 +22,21 @@ android {
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
+
+        val expectedSig = (System.getenv("NYX_EXPECTED_SIG_SHA256") ?: "").trim()
+        buildConfigField("String", "EXPECTED_SIG_SHA256", "\"$expectedSig\"")
+    }
+
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("NYX_KEYSTORE_PATH")
+            if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("NYX_KEYSTORE_PASS") ?: ""
+                keyAlias = System.getenv("NYX_KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("NYX_KEY_PASS") ?: ""
+            }
+        }
     }
 
     buildTypes {
@@ -29,7 +44,12 @@ android {
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            val ksPathEnv = System.getenv("NYX_KEYSTORE_PATH")
+            signingConfig = if (!ksPathEnv.isNullOrBlank() && file(ksPathEnv).exists()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -44,6 +64,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {

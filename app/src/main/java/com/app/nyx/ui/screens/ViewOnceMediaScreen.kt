@@ -192,13 +192,34 @@ fun ViewOnceMediaScreen(
                             val file = remember(msg.mediaPath) {
                                 if (msg.mediaPath.isNotBlank()) File(msg.mediaPath) else null
                             }
-                            if (file != null && file.exists() && msg.mediaType == "image") {
+                            val hasPreview = file != null && file.exists() &&
+                                (msg.mediaType == "image" || msg.mediaType == "video" || msg.mediaType == "sticker")
+                            if (hasPreview) {
                                 AsyncImage(
                                     model = file,
                                     contentDescription = msg.chatName,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
+                                    contentScale = if (msg.mediaType == "sticker") ContentScale.Fit else ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(if (msg.mediaType == "sticker") 10.dp else 0.dp)
                                 )
+                                if (msg.mediaType == "video") {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.56f))
+                                            .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = NyxIcons.Play,
+                                            contentDescription = "Video",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
                             } else {
                                 Icon(
                                     imageVector = when (msg.mediaType) {
@@ -372,7 +393,7 @@ fun MediaPreviewOverlay(
                 if (msg.mediaPath.isNotBlank()) File(msg.mediaPath) else null
             }
             when {
-                file != null && file.exists() && msg.mediaType == "image" -> {
+                file != null && file.exists() && (msg.mediaType == "image" || msg.mediaType == "sticker") -> {
                     AsyncImage(
                         model = file,
                         contentDescription = "Media",

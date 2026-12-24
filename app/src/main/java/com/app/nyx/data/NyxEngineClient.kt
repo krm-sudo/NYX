@@ -350,7 +350,10 @@ class NyxEngineClient(private val token: String) {
                                 isViewOnce = o.optBoolean("isViewOnce"),
                                 isDeleted = o.optBoolean("isDeleted"),
                                 deletedAt = o.optLong("deletedAt"),
-                                timestamp = o.optLong("timestamp")
+                                timestamp = o.optLong("timestamp"),
+                                quotedId = o.optString("quotedId"),
+                                quotedSender = o.optString("quotedSender"),
+                                quotedText = o.optString("quotedText")
                             )
                         )
                     }

@@ -1,5 +1,9 @@
 package com.app.nyx.ui.screens
 
+import com.app.nyx.security.NyxIntegrityGuard
+import android.content.Context
+import android.content.ClipboardManager
+import android.content.ClipData
 import androidx.compose.foundation.layout.widthIn
 import android.content.Intent
 import android.net.Uri
@@ -363,13 +367,102 @@ fun SettingsScreen(
             )
         }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(22.dp))
+
+        // Sumber Resmi & Keaslian Developer (Mfkm_)
+        BeeperSectionLabel("Sumber Resmi & Keaslian")
+        val fullSha = remember { NyxIntegrityGuard.getSigningSha256(context) }
+        val shortSha = remember { NyxIntegrityGuard.shortFingerprint(context) }
+        BeeperGroupedCard {
+            BeeperSettingRow(
+                icon = NyxIcons.Chats,
+                title = "Saluran WhatsApp Resmi",
+                onClick = {
+                    NyxIntegrityGuard.openExternalUrl(context, NyxIntegrityGuard.OFFICIAL_WA_CHANNEL)
+                },
+                trailing = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Update Resmi",
+                            color = c.accent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Icon(
+                            imageVector = NyxIcons.ChevronRight,
+                            contentDescription = null,
+                            tint = c.textMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            )
+            BeeperRowDivider()
+            BeeperSettingRow(
+                icon = NyxIcons.Share,
+                title = "Instagram Developer",
+                onClick = {
+                    NyxIntegrityGuard.openExternalUrl(context, NyxIntegrityGuard.OFFICIAL_IG_URL)
+                },
+                trailing = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "@mmfkm_",
+                            color = c.textSecondary,
+                            fontFamily = NyxMonoFontFamily,
+                            fontSize = 12.5.sp
+                        )
+                        Icon(
+                            imageVector = NyxIcons.ChevronRight,
+                            contentDescription = null,
+                            tint = c.textMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            )
+            BeeperRowDivider()
+            BeeperSettingRow(
+                icon = NyxIcons.ShieldCheck,
+                title = "Keaslian APK",
+                onClick = {
+                    if (fullSha.isNotBlank()) {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("Nyx SHA-256", fullSha))
+                        Toast.makeText(context, "SHA-256 resmi disalin", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                trailing = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Terverifikasi · $shortSha",
+                            color = c.success,
+                            fontFamily = NyxMonoFontFamily,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            )
+        }
+
+        Spacer(Modifier.height(18.dp))
 
         Text(
-            text = "Nyx v1.0.0 · Mfkm_",
+            text = "Nyx v1.0.0 · Mfkm_\nRilis resmi hanya melalui saluran di atas",
             color = c.textMuted,
             fontFamily = NyxMonoFontFamily,
-            fontSize = 12.sp,
+            fontSize = 11.5.sp,
+            lineHeight = 17.sp,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth()
         )

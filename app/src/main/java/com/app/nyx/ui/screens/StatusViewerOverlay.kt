@@ -8,7 +8,9 @@ import android.widget.Toast
 import android.widget.VideoView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +37,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,6 +78,9 @@ private const val PHOTO_STATUS_DURATION_MS = 5000L
 @Composable
 fun StatusViewerOverlay(
     group: WaStatusGroup,
+    startAtEnd: Boolean = false,
+    onNextGroup: (() -> Unit)? = null,
+    onPrevGroup: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -85,13 +91,15 @@ fun StatusViewerOverlay(
         return
     }
 
-    var currentIndex by remember(group.senderJid) { mutableIntStateOf(0) }
+    var currentIndex by remember(group.senderJid, startAtEnd) {
+        mutableIntStateOf(if (startAtEnd) items.lastIndex else 0)
+    }
     val safeIndex = currentIndex.coerceIn(0, items.lastIndex)
     val item = items[safeIndex]
     var savedIds by remember(group.senderJid) { mutableStateOf(setOf<String>()) }
     val isSaved = item.id in savedIds
 
-    var currentProgress by remember(safeIndex, item.id) { mutableFloatStateOf(0f) }
+    var currentProgress by remember(group.senderJid, safeIndex, item.id) { mutableFloatStateOf(0f) }
     var isPaused by remember { mutableStateOf(false) }
     var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
 
@@ -100,6 +108,8 @@ fun StatusViewerOverlay(
     fun goNext() {
         if (safeIndex < items.lastIndex) {
             currentIndex = safeIndex + 1
+        } else if (onNextGroup != null) {
+            onNextGroup()
         } else {
             onDismiss()
         }
@@ -108,11 +118,16 @@ fun StatusViewerOverlay(
     fun goPrev() {
         if (safeIndex > 0) {
             currentIndex = safeIndex - 1
+        } else if (onPrevGroup != null) {
+            onPrevGroup()
         } else {
             currentProgress = 0f
             videoViewRef?.seekTo(0)
         }
     }
+
+    val latestGoNext by rememberUpdatedState(::goNext)
+    val latestGoPrev by rememberUpdatedState(::goPrev)
 
     // Pause / resume active VideoView when user holds the screen
     LaunchedEffect(isPaused, videoViewRef) {
@@ -289,7 +304,7 @@ fun StatusViewerOverlay(
             }
         }
 
-        // 2. DEDICATED CENTER STAGE (Media + Tap Left/Right + Hold to Pause)
+        // 2. DEDICATED CENTER STAGE (Media + Topmost Tap Left/Right & Hold-to-Pause Overlay)
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -297,26 +312,7 @@ fun StatusViewerOverlay(
                 .padding(horizontal = 10.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color(0xFF111113))
-                .border(1.dp, Color(0x14EDEDED), RoundedCornerShape(16.dp))
-                .pointerInput(safeIndex, items.size) {
-                    detectTapGestures(
-                        onPress = {
-                            isPaused = true
-                            try {
-                                tryAwaitRelease()
-                            } finally {
-                                isPaused = false
-                            }
-                        },
-                        onTap = { offset ->
-                            if (offset.x < size.width * 0.35f) {
-                                goPrev()
-                            } else {
-                                goNext()
-                            }
-                        }
-                    )
-                },
+                .border(1.dp, Color(0x14EDEDED), RoundedCornerShape(16.dp)),
             contentAlignment = Alignment.Center
         ) {
             when {
@@ -333,6 +329,8 @@ fun StatusViewerOverlay(
                     AndroidView(
                         factory = { ctx ->
                             VideoView(ctx).apply {
+                                isClickable = false
+                                isFocusable = false
                                 videoViewRef = this
                                 setVideoURI(Uri.fromFile(File(item.mediaPath)))
                                 setOnPreparedListener { mp ->
@@ -341,7 +339,7 @@ fun StatusViewerOverlay(
                                 }
                                 setOnCompletionListener {
                                     currentProgress = 1f
-                                    goNext()
+                                    latestGoNext()
                                 }
                             }
                         },
@@ -353,7 +351,7 @@ fun StatusViewerOverlay(
                                 vv.setVideoURI(Uri.fromFile(File(item.mediaPath)))
                                 vv.setOnCompletionListener {
                                     currentProgress = 1f
-                                    goNext()
+                                    latestGoNext()
                                 }
                                 if (!isPaused) vv.start()
                             }
@@ -381,6 +379,34 @@ fun StatusViewerOverlay(
                     }
                 }
             }
+
+            // Topmost transparent touch layer so VideoView / AsyncImage never steals tap or hold gestures
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val downTime = down.uptimeMillis
+                            isPaused = true
+                            val up = try {
+                                waitForUpOrCancellation()
+                            } finally {
+                                isPaused = false
+                            }
+                            if (up != null) {
+                                val pressDuration = up.uptimeMillis - downTime
+                                if (pressDuration < 280L) {
+                                    if (up.position.x < size.width * 0.38f) {
+                                        latestGoPrev()
+                                    } else {
+                                        latestGoNext()
+                                    }
+                                }
+                            }
+                        }
+                    }
+            )
         }
 
         // 3. DEDICATED BOTTOM BAR (Caption + sleek proportional action button)

@@ -65,8 +65,11 @@ type MsgRow struct {
 	MediaPath   string `json:"mediaPath"`
 	IsViewOnce  bool   `json:"isViewOnce"`
 	IsDeleted   bool   `json:"isDeleted"`
-	DeletedAt   int64  `json:"deletedAt"`
-	Timestamp   int64  `json:"timestamp"`
+	DeletedAt    int64  `json:"deletedAt"`
+	Timestamp    int64  `json:"timestamp"`
+	QuotedID     string `json:"quotedId"`
+	QuotedSender string `json:"quotedSender"`
+	QuotedText   string `json:"quotedText"`
 }
 
 type ChatSummary struct {
@@ -259,7 +262,10 @@ func (e *Engine) initVaultDB() error {
 		is_view_once INTEGER NOT NULL DEFAULT 0,
 		is_deleted INTEGER NOT NULL DEFAULT 0,
 		deleted_at INTEGER NOT NULL DEFAULT 0,
-		timestamp INTEGER NOT NULL DEFAULT 0
+		timestamp INTEGER NOT NULL DEFAULT 0,
+		quoted_id TEXT NOT NULL DEFAULT '',
+		quoted_sender TEXT NOT NULL DEFAULT '',
+		quoted_text TEXT NOT NULL DEFAULT ''
 	);
 	CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_jid, timestamp DESC);
 	CREATE INDEX IF NOT EXISTS idx_messages_deleted ON messages(is_deleted, deleted_at DESC);
@@ -281,6 +287,11 @@ func (e *Engine) initVaultDB() error {
 	if _, err := db.Exec(schema); err != nil {
 		return err
 	}
+	// Safe migrations for existing vaults + lightweight SQLite tuning
+	_, _ = db.Exec(`ALTER TABLE messages ADD COLUMN quoted_id TEXT NOT NULL DEFAULT ''`)
+	_, _ = db.Exec(`ALTER TABLE messages ADD COLUMN quoted_sender TEXT NOT NULL DEFAULT ''`)
+	_, _ = db.Exec(`ALTER TABLE messages ADD COLUMN quoted_text TEXT NOT NULL DEFAULT ''`)
+	_, _ = db.Exec(`PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -4000;`)
 	e.db = db
 	return nil
 }
@@ -568,12 +579,14 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 		tsMs = time.Now().UnixMilli()
 	}
 
+	quotedID, quotedSender, quotedText := e.extractQuotedContext(rawMsg)
+
 	// Insert with Anti-Wipe (INSERT OR IGNORE so we never overwrite an already-captured record!)
 	_, _ = e.db.Exec(`
 		INSERT OR IGNORE INTO messages
-		(id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0, 0, ?)
-	`, msgID, chatJID, chatName, senderJID, senderName, boolToInt(info.IsFromMe), text, mediaType, mimeType, boolToInt(isViewOnce), tsMs)
+		(id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, quoted_id, quoted_sender, quoted_text)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0, 0, ?, ?, ?, ?)
+	`, msgID, chatJID, chatName, senderJID, senderName, boolToInt(info.IsFromMe), text, mediaType, mimeType, boolToInt(isViewOnce), tsMs, quotedID, quotedSender, quotedText)
 
 	go e.ensureAvatarAsync(chatJID)
 
@@ -581,6 +594,119 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 	if downloadable != nil && (isViewOnce || mediaType == "image" || mediaType == "video" || mediaType == "audio" || mediaType == "sticker") {
 		go e.preDecryptAndSave(msgID, mediaType, mimeType, isViewOnce, downloadable)
 	}
+}
+
+func (e *Engine) extractQuotedContext(rawMsg *waE2E.Message) (string, string, string) {
+	if rawMsg == nil {
+		return "", "", ""
+	}
+	var ci *waE2E.ContextInfo
+	switch {
+	case rawMsg.GetExtendedTextMessage() != nil:
+		ci = rawMsg.GetExtendedTextMessage().GetContextInfo()
+	case rawMsg.GetImageMessage() != nil:
+		ci = rawMsg.GetImageMessage().GetContextInfo()
+	case rawMsg.GetVideoMessage() != nil:
+		ci = rawMsg.GetVideoMessage().GetContextInfo()
+	case rawMsg.GetPtvMessage() != nil:
+		ci = rawMsg.GetPtvMessage().GetContextInfo()
+	case rawMsg.GetAudioMessage() != nil:
+		ci = rawMsg.GetAudioMessage().GetContextInfo()
+	case rawMsg.GetDocumentMessage() != nil:
+		ci = rawMsg.GetDocumentMessage().GetContextInfo()
+	case rawMsg.GetStickerMessage() != nil:
+		ci = rawMsg.GetStickerMessage().GetContextInfo()
+	}
+	if ci == nil {
+		return "", "", ""
+	}
+	quotedID := strings.TrimSpace(ci.GetStanzaID())
+	qm := ci.GetQuotedMessage()
+	if quotedID == "" && qm == nil {
+		return "", "", ""
+	}
+
+	// Resolve quoted text preview
+	var quotedText string
+	if qm != nil {
+		switch {
+		case qm.GetConversation() != "":
+			quotedText = qm.GetConversation()
+		case qm.GetExtendedTextMessage() != nil:
+			quotedText = qm.GetExtendedTextMessage().GetText()
+		case qm.GetImageMessage() != nil:
+			quotedText = strings.TrimSpace(qm.GetImageMessage().GetCaption())
+			if quotedText == "" {
+				quotedText = "Foto"
+			}
+		case qm.GetVideoMessage() != nil:
+			quotedText = strings.TrimSpace(qm.GetVideoMessage().GetCaption())
+			if quotedText == "" {
+				quotedText = "Video"
+			}
+		case qm.GetPtvMessage() != nil:
+			quotedText = strings.TrimSpace(qm.GetPtvMessage().GetCaption())
+			if quotedText == "" {
+				quotedText = "Video"
+			}
+		case qm.GetAudioMessage() != nil:
+			quotedText = "Pesan Suara"
+		case qm.GetStickerMessage() != nil:
+			quotedText = "Stiker"
+		case qm.GetDocumentMessage() != nil:
+			quotedText = strings.TrimSpace(qm.GetDocumentMessage().GetCaption())
+			if quotedText == "" {
+				quotedText = strings.TrimSpace(qm.GetDocumentMessage().GetTitle())
+			}
+			if quotedText == "" {
+				quotedText = "Dokumen"
+			}
+		}
+	}
+
+	// Resolve quoted sender name
+	var quotedSender string
+	participant := strings.TrimSpace(ci.GetParticipant())
+	if quotedID != "" && e.db != nil {
+		var dbSender, dbText string
+		var dbFromMe int
+		if err := e.db.QueryRow(`SELECT sender_name, text, is_from_me FROM messages WHERE id = ? LIMIT 1`, quotedID).Scan(&dbSender, &dbText, &dbFromMe); err == nil {
+			if dbFromMe == 1 {
+				quotedSender = "Anda"
+			} else if strings.TrimSpace(dbSender) != "" {
+				quotedSender = strings.TrimSpace(dbSender)
+			}
+			if quotedText == "" && strings.TrimSpace(dbText) != "" {
+				quotedText = strings.TrimSpace(dbText)
+			}
+		}
+	}
+	if quotedSender == "" && participant != "" {
+		if parsed, err := types.ParseJID(participant); err == nil {
+			nonAD := parsed.ToNonAD()
+			e.mu.RLock()
+			cli := e.client
+			e.mu.RUnlock()
+			if cli != nil && cli.Store != nil && cli.Store.ID != nil && nonAD.User == cli.Store.ID.ToNonAD().User {
+				quotedSender = "Anda"
+			} else if e.db != nil {
+				_ = e.db.QueryRow(`SELECT sender_name FROM messages WHERE sender_jid = ? AND sender_name != '' AND sender_name NOT LIKE '+%' ORDER BY timestamp DESC LIMIT 1`, nonAD.String()).Scan(&quotedSender)
+			}
+			if quotedSender == "" && cli != nil && cli.Store != nil && cli.Store.Contacts != nil {
+				if contact, err := cli.Store.Contacts.GetContact(context.Background(), nonAD); err == nil && contact.Found {
+					if contact.FullName != "" {
+						quotedSender = contact.FullName
+					} else if contact.PushName != "" {
+						quotedSender = contact.PushName
+					}
+				}
+			}
+			if quotedSender == "" && nonAD.User != "" {
+				quotedSender = "+" + nonAD.User
+			}
+		}
+	}
+	return quotedID, quotedSender, quotedText
 }
 
 func (e *Engine) preDecryptAndSave(msgID, mediaType, mimeType string, isViewOnce bool, dl whatsmeow.DownloadableMessage) {
@@ -845,6 +971,7 @@ func scanMsgRows(rows *sql.Rows) []MsgRow {
 			&m.ID, &m.ChatJID, &m.ChatName, &m.SenderJID, &m.SenderName,
 			&fromMe, &m.Text, &m.MediaType, &m.MimeType, &m.MediaPath,
 			&isVO, &isDel, &m.DeletedAt, &m.Timestamp,
+			&m.QuotedID, &m.QuotedSender, &m.QuotedText,
 		); err == nil {
 			m.IsFromMe = fromMe == 1
 			m.IsViewOnce = isVO == 1
@@ -861,7 +988,7 @@ func (e *Engine) handleMessages(w http.ResponseWriter, r *http.Request) {
 		go e.subscribePresenceAsync(chatJID)
 	}
 	rows, err := e.db.Query(`
-		SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp
+		SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, COALESCE(quoted_id,''), COALESCE(quoted_sender,''), COALESCE(quoted_text,'')
 		FROM messages
 		WHERE chat_jid = ?
 		ORDER BY timestamp ASC
@@ -877,7 +1004,7 @@ func (e *Engine) handleMessages(w http.ResponseWriter, r *http.Request) {
 
 func (e *Engine) handleDeleted(w http.ResponseWriter, r *http.Request) {
 	rows, err := e.db.Query(`
-		SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp
+		SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, COALESCE(quoted_id,''), COALESCE(quoted_sender,''), COALESCE(quoted_text,'')
 		FROM messages
 		WHERE is_deleted = 1
 		ORDER BY deleted_at DESC, timestamp DESC
@@ -893,7 +1020,7 @@ func (e *Engine) handleDeleted(w http.ResponseWriter, r *http.Request) {
 
 func (e *Engine) handleViewOnce(w http.ResponseWriter, r *http.Request) {
 	rows, err := e.db.Query(`
-		SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp
+		SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, COALESCE(quoted_id,''), COALESCE(quoted_sender,''), COALESCE(quoted_text,'')
 		FROM messages
 		WHERE is_view_once = 1 OR media_path != ''
 		ORDER BY is_view_once DESC, timestamp DESC
@@ -915,7 +1042,7 @@ func (e *Engine) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	like := "%" + q + "%"
 	rows, err := e.db.Query(`
-		SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp
+		SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, COALESCE(quoted_id,''), COALESCE(quoted_sender,''), COALESCE(quoted_text,'')
 		FROM messages
 		WHERE text LIKE ? OR sender_name LIKE ? OR chat_name LIKE ?
 		ORDER BY timestamp DESC

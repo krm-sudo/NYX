@@ -61,7 +61,10 @@ data class WaMessage(
     val isViewOnce: Boolean,
     val isDeleted: Boolean,
     val deletedAt: Long,
-    val timestamp: Long
+    val timestamp: Long,
+    val quotedId: String = "",
+    val quotedSender: String = "",
+    val quotedText: String = ""
 )
 
 @Immutable

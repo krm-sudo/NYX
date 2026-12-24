@@ -165,7 +165,7 @@ object NyxVaultFallback {
     suspend fun readMessages(context: Context, chatJid: String): List<WaMessage> = withContext(Dispatchers.IO) {
         queryMessages(
             context,
-            "SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp FROM messages WHERE chat_jid = ? ORDER BY timestamp ASC LIMIT 500",
+            "SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, COALESCE(quoted_id,''), COALESCE(quoted_sender,''), COALESCE(quoted_text,'') FROM messages WHERE chat_jid = ? ORDER BY timestamp ASC LIMIT 500",
             arrayOf(chatJid)
         )
     }
@@ -173,7 +173,7 @@ object NyxVaultFallback {
     suspend fun readDeleted(context: Context): List<WaMessage> = withContext(Dispatchers.IO) {
         queryMessages(
             context,
-            "SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp FROM messages WHERE is_deleted = 1 ORDER BY deleted_at DESC, timestamp DESC LIMIT 300",
+            "SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, COALESCE(quoted_id,''), COALESCE(quoted_sender,''), COALESCE(quoted_text,'') FROM messages WHERE is_deleted = 1 ORDER BY deleted_at DESC, timestamp DESC LIMIT 300",
             null
         )
     }
@@ -181,7 +181,7 @@ object NyxVaultFallback {
     suspend fun readViewOnce(context: Context): List<WaMessage> = withContext(Dispatchers.IO) {
         queryMessages(
             context,
-            "SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp FROM messages WHERE is_view_once = 1 ORDER BY timestamp DESC LIMIT 300",
+            "SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, COALESCE(quoted_id,''), COALESCE(quoted_sender,''), COALESCE(quoted_text,'') FROM messages WHERE is_view_once = 1 ORDER BY timestamp DESC LIMIT 300",
             null
         )
     }
@@ -190,7 +190,7 @@ object NyxVaultFallback {
         val like = "%$query%"
         queryMessages(
             context,
-            "SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp FROM messages WHERE text LIKE ? OR chat_name LIKE ? OR sender_name LIKE ? ORDER BY timestamp DESC LIMIT 200",
+            "SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, COALESCE(quoted_id,''), COALESCE(quoted_sender,''), COALESCE(quoted_text,'') FROM messages WHERE text LIKE ? OR chat_name LIKE ? OR sender_name LIKE ? ORDER BY timestamp DESC LIMIT 200",
             arrayOf(like, like, like)
         )
     }
@@ -232,7 +232,10 @@ object NyxVaultFallback {
                                 isViewOnce = c.getInt(10) == 1,
                                 isDeleted = c.getInt(11) == 1,
                                 deletedAt = c.getLong(12),
-                                timestamp = c.getLong(13)
+                                timestamp = c.getLong(13),
+                                quotedId = if (c.columnCount > 14) c.getString(14) ?: "" else "",
+                                quotedSender = if (c.columnCount > 15) c.getString(15) ?: "" else "",
+                                quotedText = if (c.columnCount > 16) c.getString(16) ?: "" else ""
                             )
                         )
                     }
