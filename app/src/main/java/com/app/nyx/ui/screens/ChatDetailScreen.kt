@@ -1132,8 +1132,14 @@ private fun BeeperMessageBubble(
                 msg.isDeleted -> {
                     val shape = RoundedCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomEnd = 14.dp, bottomStart = 4.dp)
                     val crimson = c.danger
+                    val delFile = remember(msg.mediaPath) {
+                        if (msg.mediaPath.isNotBlank()) File(msg.mediaPath) else null
+                    }
+                    val hasDelThumb = delFile != null && delFile.exists() &&
+                        (msg.mediaType == "image" || msg.mediaType == "video" || msg.mediaType == "sticker")
                     Column(
                         modifier = Modifier
+                            .then(if (hasDelThumb) Modifier.width(236.dp) else Modifier)
                             .clip(shape)
                             .background(c.surface)
                             .border(1.dp, c.divider, shape)
@@ -1151,7 +1157,12 @@ private fun BeeperMessageBubble(
                                 },
                                 onLongClick = onLongPress
                             )
-                            .padding(start = 14.dp, end = 14.dp, top = 9.dp, bottom = 10.dp)
+                            .padding(
+                                start = if (hasDelThumb) 8.dp else 14.dp,
+                                end = if (hasDelThumb) 8.dp else 14.dp,
+                                top = 8.dp,
+                                bottom = 9.dp
+                            )
                     ) {
                         if (showGroupSender) {
                             Text(
@@ -1161,28 +1172,12 @@ private fun BeeperMessageBubble(
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(bottom = 3.dp)
+                                modifier = Modifier.padding(
+                                    start = if (hasDelThumb) 4.dp else 0.dp,
+                                    bottom = 4.dp
+                                )
                             )
                         }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Dihapus",
-                                color = c.danger,
-                                fontFamily = NyxMonoFontFamily,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = formatChatTime(msg.timestamp),
-                                color = c.textMuted,
-                                fontFamily = NyxMonoFontFamily,
-                                fontSize = 11.sp
-                            )
-                        }
-                        Spacer(Modifier.height(4.dp))
                         if (hasQuoted) {
                             QuotedReplyCard(
                                 sender = msg.quotedSender,
@@ -1190,12 +1185,142 @@ private fun BeeperMessageBubble(
                                 modifier = Modifier.padding(bottom = 5.dp)
                             )
                         }
-                        Text(
-                            text = msg.text.ifBlank { "Media dihapus" },
-                            color = c.textPrimary,
-                            fontSize = 14.5.sp,
-                            lineHeight = 20.sp
-                        )
+                        if (hasDelThumb) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(176.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            if (c.isDark) listOf(Color(0xFF241D35), Color(0xFF151519))
+                                            else listOf(Color(0xFFECE7F7), Color(0xFFF3F3F7))
+                                        )
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AsyncImage(
+                                    model = delFile,
+                                    contentDescription = "Media dihapus",
+                                    contentScale = if (msg.mediaType == "sticker") ContentScale.Fit else ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                if (msg.mediaType == "video") {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xAA0A0A0D))
+                                            .border(1.dp, Color(0x40FFFFFF), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = NyxIcons.Play,
+                                            contentDescription = "Putar Video",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (msg.text.isNotBlank()) {
+                                Text(
+                                    text = msg.text,
+                                    color = c.textPrimary,
+                                    fontSize = 14.sp,
+                                    lineHeight = 19.sp,
+                                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 6.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Dihapus",
+                                    color = c.danger,
+                                    fontFamily = NyxMonoFontFamily,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (msg.isViewOnce) {
+                                    Text(
+                                        text = "·",
+                                        color = c.textMuted,
+                                        fontFamily = NyxMonoFontFamily,
+                                        fontSize = 11.sp
+                                    )
+                                    Text(
+                                        text = "1×",
+                                        color = c.accent,
+                                        fontFamily = NyxMonoFontFamily,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Text(
+                                    text = "·",
+                                    color = c.textMuted,
+                                    fontFamily = NyxMonoFontFamily,
+                                    fontSize = 11.sp
+                                )
+                                Text(
+                                    text = formatChatTime(msg.timestamp),
+                                    color = c.textMuted,
+                                    fontFamily = NyxMonoFontFamily,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        } else {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Dihapus",
+                                    color = c.danger,
+                                    fontFamily = NyxMonoFontFamily,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (msg.isViewOnce) {
+                                    Text(
+                                        text = "·",
+                                        color = c.textMuted,
+                                        fontFamily = NyxMonoFontFamily,
+                                        fontSize = 11.sp
+                                    )
+                                    Text(
+                                        text = "1×",
+                                        color = c.accent,
+                                        fontFamily = NyxMonoFontFamily,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Text(
+                                    text = "·",
+                                    color = c.textMuted,
+                                    fontFamily = NyxMonoFontFamily,
+                                    fontSize = 11.sp
+                                )
+                                Text(
+                                    text = formatChatTime(msg.timestamp),
+                                    color = c.textMuted,
+                                    fontFamily = NyxMonoFontFamily,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = msg.text.ifBlank { "Media dihapus" },
+                                color = c.textPrimary,
+                                fontSize = 14.5.sp,
+                                lineHeight = 20.sp
+                            )
+                        }
                     }
                 }
 

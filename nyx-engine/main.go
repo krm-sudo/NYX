@@ -53,6 +53,7 @@ type Engine struct {
 	pairingCode string
 	lastError    string
 	statusMu      sync.Mutex
+	statusWebGen  atomic.Int64
 	statusProgMu  sync.RWMutex
 	statusStage   string
 	statusPercent int
@@ -2067,8 +2068,9 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 			MediaKey:      uploaded.MediaKey,
 			Mimetype:      &mimeType,
 			FileEncSHA256: uploaded.FileEncSHA256,
-			FileSHA256:    uploaded.FileSHA256,
-			FileLength:    &fileLen,
+			FileSHA256:       uploaded.FileSHA256,
+			FileLength:       &fileLen,
+			StreamingSidecar: uploaded.StreamingSidecar,
 		}
 		if caption != "" {
 			m.Caption = &caption
@@ -2132,15 +2134,36 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 	e.statusMu.Lock()
 	defer e.statusMu.Unlock()
 
+	gen := e.statusWebGen.Add(1)
+	postedOK := false
+
 	e.setStatusProgress("Menghubungkan jalur Status...", 76)
 	setClientPlatform(false)
 	cli.Disconnect()
 	defer func() {
-		setClientPlatform(true)
-		cli.Disconnect()
-		go func() {
-			_ = cli.Connect()
-		}()
+		if postedOK {
+			// Keep WEB session alive for 8s so primary phone & recipients can complete Signal retry receipts
+			go func(myGen int64) {
+				time.Sleep(8 * time.Second)
+				if e.statusWebGen.Load() != myGen {
+					return
+				}
+				e.statusMu.Lock()
+				defer e.statusMu.Unlock()
+				if e.statusWebGen.Load() != myGen {
+					return
+				}
+				setClientPlatform(true)
+				cli.Disconnect()
+				_ = cli.Connect()
+			}(gen)
+		} else {
+			setClientPlatform(true)
+			cli.Disconnect()
+			go func() {
+				_ = cli.Connect()
+			}()
+		}
 	}()
 
 	if cerr := cli.Connect(); cerr != nil {
@@ -2176,6 +2199,7 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	postedOK = true
 	e.setStatusProgress("Selesai!", 100)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok": true,
