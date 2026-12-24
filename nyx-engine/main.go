@@ -451,6 +451,28 @@ func (e *Engine) initWhatsApp() error {
 	return nil
 }
 
+func (e *Engine) resetWhatsAppSession() error {
+	e.mu.Lock()
+	oldCli := e.client
+	oldCont := e.container
+	e.client = nil
+	e.container = nil
+	e.pairingCode = ""
+	e.mu.Unlock()
+
+	if oldCli != nil {
+		oldCli.Disconnect()
+	}
+	if oldCont != nil {
+		_ = oldCont.Close()
+	}
+	_ = os.Remove(filepath.Join(e.dataDir, "nyx_wa_session.db"))
+	_ = os.Remove(filepath.Join(e.dataDir, "nyx_wa_session.db-wal"))
+	_ = os.Remove(filepath.Join(e.dataDir, "nyx_wa_session.db-shm"))
+	setClientPlatform(false)
+	return e.initWhatsApp()
+}
+
 func (e *Engine) onEvent(rawEvt any) {
 	switch evt := rawEvt.(type) {
 	case *events.Connected:
@@ -487,6 +509,10 @@ func (e *Engine) onEvent(rawEvt any) {
 		e.lastError = "Sesi WhatsApp terputus. Silakan pairing ulang."
 		e.mu.Unlock()
 		e.notifyUpdate()
+		go func() {
+			_ = e.resetWhatsAppSession()
+			e.notifyUpdate()
+		}()
 
 	case *events.Message:
 		e.handleIncomingMessage(evt)
@@ -1095,10 +1121,22 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request) {
 	setClientPlatform(false)
 	if !cli.IsConnected() {
 		if err := cli.Connect(); err != nil {
-			e.setError(err.Error())
-			w.WriteHeader(http.StatusInternalServerError)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal terhubung ke server WhatsApp: " + err.Error()})
-			return
+			// Auto-recover if WhatsApp remotely logged out / deleted the previous device store
+			if rerr := e.resetWhatsAppSession(); rerr == nil {
+				e.mu.RLock()
+				cli = e.client
+				e.mu.RUnlock()
+				setClientPlatform(false)
+				if cli != nil {
+					err = cli.Connect()
+				}
+			}
+			if err != nil {
+				e.setError(err.Error())
+				w.WriteHeader(http.StatusInternalServerError)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal terhubung ke server WhatsApp: " + err.Error()})
+				return
+			}
 		}
 		time.Sleep(1500 * time.Millisecond)
 	}
@@ -1128,7 +1166,9 @@ func (e *Engine) handleLogout(w http.ResponseWriter, r *http.Request) {
 	}
 	e.mu.Lock()
 	cli := e.client
+	cont := e.container
 	e.client = nil
+	e.container = nil
 	e.pairingCode = ""
 	e.lastError = ""
 	e.mu.Unlock()
@@ -1138,6 +1178,9 @@ func (e *Engine) handleLogout(w http.ResponseWriter, r *http.Request) {
 		_ = cli.Logout(ctx)
 		cancel()
 		cli.Disconnect()
+	}
+	if cont != nil {
+		_ = cont.Close()
 	}
 	_ = os.Remove(filepath.Join(e.dataDir, "nyx_wa_session.db"))
 	_ = os.Remove(filepath.Join(e.dataDir, "nyx_wa_session.db-wal"))

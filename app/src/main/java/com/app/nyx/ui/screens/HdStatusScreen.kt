@@ -777,8 +777,7 @@ fun HdStatusScreen(
                                         Toast.makeText(context, "Status terkirim dengan peringatan", Toast.LENGTH_LONG).show()
                                     } else {
                                         errorMessage = null
-                                        val msg = if (diag.isNotBlank()) "Status HD diposting! ($diag)" else "Status HD berhasil diposting!"
-                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                        Toast.makeText(context, "Status HD berhasil diposting!", Toast.LENGTH_SHORT).show()
                                         onPosted()
                                     }
                                 }.onFailure { err ->
