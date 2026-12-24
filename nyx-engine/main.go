@@ -57,9 +57,75 @@ type Engine struct {
 	statusProgMu  sync.RWMutex
 	statusStage   string
 	statusPercent int
+	waLogger      *nyxWaLogger
+	connMu        sync.Mutex
+	connCh        chan struct{}
 	updateSeq     atomic.Int64
 	updateMu     sync.Mutex
 	updateCh     chan struct{}
+}
+
+type nyxWaLogEntry struct {
+	at  time.Time
+	msg string
+}
+
+type nyxWaLogger struct {
+	mu      sync.Mutex
+	module  string
+	root    *nyxWaLogger
+	entries []nyxWaLogEntry
+}
+
+func newNyxWaLogger(module string) *nyxWaLogger {
+	l := &nyxWaLogger{module: module}
+	l.root = l
+	return l
+}
+
+func (l *nyxWaLogger) record(level, format string, args ...any) {
+	r := l.root
+	if r == nil {
+		r = l
+	}
+	text := fmt.Sprintf("[%s/%s] "+format, append([]any{l.module, level}, args...)...)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.entries = append(r.entries, nyxWaLogEntry{at: time.Now(), msg: text})
+	if len(r.entries) > 48 {
+		r.entries = r.entries[len(r.entries)-48:]
+	}
+}
+
+func (l *nyxWaLogger) Warnf(msg string, args ...any)  { l.record("W", msg, args...) }
+func (l *nyxWaLogger) Errorf(msg string, args ...any) { l.record("E", msg, args...) }
+func (l *nyxWaLogger) Infof(msg string, args ...any)  {}
+func (l *nyxWaLogger) Debugf(msg string, args ...any) {}
+func (l *nyxWaLogger) Sub(module string) waLog.Logger {
+	r := l.root
+	if r == nil {
+		r = l
+	}
+	return &nyxWaLogger{module: module, root: r}
+}
+
+func (l *nyxWaLogger) recentSince(since time.Time) []string {
+	if l == nil {
+		return nil
+	}
+	r := l.root
+	if r == nil {
+		r = l
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for _, e := range r.entries {
+		if !e.at.Before(since) {
+			out = append(out, e.msg)
+		}
+	}
+	return out
 }
 
 
@@ -363,7 +429,10 @@ func (e *Engine) initWhatsApp() error {
 	// Use ANDROID ClientPayload when already paired; WEB when unpaired for 8-digit PairPhone
 	setClientPlatform(deviceStore.ID != nil)
 
-	client := whatsmeow.NewClient(deviceStore, waLog.Noop)
+	if e.waLogger == nil {
+		e.waLogger = newNyxWaLogger("WA")
+	}
+	client := whatsmeow.NewClient(deviceStore, e.waLogger)
 	client.AddEventHandler(e.onEvent)
 
 	e.mu.Lock()
@@ -391,7 +460,18 @@ func (e *Engine) onEvent(rawEvt any) {
 			e.pairingCode = ""
 		}
 		e.mu.Unlock()
+		e.connMu.Lock()
+		if e.connCh != nil {
+			close(e.connCh)
+			e.connCh = nil
+		}
+		e.connMu.Unlock()
 		e.notifyUpdate()
+
+	case *events.Receipt:
+		if evt.Chat == types.StatusBroadcastJID && e.waLogger != nil && evt.Type == types.ReceiptTypeRetry {
+			e.waLogger.Warnf("status retry receipt from %s ids=%v", evt.Sender.String(), evt.MessageIDs)
+		}
 
 	case *events.PairSuccess:
 		setClientPlatform(true)
@@ -2043,8 +2123,69 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 180*time.Second)
 	defer cancel()
 
+	// Switch to WEB session FIRST and wait for genuine *events.Connected so Upload,
+	// GetStatusPrivacy, GetUserDevices, and SendMessage all execute on one clean WEB session.
+	e.statusMu.Lock()
+	defer e.statusMu.Unlock()
+
+	gen := e.statusWebGen.Add(1)
+	postedOK := false
+
+	e.setStatusProgress("Menghubungkan jalur Status...", 28)
+	e.connMu.Lock()
+	waitConn := make(chan struct{})
+	e.connCh = waitConn
+	e.connMu.Unlock()
+
+	setClientPlatform(false)
+	cli.Disconnect()
+	defer func() {
+		if postedOK {
+			// Keep WEB session alive for 15s so primary phone & recipients can complete Signal retry receipts
+			go func(myGen int64) {
+				time.Sleep(15 * time.Second)
+				if e.statusWebGen.Load() != myGen {
+					return
+				}
+				e.statusMu.Lock()
+				defer e.statusMu.Unlock()
+				if e.statusWebGen.Load() != myGen {
+					return
+				}
+				setClientPlatform(true)
+				cli.Disconnect()
+				_ = cli.Connect()
+			}(gen)
+		} else {
+			setClientPlatform(true)
+			cli.Disconnect()
+			go func() {
+				_ = cli.Connect()
+			}()
+		}
+	}()
+
+	if cerr := cli.Connect(); cerr != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal beralih ke jalur Status: " + cerr.Error()})
+		return
+	}
+	select {
+	case <-waitConn:
+	case <-ctx.Done():
+		w.WriteHeader(http.StatusRequestTimeout)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Unggahan dibatalkan"})
+		return
+	case <-time.After(14 * time.Second):
+		if !cli.IsConnected() || !cli.IsLoggedIn() {
+			w.WriteHeader(http.StatusGatewayTimeout)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Timeout menghubungkan jalur Status"})
+			return
+		}
+	}
+
 	// Upload raw original bytes directly (E2EE, zero re-encoding / zero compression)
-	e.setStatusProgress("Mengunggah ke server WhatsApp...", 35)
+	e.setStatusProgress("Mengunggah ke server WhatsApp...", 42)
 	uploaded, err := cli.Upload(ctx, data, uploadType)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -2063,11 +2204,11 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 			mimeType = "video/mp4"
 		}
 		m := &waE2E.VideoMessage{
-			URL:           &urlStr,
-			DirectPath:    &directPath,
-			MediaKey:      uploaded.MediaKey,
-			Mimetype:      &mimeType,
-			FileEncSHA256: uploaded.FileEncSHA256,
+			URL:              &urlStr,
+			DirectPath:       &directPath,
+			MediaKey:         uploaded.MediaKey,
+			Mimetype:         &mimeType,
+			FileEncSHA256:    uploaded.FileEncSHA256,
 			FileSHA256:       uploaded.FileSHA256,
 			FileLength:       &fileLen,
 			StreamingSidecar: uploaded.StreamingSidecar,
@@ -2129,81 +2270,75 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 		waMsg.ImageMessage.MediaKeyTimestamp = &mediaTS
 	}
 
-	// Temporarily switch ClientPayload to WEB for status@broadcast (ANDROID spoof causes 400),
-	// then immediately restore ANDROID on return so View-Once (RVO) stays intact.
-	e.statusMu.Lock()
-	defer e.statusMu.Unlock()
-
-	gen := e.statusWebGen.Add(1)
-	postedOK := false
-
-	e.setStatusProgress("Menghubungkan jalur Status...", 76)
-	setClientPlatform(false)
-	cli.Disconnect()
-	defer func() {
-		if postedOK {
-			// Keep WEB session alive for 8s so primary phone & recipients can complete Signal retry receipts
-			go func(myGen int64) {
-				time.Sleep(8 * time.Second)
-				if e.statusWebGen.Load() != myGen {
-					return
-				}
-				e.statusMu.Lock()
-				defer e.statusMu.Unlock()
-				if e.statusWebGen.Load() != myGen {
-					return
-				}
-				setClientPlatform(true)
-				cli.Disconnect()
-				_ = cli.Connect()
-			}(gen)
-		} else {
-			setClientPlatform(true)
-			cli.Disconnect()
-			go func() {
-				_ = cli.Connect()
-			}()
+	// Pre-send diagnostic snapshot (privacy mode, LID status, primary phone device presence)
+	privTag := "unknown"
+	if sp, sperr := cli.GetStatusPrivacy(ctx); sperr == nil && len(sp) > 0 {
+		lidCnt, pnCnt := 0, 0
+		for _, j := range sp[0].List {
+			if j.Server == types.HiddenUserServer {
+				lidCnt++
+			} else if j.Server == types.DefaultUserServer {
+				pnCnt++
+			}
 		}
-	}()
-
-	if cerr := cli.Connect(); cerr != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal beralih ke jalur Status: " + cerr.Error()})
-		return
+		privTag = fmt.Sprintf("%s(l=%d,lid=%d,pn=%d)", sp[0].Type, len(sp[0].List), lidCnt, pnCnt)
 	}
-	connDeadline := time.Now().Add(12 * time.Second)
-	for !cli.IsConnected() || !cli.IsLoggedIn() {
-		if ctx.Err() != nil {
-			w.WriteHeader(http.StatusRequestTimeout)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Unggahan dibatalkan"})
-			return
+	ownLID := cli.Store.LID.ToNonAD()
+	lidFlag := "no"
+	own0Flag := "no"
+	devCount := 0
+	if !ownLID.IsEmpty() {
+		lidFlag = "yes"
+		if devs, derr := cli.GetUserDevices(ctx, []types.JID{ownLID}); derr == nil {
+			devCount = len(devs)
+			for _, d := range devs {
+				if d.Device == 0 {
+					own0Flag = "yes"
+				}
+			}
 		}
-		if time.Now().After(connDeadline) {
-			w.WriteHeader(http.StatusGatewayTimeout)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Timeout menghubungkan jalur Status"})
-			return
+	} else if cli.Store.ID != nil {
+		if devs, derr := cli.GetUserDevices(ctx, []types.JID{cli.Store.ID.ToNonAD()}); derr == nil {
+			devCount = len(devs)
+			for _, d := range devs {
+				if d.Device == 0 {
+					own0Flag = "yes"
+				}
+			}
 		}
-		time.Sleep(150 * time.Millisecond)
 	}
-	time.Sleep(400 * time.Millisecond)
 
-	e.setStatusProgress("Memposting ke Status WhatsApp...", 84)
+	sendStart := time.Now()
+	e.setStatusProgress("Memposting ke Status WhatsApp...", 82)
 	resp, err := cli.SendMessage(ctx, types.StatusBroadcastJID, waMsg)
 	if err != nil {
-		diag := ""
-		if sp, sperr := cli.GetStatusPrivacy(ctx); sperr == nil && len(sp) > 0 {
-			diag = fmt.Sprintf(" [priv=%s, list=%d, plat=WEB]", sp[0].Type, len(sp[0].List))
-		}
 		w.WriteHeader(http.StatusInternalServerError)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal memposting status HD: " + err.Error() + diag})
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"error": fmt.Sprintf("Gagal memposting status HD: %v [priv=%s, lid=%s, own0=%s, sc=%d]", err, privTag, lidFlag, own0Flag, len(uploaded.StreamingSidecar)),
+		})
 		return
+	}
+
+	// Give whatsmeow 1.2s to log any immediate phash / encrypt / retry warnings
+	e.setStatusProgress("Memverifikasi pengiriman...", 94)
+	time.Sleep(1200 * time.Millisecond)
+	warns := e.waLogger.recentSince(sendStart)
+	diag := fmt.Sprintf("priv=%s sender=%s lid=%s ownDev=%d(own0=%s) sc=%d", privTag, resp.Sender.Server, lidFlag, devCount, own0Flag, len(uploaded.StreamingSidecar))
+	if len(warns) > 0 {
+		limit := len(warns)
+		if limit > 3 {
+			limit = 3
+		}
+		diag += " | WARN: " + strings.Join(warns[:limit], " ; ")
 	}
 
 	postedOK = true
 	e.setStatusProgress("Selesai!", 100)
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"ok": true,
-		"id": resp.ID,
+		"ok":      true,
+		"id":      resp.ID,
+		"diag":    diag,
+		"hasWarn": len(warns) > 0,
 	})
 }
 func (e *Engine) notifyUpdate() {

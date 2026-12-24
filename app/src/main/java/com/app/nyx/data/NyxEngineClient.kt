@@ -224,7 +224,7 @@ class NyxEngineClient(private val token: String) {
         seconds: Int,
         thumbBytes: ByteArray,
         onLocalProgress: (Int) -> Unit = {}
-    ): Result<Unit> = withContext(Dispatchers.IO) {
+    ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val resolver = context.contentResolver
             val mime = resolver.getType(uri) ?: when (mediaType) {
@@ -332,6 +332,7 @@ class NyxEngineClient(private val token: String) {
                     val err = runCatching { JSONObject(raw).optString("error") }.getOrNull()
                     error(if (!err.isNullOrBlank()) err else "Gagal memposting status HD (HTTP ${r.code})")
                 }
+                runCatching { JSONObject(raw).optString("diag") }.getOrDefault("")
             }
         }
     }
