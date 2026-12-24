@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.nyx.data.NyxLockMode
+import com.app.nyx.ui.components.NyxGhostPeekIcon
 import com.app.nyx.ui.components.NyxIcons
 import com.app.nyx.ui.components.bouncyClickable
 import com.app.nyx.ui.theme.LocalNyxPalette
@@ -50,20 +51,7 @@ fun NyxLockOverlay(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Box(
-            modifier = Modifier
-                .size(68.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(Color(0xFF0B0D12)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = NyxIcons.EclipseEye,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(38.dp)
-            )
-        }
+        NyxGhostPeekIcon(size = 72.dp)
 
         Spacer(Modifier.height(16.dp))
 

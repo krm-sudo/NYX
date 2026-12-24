@@ -731,12 +731,13 @@ func (e *Engine) handleLogout(w http.ResponseWriter, r *http.Request) {
 	}
 	e.mu.Lock()
 	cli := e.client
+	e.client = nil
 	e.pairingCode = ""
 	e.lastError = ""
 	e.mu.Unlock()
 
 	if cli != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		_ = cli.Logout(ctx)
 		cancel()
 		cli.Disconnect()

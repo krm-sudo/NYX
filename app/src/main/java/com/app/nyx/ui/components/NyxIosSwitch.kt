@@ -47,7 +47,7 @@ fun NyxIosSwitch(
 
     val trackColor by animateColorAsState(
         targetValue = when {
-            checked -> palette.success
+            checked -> palette.accent
             palette.isDark -> Color(0xFF39393D)
             else -> Color(0xFFE9E9EA)
         },

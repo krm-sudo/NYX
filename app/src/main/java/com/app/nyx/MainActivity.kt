@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -63,6 +64,7 @@ import com.app.nyx.data.WaMessage
 import com.app.nyx.service.NyxEngineService
 import com.app.nyx.service.NyxNotificationListener
 import com.app.nyx.ui.components.NyxLiquidDock
+import com.app.nyx.ui.components.NyxSplashOverlay
 import com.app.nyx.ui.screens.ChatDetailScreen
 import com.app.nyx.ui.screens.ChatListScreen
 import com.app.nyx.ui.screens.DeletedRadarScreen
@@ -184,6 +186,11 @@ private fun NyxRoot(
     var activeChatMessages by remember { mutableStateOf<List<WaMessage>>(emptyList()) }
     var previewMedia by remember { mutableStateOf<WaMessage?>(null) }
     var showSearch by remember { mutableStateOf(false) }
+    var showSplash by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        delay(520)
+        showSplash = false
+    }
     var showPairing by remember { mutableStateOf(false) }
 
     var engineStatus by remember { mutableStateOf(EngineStatus()) }
@@ -460,9 +467,28 @@ private fun NyxRoot(
                             showPairing = true
                         },
                         onLogoutWa = {
+                            status = status.copy(
+                                loggedIn = false,
+                                connected = false,
+                                jid = "",
+                                pushName = "",
+                                pairingCode = ""
+                            )
+                            Toast.makeText(context, "Memutuskan tautan WhatsApp...", Toast.LENGTH_SHORT).show()
                             scope.launch {
-                                client.logout()
+                                val ok = client.logout()
+                                if (!ok) {
+                                    // Fallback if Shield/engine was paused: clear session DB directly
+                                    listOf(
+                                        "nyx_wa_session.db",
+                                        "nyx_wa_session.db-wal",
+                                        "nyx_wa_session.db-shm"
+                                    ).forEach { name ->
+                                        runCatching { java.io.File(context.filesDir, name).delete() }
+                                    }
+                                }
                                 refreshAll()
+                                Toast.makeText(context, "Tautan WhatsApp diputuskan", Toast.LENGTH_SHORT).show()
                             }
                         },
                         onClearHistory = {
@@ -624,6 +650,9 @@ private fun NyxRoot(
                     onDismiss = { showPairing = false }
                 )
             }
+
+            // Smooth Dark-Purple-to-Black Ghost Peek Splash Overlay
+            NyxSplashOverlay(visible = showSplash)
 
             // Mode-Aware Lock Guard (Apple Face ID slow bloom-unlock transition)
             AnimatedVisibility(

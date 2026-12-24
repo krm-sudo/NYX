@@ -90,6 +90,7 @@ import com.app.nyx.data.WaChatSummary
 import com.app.nyx.ui.components.AppleMotion
 import com.app.nyx.ui.components.IosTypingDots
 import com.app.nyx.ui.components.NyxFormatters
+import com.app.nyx.ui.components.NyxGhostPeekIcon
 import com.app.nyx.ui.components.NyxIcons
 import com.app.nyx.ui.components.bouncyClickable
 import com.app.nyx.ui.components.formatTypingLabel
@@ -102,7 +103,7 @@ import java.io.File
 private enum class ChatFolder(val label: String) {
     ALL("Semua"),
     GROUPS("Grup"),
-    VIEW_ONCE("Sekali Lihat"),
+    VIEW_ONCE("1×"),
     DELETED("Dihapus")
 }
 
@@ -277,76 +278,40 @@ fun ChatListScreen(
             contentPadding = PaddingValues(top = 104.dp, bottom = 108.dp)
         ) {
             if (!viewingArchived) {
-                // Telegram iOS Horizontal Avatar Quick-Strip
-                if (quickStripChats.isNotEmpty()) {
-                    item(key = "avatar_quick_strip") {
-                        LazyRow(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp, bottom = 10.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            items(quickStripChats, key = { "strip_${it.chatJid}" }) { item ->
-                                TelegramStoryAvatarItem(
-                                    chat = item,
-                                    isTyping = typingStates[item.chatJid] != null,
-                                    onClick = { onOpenChat(item) }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Telegram iOS Folder Tabs with slow smooth active blue underline
+                // Twitch-style Electric Violet Category Filter Pills
                 item(key = "folder_tabs") {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(22.dp)
-                        ) {
-                            ChatFolder.entries.forEach { folder ->
-                                val selected = folder == activeFolder
-                                val underlineWidth by animateDpAsState(
-                                    targetValue = if (selected) 36.dp else 0.dp,
-                                    animationSpec = AppleMotion.snappy(),
-                                    label = "folder_underline_${folder.name}"
-                                )
-                                Column(
-                                    modifier = Modifier
-                                        .clickable {
-                                            if (activeFolder != folder) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                activeFolder = folder
-                                            }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ChatFolder.entries.forEach { folder ->
+                            val selected = folder == activeFolder
+                            Box(
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 40.dp)
+                                    .clip(CircleShape)
+                                    .background(if (selected) palette.accent else palette.surface)
+                                    .bouncyClickable(scaleDown = 0.94f) {
+                                        if (activeFolder != folder) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            activeFolder = folder
                                         }
-                                        .padding(top = 4.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(
-                                        text = folder.label,
-                                        fontSize = 14.5.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (selected) palette.accent else palette.textMuted
-                                    )
-                                    Spacer(Modifier.height(7.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .width(underlineWidth)
-                                            .height(2.5.dp)
-                                            .clip(RoundedCornerShape(2.dp))
-                                            .background(palette.accent)
-                                    )
-                                }
+                                    }
+                                    .padding(horizontal = 18.dp, vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = folder.label,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) Color.White else palette.textSecondary,
+                                    maxLines = 1
+                                )
                             }
                         }
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = palette.divider.copy(alpha = 0.7f)
-                        )
                     }
                 }
 
@@ -515,11 +480,7 @@ fun ChatListScreen(
                             }
                         )
                     }
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 82.dp),
-                        thickness = 0.5.dp,
-                        color = palette.divider.copy(alpha = 0.45f)
-                    )
+                    Spacer(Modifier.height(8.dp))
                 }
             }
         }
@@ -568,80 +529,80 @@ fun ChatListScreen(
                     Spacer(Modifier.size(40.dp))
                 }
             } else {
-                // Left: Frosted Liquid Glass Status Pill (42dp comfortable HIG height)
+                // Twitch-style Asymmetric Header: Left = Ghost Peek Emblem + Bold "Nyx"
                 Row(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
-                        .height(42.dp)
-                        .bouncyClickable(scaleDown = 0.92f) {
-                            if (!status.loggedIn) onOpenPairing() else onOpenSettings()
-                        }
-                        .telegramLiquidGlass(
-                            backdrop = listBackdrop,
-                            shape = RoundedCornerShape(21.dp),
-                            isDark = palette.isDark
-                        )
-                        .padding(horizontal = 14.dp),
+                        .bouncyClickable(scaleDown = 0.94f) { onOpenSettings() },
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    NyxGhostPeekIcon(size = 38.dp)
+                    Text(
+                        text = "Nyx",
+                        fontSize = 23.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.6).sp,
+                        color = palette.textPrimary
+                    )
+                }
+
+                // Right: Compact Live Shield Pill + Liquid Glass Theme Toggle Orb
+                Row(
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .height(44.dp)
+                            .bouncyClickable(scaleDown = 0.92f) {
+                                if (!status.loggedIn) onOpenPairing() else onOpenSettings()
+                            }
+                            .telegramLiquidGlass(
+                                backdrop = listBackdrop,
+                                shape = RoundedCornerShape(22.dp),
+                                isDark = palette.isDark
+                            )
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.5.dp)
+                                .clip(CircleShape)
+                                .background(statusDotColor)
+                        )
+                        Text(
+                            text = statusText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary
+                        )
+                    }
+
                     Box(
                         modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(statusDotColor)
-                    )
-                    Text(
-                        text = statusText,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.textPrimary
-                    )
-                }
-
-                // Center: Compact "Pesan" + subtle Nyx Eclipse Eye badge
-                Row(
-                    modifier = Modifier.align(Alignment.Center),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "Pesan",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.2).sp,
-                        color = palette.textPrimary
-                    )
-                    Icon(
-                        imageVector = NyxIcons.EclipseEye,
-                        contentDescription = null,
-                        tint = palette.accent,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-
-                // Right: Single 44dp Apple HIG Liquid Glass Dark/Light Mode Toggle Orb
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .size(44.dp)
-                        .bouncyClickable(scaleDown = 0.90f) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onToggleTheme()
-                        }
-                        .telegramLiquidGlass(
-                            backdrop = listBackdrop,
-                            shape = CircleShape,
-                            isDark = palette.isDark
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (palette.isDark) NyxIcons.Sun else NyxIcons.Moon,
-                        contentDescription = if (palette.isDark) "Mode Terang" else "Mode Gelap",
-                        tint = palette.textPrimary,
-                        modifier = Modifier.size(21.dp)
-                    )
+                            .size(44.dp)
+                            .bouncyClickable(scaleDown = 0.90f) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleTheme()
+                            }
+                            .telegramLiquidGlass(
+                                backdrop = listBackdrop,
+                                shape = CircleShape,
+                                isDark = palette.isDark
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (palette.isDark) NyxIcons.Sun else NyxIcons.Moon,
+                            contentDescription = if (palette.isDark) "Mode Terang" else "Mode Gelap",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
             }
         }
@@ -838,9 +799,9 @@ private fun TelegramStoryAvatarItem(
 ) {
     val palette = LocalNyxPalette.current
     val ringBrush = when {
-        isTyping -> Brush.linearGradient(listOf(palette.accent, Color(0xFF5AC8FA)))
-        chat.deletedCount > 0 -> Brush.linearGradient(listOf(palette.danger, Color(0xFFFF9F0A)))
-        chat.viewOnceCount > 0 -> Brush.linearGradient(listOf(palette.accent, Color(0xFF32ADE6)))
+        isTyping -> Brush.linearGradient(listOf(Color(0xFFC4B5FD), palette.accent))
+        chat.deletedCount > 0 -> Brush.linearGradient(listOf(palette.danger, Color(0xFFFF7A45)))
+        chat.viewOnceCount > 0 -> Brush.linearGradient(listOf(Color(0xFFBF94FF), palette.accent))
         else -> Brush.linearGradient(
             listOf(palette.divider.copy(alpha = 0.85f), palette.divider.copy(alpha = 0.45f))
         )
@@ -849,58 +810,64 @@ private fun TelegramStoryAvatarItem(
         chat.chatName.trim()
     }
 
-    Column(
+    val tagText = when {
+        isTyping -> "MENGETIK"
+        chat.deletedCount > 0 -> "DIHAPUS"
+        chat.viewOnceCount > 0 -> "1× LIHAT"
+        else -> "AKTIF"
+    }
+    val tagColor = when {
+        isTyping -> palette.accent
+        chat.deletedCount > 0 -> palette.danger
+        chat.viewOnceCount > 0 -> palette.accent
+        else -> palette.textMuted
+    }
+    Row(
         modifier = Modifier
-            .width(74.dp)
-            .bouncyClickable(scaleDown = 0.90f, onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .width(176.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.surface)
+            .bouncyClickable(scaleDown = 0.94f, onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            modifier = Modifier.size(62.dp),
+            modifier = Modifier
+                .size(46.dp)
+                .clip(CircleShape)
+                .border(2.dp, ringBrush, CircleShape)
+                .padding(2.5.dp),
             contentAlignment = Alignment.Center
         ) {
+            ChatAvatarCircle(chat = chat, sizeDp = 40)
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = shortName,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(4.dp))
             Box(
                 modifier = Modifier
-                    .size(58.dp)
-                    .clip(CircleShape)
-                    .border(2.dp, ringBrush, CircleShape)
-                    .padding(3.dp),
-                contentAlignment = Alignment.Center
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(tagColor.copy(alpha = 0.18f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
-                ChatAvatarCircle(chat = chat, sizeDp = 50)
-            }
-            if (chat.viewOnceCount > 0 || chat.deletedCount > 0) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(19.dp)
-                        .clip(CircleShape)
-                        .background(palette.background)
-                        .padding(2.dp)
-                        .clip(CircleShape)
-                        .background(if (chat.deletedCount > 0) palette.danger else palette.accent),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (chat.deletedCount > 0) "!" else "1×",
-                        color = Color.White,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                }
+                Text(
+                    text = tagText,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.4.sp,
+                    color = tagColor,
+                    maxLines = 1
+                )
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = shortName,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Medium,
-            color = if (isTyping) palette.accent else palette.textSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
     }
 }
 
@@ -959,11 +926,14 @@ private fun TelegramChatRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.surface)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongPress
             )
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         ChatAvatarCircle(chat = chat, sizeDp = 54)
@@ -1324,10 +1294,10 @@ private fun EmptyChatsCard(
         Text(
             text = when {
                 viewingArchived -> "Tahan lama chat mana saja untuk menyimpannya di sini."
-                !shieldEnabled -> "Aktifkan Shield Nyx untuk menangkap pesan masuk, Sekali Lihat, dan anti-hapus."
+                !shieldEnabled -> "Aktifkan Nyx Shield untuk mulai menangkap pesan."
                 !loggedIn -> "Tautkan akun WhatsApp dengan kode 8 digit langsung di perangkat ini."
                 activeFolder != ChatFolder.ALL -> "Belum ada pesan pada kategori ini."
-                else -> "Semua pesan WhatsApp yang masuk akan tersimpan otomatis secara lokal."
+                else -> "Pesan masuk akan muncul otomatis di sini."
             },
             fontSize = 14.sp,
             color = palette.textSecondary,

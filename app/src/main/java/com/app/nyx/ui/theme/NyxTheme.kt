@@ -53,50 +53,50 @@ data class NyxPalette(
     val bubbleDeletedBorder: Color
 )
 
-/** Authentic iOS Dark (Pure OLED Black + iOS System Blue #0A84FF + #1C1C1E grouped cards) */
+/** Twitch x Ghost Peek Dark (Deep Obsidian #0E0E10 + Elevated Slate #18181B + Electric Violet #9146FF) */
 val IosDarkPalette = NyxPalette(
     isDark = true,
-    background = Color(0xFF000000),
-    surface = Color(0xFF1C1C1E),
-    surfaceElevated = Color(0xFF2C2C2E),
-    divider = Color(0xFF2C2C2E),
-    textPrimary = Color(0xFFF5F5F7),
-    textSecondary = Color(0xFFAEAEB2),
-    textMuted = Color(0xFF8E8E93),
-    accent = Color(0xFF0A84FF),
-    accentSoft = Color(0x220A84FF),
-    danger = Color(0xFFFF453A),
-    dangerSoft = Color(0x20FF453A),
-    success = Color(0xFF30D158),
-    successSoft = Color(0x2030D158),
-    warning = Color(0xFFFFD60A),
-    bubbleIncoming = Color(0xFF1C1C1E),
-    bubbleOutgoing = Color(0xFF0A84FF),
-    bubbleDeletedBg = Color(0x20FF453A),
-    bubbleDeletedBorder = Color(0x52FF453A)
+    background = Color(0xFF0E0E10),
+    surface = Color(0xFF18181B),
+    surfaceElevated = Color(0xFF242429),
+    divider = Color(0xFF2D2D36),
+    textPrimary = Color(0xFFEFEFF1),
+    textSecondary = Color(0xFFADADB8),
+    textMuted = Color(0xFF848494),
+    accent = Color(0xFF9146FF),
+    accentSoft = Color(0x2B9146FF),
+    danger = Color(0xFFFF4D4F),
+    dangerSoft = Color(0x24FF4D4F),
+    success = Color(0xFF00E58B),
+    successSoft = Color(0x2200E58B),
+    warning = Color(0xFFFFB82E),
+    bubbleIncoming = Color(0xFF1F1F23),
+    bubbleOutgoing = Color(0xFF772CE8),
+    bubbleDeletedBg = Color(0x24FF4D4F),
+    bubbleDeletedBorder = Color(0x55FF4D4F)
 )
 
-/** Authentic iOS Light (Clean #FFFFFF / #F2F2F7 + iOS System Blue #007AFF) */
+/** Twitch x Ghost Peek Light (Crisp #F7F7F8 + White Cards + Deep Twitch Violet #772CE8) */
 val IosLightPalette = NyxPalette(
     isDark = false,
-    background = Color(0xFFF6F6F8),
+    background = Color(0xFFF7F7F8),
     surface = Color(0xFFFFFFFF),
-    surfaceElevated = Color(0xFFECEEF2),
-    divider = Color(0xFFE2E2E7),
-    textPrimary = Color(0xFF111113),
-    textSecondary = Color(0xFF48484A),
-    textMuted = Color(0xFF8E8E93),
-    accent = Color(0xFF007AFF),
-    accentSoft = Color(0x1A007AFF),
-    danger = Color(0xFFFF3B30),
-    dangerSoft = Color(0x16FF3B30),
-    success = Color(0xFF34C759),
-    successSoft = Color(0x1634C759),
+    surfaceElevated = Color(0xFFEFEEF4),
+    divider = Color(0xFFE2E2EA),
+    textPrimary = Color(0xFF0E0E10),
+    textSecondary = Color(0xFF53535F),
+    textMuted = Color(0xFF7A7A8C),
+    accent = Color(0xFF772CE8),
+    accentSoft = Color(0x1C772CE8),
+    danger = Color(0xFFEB0400),
+    dangerSoft = Color(0x18EB0400),
+    success = Color(0xFF00B86B),
+    successSoft = Color(0x1A00B86B),
     warning = Color(0xFFFF9500),
     bubbleIncoming = Color(0xFFFFFFFF),
-    bubbleOutgoing = Color(0xFF007AFF),
-    bubbleDeletedBg = Color(0x16FF3B30),
-    bubbleDeletedBorder = Color(0x48FF3B30)
+    bubbleOutgoing = Color(0xFF772CE8),
+    bubbleDeletedBg = Color(0x18EB0400),
+    bubbleDeletedBorder = Color(0x48EB0400)
 )
 
 val LocalNyxPalette = staticCompositionLocalOf { IosDarkPalette }

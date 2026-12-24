@@ -39,10 +39,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -53,6 +55,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.app.nyx.data.EngineStatus
 import com.app.nyx.data.NyxAutoVault
 import com.app.nyx.data.NyxLockMode
+import com.app.nyx.ui.components.NyxGhostPeekIcon
 import com.app.nyx.ui.components.NyxIcons
 import com.app.nyx.ui.components.NyxIosSwitch
 import com.app.nyx.ui.components.bouncyClickable
@@ -132,98 +135,110 @@ fun SettingsScreen(
             .navigationBarsPadding()
             .padding(top = 10.dp, bottom = 124.dp)
     ) {
-        Text(
-            text = "Setelan",
-            fontSize = 32.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.8).sp,
-            color = palette.textPrimary,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
-        )
-
-        Spacer(Modifier.height(14.dp))
-
-        IosSectionHeader("WHATSAPP")
-        IosGroupedSection {
+        // 1. Twitch-style Full-Bleed Profile Banner (Ghost Peek + Live Connection Status)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(
+                    Brush.linearGradient(
+                        colors = if (palette.isDark) {
+                            listOf(Color(0xFF281945), Color(0xFF18181B))
+                        } else {
+                            listOf(Color(0xFFEDE7FF), Color(0xFFFFFFFF))
+                        }
+                    )
+                )
+                .padding(18.dp)
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = NyxIcons.EclipseEye,
-                    contentDescription = null,
-                    tint = palette.accent,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(Modifier.width(14.dp))
+                NyxGhostPeekIcon(size = 58.dp)
+                Spacer(Modifier.width(15.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Nyx Shield",
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.textPrimary
-                    )
-                    Text(
-                        text = if (shieldEnabled) "Aktif menangkap pesan & Sekali Lihat" else "Nonaktif • Sesi & chat tetap tersimpan",
-                        fontSize = 12.5.sp,
-                        color = palette.textMuted
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
-                NyxIosSwitch(
-                    checked = shieldEnabled,
-                    onCheckedChange = onToggleShield
-                )
-            }
-            IosRowDivider()
-            IosSettingsRow(
-                icon = NyxIcons.LinkPair,
-                title = "WhatsApp Pairing",
-                subtitle = if (status.loggedIn) {
-                    "Terhubung • $connectedPhoneLabel"
-                } else {
-                    "Ketuk untuk tautkan pakai kode 8 digit"
-                },
-                trailingText = if (status.loggedIn) "Putuskan" else "Tautkan",
-                trailingColor = if (status.loggedIn) palette.danger else palette.accent,
-                onClick = {
-                    if (status.loggedIn) onLogoutWa() else onOpenPairing()
-                }
-            )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                IosRowDivider()
-                IosSettingsRow(
-                    icon = NyxIcons.ShieldCheck,
-                    title = "Baterai Latar Belakang",
-                    subtitle = "Cegah Android mematikan Nyx saat layar terkunci",
-                    onClick = {
-                        runCatching {
-                            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                                data = Uri.parse("package:${context.packageName}")
-                            }
-                            context.startActivity(intent)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Nyx",
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.5).sp,
+                            color = palette.textPrimary
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (shieldEnabled) palette.successSoft else palette.surfaceElevated)
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = if (shieldEnabled) "LIVE" else "OFF",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.6.sp,
+                                color = if (shieldEnabled) palette.success else palette.textMuted
+                            )
                         }
                     }
-                )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (status.loggedIn) connectedPhoneLabel else "Belum tertaut",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(16.dp))
 
-        IosSectionHeader("PENYIMPANAN & PRIVASI")
-        IosGroupedSection {
-            IosSettingsRow(
+        // 2. 2x2 Tactile Bento Quick-Control Grid (Big 122dp tiles + 28dp SF Symbols, zero tiny buttons!)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Tile 1: Nyx Shield (ON/OFF)
+            NyxBentoTile(
+                icon = NyxIcons.EclipseEye,
+                title = "Nyx Shield",
+                statusText = if (shieldEnabled) "Aktif" else "Mati",
+                highlighted = shieldEnabled,
+                accentColor = palette.accent,
+                onClick = { onToggleShield(!shieldEnabled) },
+                modifier = Modifier.weight(1f)
+            )
+            // Tile 2: WhatsApp Pairing / 1-Tap Putuskan
+            NyxBentoTile(
+                icon = NyxIcons.LinkPair,
+                title = "WhatsApp",
+                statusText = if (status.loggedIn) "Putuskan" else "Tautkan",
+                highlighted = false,
+                accentColor = if (status.loggedIn) palette.danger else palette.accent,
+                onClick = { if (status.loggedIn) onLogoutWa() else onOpenPairing() },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Tile 3: Simpan Otomatis (/Documents/NYX)
+            NyxBentoTile(
                 icon = NyxIcons.Download,
-                title = "Simpan Otomatis (/Documents/NYX)",
-                subtitle = if (hasAutoVault) {
-                    "Aktif • Pesan & media otomatis tersimpan di latar belakang"
-                } else {
-                    "Aktifkan 1x agar chat & media aman saat uninstall/reset"
-                },
-                trailingText = if (hasAutoVault) "Aktif" else "Izinkan",
-                trailingColor = if (hasAutoVault) palette.success else palette.accent,
+                title = "Auto-Vault",
+                statusText = if (hasAutoVault) "Aktif" else "Izinkan",
+                highlighted = false,
+                accentColor = if (hasAutoVault) palette.success else palette.accent,
                 onClick = {
                     if (hasAutoVault) {
                         scope.launch {
@@ -239,46 +254,100 @@ fun SettingsScreen(
                     } else {
                         NyxAutoVault.openStorageAccessSettings(context)
                     }
-                }
+                },
+                modifier = Modifier.weight(1f)
             )
-            IosRowDivider()
-            IosSettingsRow(
+            // Tile 4: Kunci Aplikasi
+            NyxBentoTile(
                 icon = NyxIcons.Lock,
-                title = "Kunci Aplikasi",
-                subtitle = lockMode.subtitle,
-                trailingText = lockMode.label,
-                trailingColor = if (lockMode == NyxLockMode.OFF) palette.textMuted else palette.accent,
-                onClick = { showLockPicker = true }
+                title = "Kunci App",
+                statusText = lockMode.label,
+                highlighted = lockMode != NyxLockMode.OFF,
+                accentColor = palette.accent,
+                onClick = { showLockPicker = true },
+                modifier = Modifier.weight(1f)
             )
         }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(18.dp))
 
-        IosGroupedSection {
-            Box(
+        // 3. Borderless Utility Rows (Large 56dp+ touch targets)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
-                    .bouncyClickable(scaleDown = 0.96f) {
-                        onClearHistory()
-                        Toast.makeText(context, "Arsip & cache dibersihkan", Toast.LENGTH_SHORT).show()
-                    },
-                contentAlignment = Alignment.Center
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.surface)
+                    .bouncyClickable(scaleDown = 0.97f) {
+                        runCatching {
+                            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                data = Uri.parse("package:${context.packageName}")
+                            }
+                            context.startActivity(intent)
+                        }
+                    }
+                    .padding(horizontal = 16.dp, vertical = 15.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.accentSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = NyxIcons.ShieldCheck,
+                        contentDescription = null,
+                        tint = palette.accent,
+                        modifier = Modifier.size(23.dp)
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
                 Text(
-                    text = "Bersihkan Arsip Chat",
-                    color = palette.danger,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 15.5.sp
+                    text = "Baterai Latar Belakang",
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = NyxIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = palette.textMuted,
+                    modifier = Modifier.size(18.dp)
                 )
             }
+            Spacer(Modifier.height(12.dp))
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(palette.dangerSoft)
+                .bouncyClickable(scaleDown = 0.96f) {
+                    onClearHistory()
+                    Toast.makeText(context, "Arsip & cache dibersihkan", Toast.LENGTH_SHORT).show()
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Bersihkan Arsip",
+                color = palette.danger,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.5.sp
+            )
         }
 
         Spacer(Modifier.height(22.dp))
 
         Text(
-            text = "Nyx v1.0.0 • mfkm_",
-            fontSize = 12.sp,
+            text = "Nyx v1.0.0 • Mfkm_",
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
             color = palette.textMuted,
             modifier = Modifier.align(Alignment.CenterHorizontally)
         )
@@ -540,14 +609,25 @@ private fun PinSetupModalDialog(
 @Composable
 private fun IosSectionHeader(title: String) {
     val palette = LocalNyxPalette.current
-    Text(
-        text = title,
-        fontSize = 11.5.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.5.sp,
-        color = palette.textMuted,
-        modifier = Modifier.padding(start = 16.dp, bottom = 7.dp)
-    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(palette.accent)
+        )
+        Text(
+            text = title,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.8.sp,
+            color = palette.textMuted
+        )
+    }
 }
 
 @Composable
@@ -558,6 +638,7 @@ private fun IosGroupedSection(content: @Composable () -> Unit) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(palette.surface)
+            .border(1.dp, palette.divider.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
     ) {
         content()
     }
@@ -567,9 +648,9 @@ private fun IosGroupedSection(content: @Composable () -> Unit) {
 private fun IosRowDivider() {
     val palette = LocalNyxPalette.current
     HorizontalDivider(
-        modifier = Modifier.padding(start = 52.dp),
-        thickness = 0.5.dp,
-        color = palette.divider
+        modifier = Modifier.padding(start = 66.dp),
+        thickness = 0.6.dp,
+        color = palette.divider.copy(alpha = 0.7f)
     )
 }
 
@@ -587,46 +668,131 @@ private fun IosSettingsRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(horizontal = 15.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = palette.accent,
-            modifier = Modifier.size(21.dp)
-        )
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(palette.accentSoft),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = palette.accent,
+                modifier = Modifier.size(19.dp)
+            )
+        }
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = palette.textPrimary
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(1.dp))
                 Text(
                     text = subtitle,
                     fontSize = 12.5.sp,
-                    color = palette.textMuted
+                    color = palette.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
         if (trailingText.isNotBlank()) {
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = trailingText,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = trailingColor
-            )
+            Spacer(Modifier.width(10.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(trailingColor.copy(alpha = 0.14f))
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = trailingText,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = trailingColor,
+                    maxLines = 1
+                )
+            }
         } else {
+            Spacer(Modifier.width(8.dp))
             Icon(
                 imageVector = NyxIcons.ChevronRight,
                 contentDescription = null,
-                tint = palette.textMuted.copy(alpha = 0.55f),
+                tint = palette.textMuted.copy(alpha = 0.65f),
                 modifier = Modifier.size(15.dp)
             )
         }
+    }
+}
+
+@Composable
+private fun NyxBentoTile(
+    icon: ImageVector,
+    title: String,
+    statusText: String,
+    highlighted: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalNyxPalette.current
+    val bg = if (highlighted) accentColor else palette.surface
+    val titleColor = if (highlighted) Color.White else palette.textPrimary
+    val iconTint = if (highlighted) Color.White else accentColor
+    val badgeBg = if (highlighted) Color.White.copy(alpha = 0.22f) else accentColor.copy(alpha = 0.16f)
+    val badgeText = if (highlighted) Color.White else accentColor
+
+    Column(
+        modifier = modifier
+            .height(122.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(bg)
+            .bouncyClickable(scaleDown = 0.95f, onClick = onClick)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(28.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(badgeBg)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = statusText,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = badgeText,
+                    maxLines = 1
+                )
+            }
+        }
+        Text(
+            text = title,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = titleColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

@@ -2,6 +2,7 @@ package com.app.nyx.ui.screens
 
 import android.content.Intent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import com.app.nyx.data.EngineStatus
 import com.app.nyx.data.PairResult
 import com.app.nyx.ui.components.NyxFormatters
+import com.app.nyx.ui.components.NyxGhostPeekIcon
 import com.app.nyx.ui.components.NyxIcons
 import com.app.nyx.ui.components.bouncyClickable
 import com.app.nyx.ui.theme.LocalNyxPalette
@@ -152,20 +154,7 @@ fun PairingSheet(
                 return@Column
             }
 
-            Box(
-                modifier = Modifier
-                    .size(54.dp)
-                    .clip(RoundedCornerShape(15.dp))
-                    .background(Color(0xFF0B0D17)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = NyxIcons.EclipseEye,
-                    contentDescription = null,
-                    tint = Color(0xFFF5F7FF),
-                    modifier = Modifier.size(28.dp)
-                )
-            }
+            NyxGhostPeekIcon(size = 58.dp)
 
             Spacer(Modifier.height(14.dp))
 
@@ -308,6 +297,7 @@ fun PairingSheet(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(18.dp))
                         .background(palette.surfaceElevated)
+                        .border(1.dp, palette.accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
                         .padding(vertical = 20.dp, horizontal = 12.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
@@ -403,9 +393,13 @@ fun PairingSheet(
 @Composable
 private fun StepRow(num: String, text: String) {
     val palette = LocalNyxPalette.current
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top
+    ) {
         Box(
             modifier = Modifier
+                .padding(top = 1.dp)
                 .size(22.dp)
                 .clip(CircleShape)
                 .background(palette.accentSoft),
@@ -418,12 +412,13 @@ private fun StepRow(num: String, text: String) {
                 color = palette.accent
             )
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(11.dp))
         Text(
             text = text,
-            fontSize = 13.sp,
+            fontSize = 13.5.sp,
             color = palette.textSecondary,
-            lineHeight = 18.sp
+            lineHeight = 19.sp,
+            modifier = Modifier.weight(1f)
         )
     }
 }

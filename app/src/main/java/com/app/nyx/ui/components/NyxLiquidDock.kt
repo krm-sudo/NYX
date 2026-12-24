@@ -137,8 +137,8 @@ fun NyxLiquidDock(
     }
 
     // BitChord Frosted Liquid Glass: richer frosted translucent tint + raised white indicator
-    val barTint = if (palette.isDark) Color(0x88141418) else Color(0xB8FAFAFC)
-    val pillFill = if (palette.isDark) Color(0x26FFFFFF) else Color(0x8CFFFFFF)
+    val barTint = if (palette.isDark) Color(0x9416161D) else Color(0xC2FAF9FF)
+    val pillFill = if (palette.isDark) Color(0x339146FF) else Color(0x24772CE8)
 
     Row(
         modifier = modifier
@@ -151,7 +151,7 @@ fun NyxLiquidDock(
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
-                .height(62.dp)
+                .height(64.dp)
                 .graphicsLayer {
                     val b = 1f + motion.dockBreath * 0.010f
                     scaleX = b
@@ -161,7 +161,7 @@ fun NyxLiquidDock(
         ) {
             val innerPad = 4.dp
             val slotWidth = (maxWidth - innerPad * 2) / tabs.size
-            val slotHeight = 62.dp - innerPad * 2
+            val slotHeight = 64.dp - innerPad * 2
             val slotWidthPx = with(density) { slotWidth.toPx() }.coerceAtLeast(1f)
             val slotHeightPx = with(density) { slotHeight.toPx() }.coerceAtLeast(1f)
             val innerPadPx = with(density) { innerPad.toPx() }
@@ -349,7 +349,7 @@ fun NyxLiquidDock(
                                 imageVector = icon,
                                 contentDescription = tab.label,
                                 tint = tint,
-                                modifier = Modifier.size(25.dp)
+                                modifier = Modifier.size(27.dp)
                             )
                             if (badgeCount > 0) {
                                 Box(
@@ -388,7 +388,7 @@ fun NyxLiquidDock(
         // Detached Floating Circular Search Orb (60dp, matches dock height)
         Box(
             modifier = Modifier
-                .size(62.dp)
+                .size(64.dp)
                 .bouncyClickable(scaleDown = 0.90f) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onOpenSearch()
@@ -420,7 +420,7 @@ fun NyxLiquidDock(
                 imageVector = NyxIcons.Search,
                 contentDescription = "Cari",
                 tint = palette.textPrimary,
-                modifier = Modifier.size(23.dp)
+                modifier = Modifier.size(25.dp)
             )
         }
     }
