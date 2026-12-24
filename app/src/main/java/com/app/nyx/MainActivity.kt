@@ -62,6 +62,7 @@ import com.app.nyx.data.NyxVaultFallback
 import com.app.nyx.data.WaChatSummary
 import com.app.nyx.data.WaMessage
 import com.app.nyx.data.WaStatusGroup
+import com.app.nyx.data.WaStatusItem
 import com.app.nyx.service.NyxEngineService
 import com.app.nyx.service.NyxNotificationListener
 import com.app.nyx.ui.components.NyxLiquidDock
@@ -223,7 +224,7 @@ private fun NyxRoot(
         if (status.engineReachable) {
             engineStatus = status
             chats = client.getChats()
-            statusGroups = client.getStatuses()
+            statusGroups = groupStatuses(client.getStatuses(), chats)
             deletedMessages = client.getDeletedMessages()
             mediaMessages = client.getViewOnceMedia()
             activeChat?.let { open ->
@@ -243,7 +244,7 @@ private fun NyxRoot(
                 viewOnceCount = vo
             )
             chats = NyxVaultFallback.readChats(context)
-            statusGroups = NyxVaultFallback.readStatuses(context)
+            statusGroups = groupStatuses(NyxVaultFallback.readStatuses(context), chats)
             deletedMessages = NyxVaultFallback.readDeleted(context)
             mediaMessages = NyxVaultFallback.readViewOnce(context)
             activeChat?.let { open ->
@@ -692,4 +693,29 @@ private fun NyxRoot(
             }
         }
     }
+}
+
+
+private fun groupStatuses(
+    items: List<WaStatusItem>,
+    chats: List<WaChatSummary>
+): List<WaStatusGroup> {
+    if (items.isEmpty()) return emptyList()
+    val avatarByJid = chats.associate { it.chatJid to it.avatarPath }
+    return items
+        .groupBy { it.senderJid }
+        .map { (jid, list) ->
+            val sorted = list.sortedBy { it.timestamp }
+            val latest = sorted.last()
+            val avatar = list.firstOrNull { it.avatarPath.isNotBlank() }?.avatarPath
+                ?: avatarByJid[jid].orEmpty()
+            WaStatusGroup(
+                senderJid = jid,
+                senderName = latest.senderName.ifBlank { jid.substringBefore("@") },
+                avatarPath = avatar,
+                latestTimestamp = latest.timestamp,
+                items = sorted
+            )
+        }
+        .sortedByDescending { it.latestTimestamp }
 }
