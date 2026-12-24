@@ -74,7 +74,7 @@ new_get_parts = """\townLID := cli.getOwnLID().ToNonAD()
 
 if old_get_parts in b_src:
     b_src = b_src.replace(old_get_parts, new_get_parts, 1)
-    print("Patched broadcast.go: getBroadcastListParticipants -> LID-only normalization")
+    print("Patched broadcast.go - getBroadcastListParticipants -> LID-only normalization")
 else:
     print("WARNING: broadcast.go getBroadcastListParticipants already updated upstream or changed")
 
@@ -102,7 +102,7 @@ new_blacklist = """\tif statusPrivacy.Type == types.StatusPrivacyTypeBlacklist {
 
 if old_blacklist in b_src:
     b_src = b_src.replace(old_blacklist, new_blacklist, 1)
-    print("Patched broadcast.go: bidirectional PN/LID blacklist privacy matching")
+    print("Patched broadcast.go - bidirectional PN/LID blacklist privacy matching")
 
 broadcast_path.write_text(b_src, encoding="utf-8")
 
@@ -125,13 +125,12 @@ new_bcast_send = """\t\t} else {
 \t\t\t}
 \t\t\tif to == types.StatusBroadcastJID && !cli.getOwnLID().IsEmpty() {
 \t\t\t\townID = cli.getOwnLID()
-\t\t\t\textraParams.addressingMode = types.AddressingModeLID
 \t\t\t}
 \t\t}"""
 
 if old_bcast_send in s_src:
     s_src = s_src.replace(old_bcast_send, new_bcast_send, 1)
-    print("Patched send.go: StatusBroadcastJID uses ownLID + addressing_mode=lid")
+    print("Patched send.go - StatusBroadcastJID uses ownLID (without addressing_mode attr)")
 else:
     print("WARNING: send.go BroadcastServer block already updated upstream or changed")
 
@@ -150,7 +149,7 @@ new_hosted = """\tif to.Server == types.GroupServer || to.Server == types.Broadc
 
 if old_hosted in s_src:
     s_src = s_src.replace(old_hosted, new_hosted, 1)
-    print("Patched send.go: filter HostedServer/HostedLIDServer on BroadcastServer")
+    print("Patched send.go - filter HostedServer/HostedLIDServer on BroadcastServer")
 else:
     print("WARNING: send.go HostedServer block not found (may already be updated upstream)")
 
