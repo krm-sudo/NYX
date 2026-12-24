@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 Patches vendored go.mau.fi/whatsmeow to fix tulir/whatsmeow#1293:
-routes status@broadcast via LID-only participants + ownLID + addressing_mode="lid"
-and filters HostedServer/HostedLIDServer devices on BroadcastServer without touching getCachedGroupData.
+routes status@broadcast via PN-only (@s.whatsapp.net) participants + ownID (no addressing_mode attr),
+bidirectional PN/LID blacklist matching, and HostedServer/HostedLIDServer device filtering on BroadcastServer.
 """
 import sys
 from pathlib import Path
@@ -30,24 +30,23 @@ old_get_parts = """\townID := cli.getOwnID().ToNonAD()
 \t}
 \treturn list, nil"""
 
-new_get_parts = """\townLID := cli.getOwnLID().ToNonAD()
-\townID := cli.getOwnID().ToNonAD()
+new_get_parts = """\townID := cli.getOwnID().ToNonAD()
 \tif ownID.IsEmpty() {
 \t\treturn nil, ErrNotLoggedIn
 \t}
-\tif jid == types.StatusBroadcastJID && !ownLID.IsEmpty() {
+\tif jid == types.StatusBroadcastJID {
 \t\tseen := make(map[types.JID]struct{}, len(list)+1)
 \t\tnorm := make([]types.JID, 0, len(list)+1)
 \t\tfor _, participant := range list {
 \t\t\tp := participant.ToNonAD()
-\t\t\tif p.Server == types.DefaultUserServer {
-\t\t\t\tif lid, lerr := cli.Store.LIDs.GetLIDForPN(ctx, p); lerr == nil && !lid.IsEmpty() {
-\t\t\t\t\tp = lid.ToNonAD()
+\t\t\tif p.Server == types.HiddenUserServer {
+\t\t\t\tif pn, perr := cli.Store.LIDs.GetPNForLID(ctx, p); perr == nil && !pn.IsEmpty() {
+\t\t\t\t\tp = pn.ToNonAD()
 \t\t\t\t} else {
 \t\t\t\t\tcontinue
 \t\t\t\t}
 \t\t\t}
-\t\t\tif p.Server != types.HiddenUserServer {
+\t\t\tif p.Server != types.DefaultUserServer {
 \t\t\t\tcontinue
 \t\t\t}
 \t\t\tif _, ok := seen[p]; !ok {
@@ -55,8 +54,8 @@ new_get_parts = """\townLID := cli.getOwnLID().ToNonAD()
 \t\t\t\tnorm = append(norm, p)
 \t\t\t}
 \t\t}
-\t\tif _, ok := seen[ownLID]; !ok {
-\t\t\tnorm = append(norm, ownLID)
+\t\tif _, ok := seen[ownID]; !ok {
+\t\t\tnorm = append(norm, ownID)
 \t\t}
 \t\treturn norm, nil
 \t}
@@ -74,9 +73,9 @@ new_get_parts = """\townLID := cli.getOwnLID().ToNonAD()
 
 if old_get_parts in b_src:
     b_src = b_src.replace(old_get_parts, new_get_parts, 1)
-    print("Patched broadcast.go - getBroadcastListParticipants -> LID-only normalization")
+    print("Patched broadcast.go - getBroadcastListParticipants PN-only normalization")
 else:
-    print("WARNING: broadcast.go getBroadcastListParticipants already updated upstream or changed")
+    print("WARNING broadcast.go getBroadcastListParticipants already updated upstream or changed")
 
 old_blacklist = """\tif statusPrivacy.Type == types.StatusPrivacyTypeBlacklist {
 \t\tfor _, jid := range statusPrivacy.List {
@@ -109,31 +108,6 @@ broadcast_path.write_text(b_src, encoding="utf-8")
 # --- Patch send.go ---
 s_src = send_path.read_text(encoding="utf-8")
 
-old_bcast_send = """\t\t} else {
-\t\t\tgroupParticipants, err = cli.getBroadcastListParticipants(ctx, to)
-\t\t\tif err != nil {
-\t\t\t\terr = fmt.Errorf("failed to get broadcast list members: %w", err)
-\t\t\t\treturn
-\t\t\t}
-\t\t}"""
-
-new_bcast_send = """\t\t} else {
-\t\t\tgroupParticipants, err = cli.getBroadcastListParticipants(ctx, to)
-\t\t\tif err != nil {
-\t\t\t\terr = fmt.Errorf("failed to get broadcast list members: %w", err)
-\t\t\t\treturn
-\t\t\t}
-\t\t\tif to == types.StatusBroadcastJID && !cli.getOwnLID().IsEmpty() {
-\t\t\t\townID = cli.getOwnLID()
-\t\t\t}
-\t\t}"""
-
-if old_bcast_send in s_src:
-    s_src = s_src.replace(old_bcast_send, new_bcast_send, 1)
-    print("Patched send.go - StatusBroadcastJID uses ownLID (without addressing_mode attr)")
-else:
-    print("WARNING: send.go BroadcastServer block already updated upstream or changed")
-
 # Target ONLY the exact multi-line HostedServer/HostedLIDServer filter block in prepareMessageNode
 old_hosted = """\tif to.Server == types.GroupServer {
 \t\tallDevices = slices.DeleteFunc(allDevices, func(jid types.JID) bool {
@@ -151,14 +125,14 @@ if old_hosted in s_src:
     s_src = s_src.replace(old_hosted, new_hosted, 1)
     print("Patched send.go - filter HostedServer/HostedLIDServer on BroadcastServer")
 else:
-    print("WARNING: send.go HostedServer block not found (may already be updated upstream)")
+    print("WARNING send.go HostedServer block not found (may already be updated upstream)")
 
 # Safety invariant: getCachedGroupData must remain strictly under GroupServer only
 bad_guard_1 = "if to.Server == types.GroupServer || to.Server == types.BroadcastServer {\n\t\t\tcachedData, err = cli.getCachedGroupData"
 bad_guard_2 = "BroadcastServer {\n\t\tcachedData, err = cli.getCachedGroupData"
 if bad_guard_1 in s_src or bad_guard_2 in s_src:
-    print("FATAL: getCachedGroupData was accidentally matched by BroadcastServer!", file=sys.stderr)
+    print("FATAL getCachedGroupData was accidentally matched by BroadcastServer!", file=sys.stderr)
     sys.exit(1)
 
 send_path.write_text(s_src, encoding="utf-8")
-print("whatsmeow Status LID patch complete!")
+print("whatsmeow Status PN-only patch complete!")

@@ -2125,8 +2125,12 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 	resp, err := cli.SendMessage(ctx, types.StatusBroadcastJID, waMsg)
 	e.statusMu.Unlock()
 	if err != nil {
+		diag := ""
+		if sp, sperr := cli.GetStatusPrivacy(ctx); sperr == nil && len(sp) > 0 {
+			diag = fmt.Sprintf(" [priv=%s, list=%d]", sp[0].Type, len(sp[0].List))
+		}
 		w.WriteHeader(http.StatusInternalServerError)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal memposting status HD: " + err.Error()})
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal memposting status HD: " + err.Error() + diag})
 		return
 	}
 
