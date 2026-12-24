@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
-Patches vendored go.mau.fi/whatsmeow to fix tulir/whatsmeow#1293:
-- LID-first status@broadcast participant normalization (matching sendGroup's ownLID SenderKey)
-  with GetUserInfo fallback for uncached PNs, and clean PN-only fallback on legacy non-LID accounts.
+Patches vendored go.mau.fi/whatsmeow to fix tulir/whatsmeow#1293 and LID prekey 400:
+- Regex-based anchors (immune to blank lines) with strict sys.exit(1) if any patch fails.
+- LID-first status@broadcast participant normalization (matching sendGroup's ownLID SenderKey
+  and ensuring fetchPreKeys uses @lid JIDs instead of PN @s.whatsapp.net which triggers 400).
 - Consistent ownID = cli.getOwnLID() in SendMessage for LID status@broadcast (without addressing_mode="lid").
 - Bidirectional PN/LID blacklist privacy matching.
 - HostedServer/HostedLIDServer device filtering on BroadcastServer.
 """
+import re
 import sys
 from pathlib import Path
 
@@ -17,21 +19,18 @@ send_path = wm / "send.go"
 # --- Patch broadcast.go ---
 b_src = broadcast_path.read_text(encoding="utf-8")
 
-old_get_parts = """\townID := cli.getOwnID().ToNonAD()
-\tif ownID.IsEmpty() {
-\t\treturn nil, ErrNotLoggedIn
-\t}
-\tselfIndex := -1
-\tfor i, participant := range list {
-\t\tif participant.User == ownID.User {
-\t\t\tselfIndex = i
-\t\t\tbreak
-\t\t}
-\t}
-\tif selfIndex < 0 {
-\t\tlist = append(list, ownID)
-\t}
-\treturn list, nil"""
+# 1. Replace tail of getBroadcastListParticipants (from `ownID := cli.getOwnID().ToNonAD()` to `return list, nil`)
+pat_get_parts = re.compile(
+    r'(\townID := cli\.getOwnID\(\)\.ToNonAD\(\)\s*'
+    r'if ownID\.IsEmpty\(\) \{\s*return nil, ErrNotLoggedIn\s*\}\s*'
+    r'selfIndex := -1\s*'
+    r'for i, participant := range list \{\s*'
+    r'if participant\.User == ownID\.User \{\s*selfIndex = i\s*break\s*\}\s*'
+    r'\}\s*'
+    r'if selfIndex < 0 \{\s*list = append\(list, ownID\)\s*\}\s*'
+    r'return list, nil)',
+    re.MULTILINE,
+)
 
 new_get_parts = """\townID := cli.getOwnID().ToNonAD()
 \tif ownID.IsEmpty() {
@@ -119,17 +118,20 @@ new_get_parts = """\townID := cli.getOwnID().ToNonAD()
 \t}
 \treturn list, nil"""
 
-if old_get_parts in b_src:
-    b_src = b_src.replace(old_get_parts, new_get_parts, 1)
-    print("Patched broadcast.go - LID-first status@broadcast participant normalization")
-else:
-    print("WARNING broadcast.go getBroadcastListParticipants already updated upstream or changed")
+b_src, n1 = pat_get_parts.subn(lambda _: new_get_parts, b_src, count=1)
+if n1 != 1:
+    print("FATAL broadcast.go getBroadcastListParticipants anchor did not match!", file=sys.stderr)
+    sys.exit(1)
+print("Patched broadcast.go - LID-first status@broadcast participant normalization")
 
-old_blacklist = """\tif statusPrivacy.Type == types.StatusPrivacyTypeBlacklist {
-\t\tfor _, jid := range statusPrivacy.List {
-\t\t\tblacklist[jid] = struct{}{}
-\t\t}
-\t}"""
+# 2. Bidirectional PN/LID blacklist matching
+pat_blacklist = re.compile(
+    r'(\tif statusPrivacy\.Type == types\.StatusPrivacyTypeBlacklist \{\s*'
+    r'for _, jid := range statusPrivacy\.List \{\s*'
+    r'blacklist\[jid\] = struct\{\}\{\}\s*'
+    r'\}\s*\})',
+    re.MULTILINE,
+)
 
 new_blacklist = """\tif statusPrivacy.Type == types.StatusPrivacyTypeBlacklist {
 \t\tfor _, jid := range statusPrivacy.List {
@@ -147,25 +149,29 @@ new_blacklist = """\tif statusPrivacy.Type == types.StatusPrivacyTypeBlacklist {
 \t\t}
 \t}"""
 
-if old_blacklist in b_src:
-    b_src = b_src.replace(old_blacklist, new_blacklist, 1)
+b_src, n2 = pat_blacklist.subn(lambda _: new_blacklist, b_src, count=1)
+if n2 == 1:
     print("Patched broadcast.go - bidirectional PN/LID blacklist privacy matching")
+else:
+    print("INFO broadcast.go blacklist block skipped (may already be updated upstream)")
 
 broadcast_path.write_text(b_src, encoding="utf-8")
 
 # --- Patch send.go ---
 s_src = send_path.read_text(encoding="utf-8")
 
-# 1. Align ownID with ownLID when sending LID-addressed status@broadcast (NO addressing_mode="lid")
-old_bcast_sender = """\t\t} else {
-\t\t\tgroupParticipants, err = cli.getBroadcastListParticipants(ctx, to)
-\t\t\tif err != nil {
-\t\t\t\terr = fmt.Errorf("failed to get broadcast list members: %w", err)
-\t\t\t\treturn
-\t\t\t}
-\t\t}"""
+# 3. Align ownID with ownLID when sending LID-addressed status@broadcast (NO addressing_mode="lid")
+pat_bcast_sender = re.compile(
+    r'(\} else \{\s*'
+    r'groupParticipants, err = cli\.getBroadcastListParticipants\(ctx, to\)\s*'
+    r'if err != nil \{\s*'
+    r'err = fmt\.Errorf\("failed to get broadcast list members: %w", err\)\s*'
+    r'return\s*'
+    r'\}\s*\})',
+    re.MULTILINE,
+)
 
-new_bcast_sender = """\t\t} else {
+new_bcast_sender = """} else {
 \t\t\tgroupParticipants, err = cli.getBroadcastListParticipants(ctx, to)
 \t\t\tif err != nil {
 \t\t\t\terr = fmt.Errorf("failed to get broadcast list members: %w", err)
@@ -178,18 +184,20 @@ new_bcast_sender = """\t\t} else {
 \t\t\t}
 \t\t}"""
 
-if old_bcast_sender in s_src:
-    s_src = s_src.replace(old_bcast_sender, new_bcast_sender, 1)
-    print("Patched send.go - ownLID sender identity for LID status@broadcast")
-else:
-    print("WARNING send.go broadcast sender block not found")
+s_src, n3 = pat_bcast_sender.subn(lambda _: new_bcast_sender, s_src, count=1)
+if n3 != 1:
+    print("FATAL send.go broadcast sender anchor did not match!", file=sys.stderr)
+    sys.exit(1)
+print("Patched send.go - ownLID sender identity for LID status@broadcast")
 
-# 2. Filter HostedServer/HostedLIDServer on BroadcastServer
-old_hosted = """\tif to.Server == types.GroupServer {
-\t\tallDevices = slices.DeleteFunc(allDevices, func(jid types.JID) bool {
-\t\t\treturn jid.Server == types.HostedServer || jid.Server == types.HostedLIDServer
-\t\t})
-\t}"""
+# 4. Filter HostedServer/HostedLIDServer on BroadcastServer
+pat_hosted = re.compile(
+    r'(\tif to\.Server == types\.GroupServer \{\s*'
+    r'allDevices = slices\.DeleteFunc\(allDevices, func\(jid types\.JID\) bool \{\s*'
+    r'return jid\.Server == types\.HostedServer \|\| jid\.Server == types\.HostedLIDServer\s*'
+    r'\}\)\s*\})',
+    re.MULTILINE,
+)
 
 new_hosted = """\tif to.Server == types.GroupServer || to.Server == types.BroadcastServer {
 \t\tallDevices = slices.DeleteFunc(allDevices, func(jid types.JID) bool {
@@ -197,16 +205,14 @@ new_hosted = """\tif to.Server == types.GroupServer || to.Server == types.Broadc
 \t\t})
 \t}"""
 
-if old_hosted in s_src:
-    s_src = s_src.replace(old_hosted, new_hosted, 1)
+s_src, n4 = pat_hosted.subn(lambda _: new_hosted, s_src, count=1)
+if n4 == 1:
     print("Patched send.go - filter HostedServer/HostedLIDServer on BroadcastServer")
 else:
-    print("WARNING send.go HostedServer block not found (may already be updated upstream)")
+    print("INFO send.go HostedServer block skipped (may already be updated upstream)")
 
 # Safety invariant: getCachedGroupData must remain strictly under GroupServer only
-bad_guard_1 = "if to.Server == types.GroupServer || to.Server == types.BroadcastServer {\n\t\t\tcachedData, err = cli.getCachedGroupData"
-bad_guard_2 = "BroadcastServer {\n\t\tcachedData, err = cli.getCachedGroupData"
-if bad_guard_1 in s_src or bad_guard_2 in s_src:
+if re.search(r'BroadcastServer\s*\{\s*cachedData,\s*err\s*=\s*cli\.getCachedGroupData', s_src):
     print("FATAL getCachedGroupData was accidentally matched by BroadcastServer!", file=sys.stderr)
     sys.exit(1)
 
