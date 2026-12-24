@@ -310,7 +310,7 @@ private fun NyxRoot(
             }
             while (isActive) {
                 refreshAll()
-                if (tick % 4 == 1) {
+                if (tick % 12 == 2) {
                     NyxAutoVault.autoSyncToExternal(context)
                 }
                 tick++
@@ -323,9 +323,11 @@ private fun NyxRoot(
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (isActive) {
-                if (prefs.shieldEnabled && engineStatus.engineReachable) {
-                    typingStates = client.getTypingStates()
-                } else if (typingStates.isNotEmpty()) {
+                val needsTyping = activeChat != null || selectedTab == NyxTab.CHATS
+                if (needsTyping && prefs.shieldEnabled && engineStatus.engineReachable) {
+                    val freshTyping = client.getTypingStates()
+                    if (freshTyping != typingStates) typingStates = freshTyping
+                } else if (!prefs.shieldEnabled && typingStates.isNotEmpty()) {
                     typingStates = emptyMap()
                 }
                 delay(1_000L)

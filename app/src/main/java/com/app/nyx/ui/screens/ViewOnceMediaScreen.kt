@@ -167,7 +167,7 @@ fun ViewOnceMediaScreen(
                     )
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = if (viewOnceOnly) "Belum ada media Sekali Lihat" else "Belum ada media tersimpan",
+                        text = "Belum ada media Sekali Lihat",
                         color = c.textSecondary,
                         fontSize = 14.5.sp,
                         fontWeight = FontWeight.Medium

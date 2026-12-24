@@ -12,7 +12,7 @@ android {
         applicationId = "com.app.nyx"
         minSdk = 26
         targetSdk = 35
-        versionCode = 48
+        versionCode = 49
         versionName = "1.0.0"
 
         vectorDrawables {
@@ -95,7 +95,6 @@ dependencies {
     implementation("com.github.cosmictaserdev-creator.Jetpack_SF_Symbols:sfsymbols-android:1.1.1") {
         isTransitive = false
     }
-    implementation("dev.chrisbanes.haze:haze:1.7.2")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-video:2.7.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
