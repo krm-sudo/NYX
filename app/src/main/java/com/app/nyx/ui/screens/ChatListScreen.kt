@@ -127,6 +127,7 @@ fun ChatListScreen(
     onToggleShield: (Boolean) -> Unit,
     onOpenChat: (WaChatSummary) -> Unit,
     onOpenStatus: (WaStatusGroup) -> Unit,
+    onOpenHdStatus: () -> Unit = {},
     onOpenPairing: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSearch: () -> Unit,
@@ -380,8 +381,8 @@ fun ChatListScreen(
             }
         }
 
-        // 2. WHATSAPP STATUS STRIP (Nyx Mode, shown cleanly when statuses exist)
-        if (!showArchivedView && statuses.isNotEmpty()) {
+        // 2. WHATSAPP STATUS STRIP (Nyx Mode + Status HD entry circle at far-left)
+        if (!showArchivedView && (status.loggedIn || statuses.isNotEmpty())) {
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -389,6 +390,41 @@ fun ChatListScreen(
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                item(key = "nyx_hd_status_entry") {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .width(58.dp)
+                            .bouncyClickable(scaleDown = 0.94f) { onOpenHdStatus() }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .border(1.6.dp, c.accentBorder, CircleShape)
+                                .padding(3.dp)
+                                .clip(CircleShape)
+                                .background(c.surfaceElevated),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "+",
+                                color = c.accent,
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Light
+                            )
+                        }
+                        Spacer(Modifier.height(5.dp))
+                        Text(
+                            text = "Status HD",
+                            color = c.textPrimary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 items(statuses, key = { it.senderJid }) { grp ->
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,

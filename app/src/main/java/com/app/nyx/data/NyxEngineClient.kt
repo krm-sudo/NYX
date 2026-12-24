@@ -14,6 +14,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.MediaType
+import okhttp3.RequestBody
+import okio.BufferedSink
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -146,6 +149,105 @@ class NyxEngineClient(private val token: String) {
                 if (!resp.isSuccessful) {
                     val err = runCatching { JSONObject(raw).optString("error") }.getOrNull()
                     error(if (!err.isNullOrBlank()) err else "Gagal mengirim media (HTTP ${resp.code})")
+                }
+            }
+        }
+    }
+
+    suspend fun postHdStatus(
+        context: Context,
+        uri: Uri,
+        mediaType: String,
+        caption: String,
+        width: Int,
+        height: Int,
+        seconds: Int,
+        thumbBytes: ByteArray
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = context.contentResolver
+            val mime = resolver.getType(uri) ?: when (mediaType) {
+                "video" -> "video/mp4"
+                else -> "image/jpeg"
+            }
+            var fileName = if (mediaType == "video") "status_hd.mp4" else "status_hd.jpg"
+            var fileSize = -1L
+            resolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    val nIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (nIdx >= 0) {
+                        val got = c.getString(nIdx)
+                        if (!got.isNullOrBlank()) fileName = got
+                    }
+                    if (sIdx >= 0 && !c.isNull(sIdx)) {
+                        fileSize = c.getLong(sIdx)
+                    }
+                }
+            }
+            if (fileSize > 64L * 1024L * 1024L) {
+                error("Ukuran file maksimal 64 MB")
+            }
+
+            // Stream raw bytes directly without loading full video into RAM or creating temp files
+            val contentMediaType = mime.toMediaType()
+            val streamingBody = object : RequestBody() {
+                override fun contentType(): MediaType = contentMediaType
+                override fun contentLength(): Long = if (fileSize > 0L) fileSize else -1L
+                override fun writeTo(sink: BufferedSink) {
+                    val input = resolver.openInputStream(uri)
+                        ?: throw IllegalStateException("Gagal membuka file media")
+                    input.use { stream ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = stream.read(buf)
+                            if (read <= 0) break
+                            sink.write(buf, 0, read)
+                        }
+                    }
+                }
+            }
+
+            val multipartBuilder = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("mediaType", mediaType)
+                .addFormDataPart("caption", caption)
+                .addFormDataPart("mimeType", mime)
+                .addFormDataPart("width", width.coerceAtLeast(0).toString())
+                .addFormDataPart("height", height.coerceAtLeast(0).toString())
+                .addFormDataPart("seconds", seconds.coerceAtLeast(0).toString())
+                .addFormDataPart("file", fileName, streamingBody)
+
+            if (thumbBytes.isNotEmpty()) {
+                multipartBuilder.addFormDataPart(
+                    "thumb",
+                    "thumb.jpg",
+                    thumbBytes.toRequestBody("image/jpeg".toMediaType())
+                )
+            }
+
+            val uploadClient = http.newBuilder()
+                .writeTimeout(180, TimeUnit.SECONDS)
+                .readTimeout(180, TimeUnit.SECONDS)
+                .build()
+
+            val req = Request.Builder()
+                .url("$baseUrl/post-status")
+                .header("X-Nyx-Token", token)
+                .post(multipartBuilder.build())
+                .build()
+
+            uploadClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val err = runCatching { JSONObject(raw).optString("error") }.getOrNull()
+                    error(if (!err.isNullOrBlank()) err else "Gagal memposting status HD (HTTP ${resp.code})")
                 }
             }
         }

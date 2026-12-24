@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -213,6 +214,7 @@ func main() {
 	mux.HandleFunc("/typing", eng.auth(eng.handleTyping))
 	mux.HandleFunc("/statuses", eng.auth(eng.handleStatuses))
 	mux.HandleFunc("/mark-read", eng.auth(eng.handleMarkRead))
+	mux.HandleFunc("/post-status", eng.auth(eng.handlePostStatus))
 
 	addr := fmt.Sprintf("127.0.0.1:%d", *port)
 	srv := &http.Server{
@@ -1914,4 +1916,180 @@ func (e *Engine) handleStatuses(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_ = json.NewEncoder(w).Encode(out)
+}
+func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	// Keep small memory threshold (4 MB) so large HD videos spill to temp file and are guaranteed wiped on return
+	if err := r.ParseMultipartForm(4 << 20); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal membaca file status HD"})
+		return
+	}
+	defer func() {
+		if r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+		}
+	}()
+
+	mediaType := strings.TrimSpace(r.FormValue("mediaType"))
+	caption := strings.TrimSpace(r.FormValue("caption"))
+	mimeType := strings.TrimSpace(r.FormValue("mimeType"))
+	widthVal, _ := strconv.ParseUint(strings.TrimSpace(r.FormValue("width")), 10, 32)
+	heightVal, _ := strconv.ParseUint(strings.TrimSpace(r.FormValue("height")), 10, 32)
+	secondsVal, _ := strconv.ParseUint(strings.TrimSpace(r.FormValue("seconds")), 10, 32)
+
+	file, _, err := r.FormFile("file")
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "File media tidak ditemukan"})
+		return
+	}
+	defer file.Close()
+
+	// Cap at 64 MB (+1 byte sentinel to detect overflow cleanly)
+	const maxStatusBytes = 64 << 20
+	data, err := io.ReadAll(io.LimitReader(file, maxStatusBytes+1))
+	if err != nil || len(data) == 0 {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "File kosong atau gagal dibaca"})
+		return
+	}
+	if len(data) > maxStatusBytes {
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Ukuran file maksimal 64 MB"})
+		return
+	}
+
+	var thumbBytes []byte
+	if tf, _, terr := r.FormFile("thumb"); terr == nil {
+		thumbBytes, _ = io.ReadAll(io.LimitReader(tf, 512<<10))
+		_ = tf.Close()
+	}
+
+	e.mu.RLock()
+	cli := e.client
+	e.mu.RUnlock()
+	if cli == nil || !cli.IsLoggedIn() || !cli.IsConnected() {
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "WhatsApp belum terhubung"})
+		return
+	}
+
+	if mimeType == "" || mimeType == "application/octet-stream" {
+		mimeType = http.DetectContentType(data)
+	}
+	if mediaType == "" {
+		if strings.HasPrefix(mimeType, "video/") {
+			mediaType = "video"
+		} else {
+			mediaType = "image"
+		}
+	}
+
+	var uploadType whatsmeow.MediaType
+	switch mediaType {
+	case "video":
+		uploadType = whatsmeow.MediaVideo
+	case "image":
+		uploadType = whatsmeow.MediaImage
+	default:
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Status HD hanya mendukung foto atau video"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	defer cancel()
+
+	// Upload raw original bytes directly (E2EE, zero re-encoding / zero compression)
+	uploaded, err := cli.Upload(ctx, data, uploadType)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal mengunggah status HD: " + err.Error()})
+		return
+	}
+
+	urlStr := uploaded.URL
+	directPath := uploaded.DirectPath
+	fileLen := uploaded.FileLength
+	var waMsg *waE2E.Message
+
+	switch mediaType {
+	case "video":
+		if mimeType == "" || mimeType == "application/octet-stream" {
+			mimeType = "video/mp4"
+		}
+		m := &waE2E.VideoMessage{
+			URL:           &urlStr,
+			DirectPath:    &directPath,
+			MediaKey:      uploaded.MediaKey,
+			Mimetype:      &mimeType,
+			FileEncSHA256: uploaded.FileEncSHA256,
+			FileSHA256:    uploaded.FileSHA256,
+			FileLength:    &fileLen,
+		}
+		if caption != "" {
+			m.Caption = &caption
+		}
+		if len(thumbBytes) > 0 {
+			m.JPEGThumbnail = thumbBytes
+		}
+		if widthVal > 0 {
+			w32 := uint32(widthVal)
+			m.Width = &w32
+		}
+		if heightVal > 0 {
+			h32 := uint32(heightVal)
+			m.Height = &h32
+		}
+		if secondsVal > 0 {
+			s32 := uint32(secondsVal)
+			m.Seconds = &s32
+		}
+		waMsg = &waE2E.Message{VideoMessage: m}
+	default:
+		if mimeType == "" || mimeType == "application/octet-stream" {
+			mimeType = "image/jpeg"
+		}
+		m := &waE2E.ImageMessage{
+			URL:           &urlStr,
+			DirectPath:    &directPath,
+			MediaKey:      uploaded.MediaKey,
+			Mimetype:      &mimeType,
+			FileEncSHA256: uploaded.FileEncSHA256,
+			FileSHA256:    uploaded.FileSHA256,
+			FileLength:    &fileLen,
+		}
+		if caption != "" {
+			m.Caption = &caption
+		}
+		if len(thumbBytes) > 0 {
+			m.JPEGThumbnail = thumbBytes
+		}
+		if widthVal > 0 {
+			w32 := uint32(widthVal)
+			m.Width = &w32
+		}
+		if heightVal > 0 {
+			h32 := uint32(heightVal)
+			m.Height = &h32
+		}
+		waMsg = &waE2E.Message{ImageMessage: m}
+	}
+
+	// Send to StatusBroadcastJID — whatsmeow automatically honors WhatsApp Status Privacy (GetStatusPrivacy)
+	resp, err := cli.SendMessage(ctx, types.StatusBroadcastJID, waMsg)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal memposting status HD: " + err.Error()})
+		return
+	}
+
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok": true,
+		"id": resp.ID,
+	})
 }

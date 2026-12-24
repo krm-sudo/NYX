@@ -76,6 +76,7 @@ import com.app.nyx.ui.components.NyxLiquidDock
 import com.app.nyx.ui.screens.ChatDetailScreen
 import com.app.nyx.ui.screens.ChatListScreen
 import com.app.nyx.ui.screens.DeletedRadarScreen
+import com.app.nyx.ui.screens.HdStatusScreen
 import com.app.nyx.ui.screens.MediaPreviewOverlay
 import com.app.nyx.ui.screens.NyxLockOverlay
 import com.app.nyx.ui.screens.PairingSheet
@@ -206,6 +207,7 @@ private fun NyxRoot(
     var showSearch by remember { mutableStateOf(false) }
     var downloadedVoIds by remember { mutableStateOf(prefs.getDownloadedViewOnceIds()) }
     var showPairing by remember { mutableStateOf(false) }
+    var showHdStatus by remember { mutableStateOf(false) }
 
     var initialLoaded by remember { mutableStateOf(false) }
     var engineStatus by remember { mutableStateOf(EngineStatus()) }
@@ -392,11 +394,12 @@ private fun NyxRoot(
         }
     }
 
-    BackHandler(enabled = activeStatusGroup != null || previewMedia != null || showSearch || activeChat != null) {
+    BackHandler(enabled = activeStatusGroup != null || previewMedia != null || showSearch || showHdStatus || activeChat != null) {
         when {
             activeStatusGroup != null -> activeStatusGroup = null
             previewMedia != null -> previewMedia = null
             showSearch -> showSearch = false
+            showHdStatus -> showHdStatus = false
             activeChat != null -> activeChat = null
         }
     }
@@ -408,7 +411,7 @@ private fun NyxRoot(
             drawContent()
         }
 
-        val overlayActive = activeChat != null || activeStatusGroup != null || showSearch || showPairing
+        val overlayActive = activeChat != null || activeStatusGroup != null || showSearch || showPairing || showHdStatus
         val bgParallaxScale by animateFloatAsState(
             targetValue = if (overlayActive) 0.94f else 1f,
             animationSpec = AppleMotion.PagePush,
@@ -436,6 +439,7 @@ private fun NyxRoot(
             showSearch,
             previewMedia != null,
             showPairing,
+            showHdStatus,
             isLocked
         ) {
             if (!showSearch) {
@@ -486,6 +490,7 @@ private fun NyxRoot(
                         },
                         onOpenChat = { activeChat = it },
                         onOpenStatus = { statusStartAtEnd = false; activeStatusGroup = it },
+                        onOpenHdStatus = { showHdStatus = true },
                         onOpenPairing = {
                             if (!shieldEnabled) {
                                 shieldEnabled = true
@@ -640,7 +645,7 @@ private fun NyxRoot(
 
             // Floating 120fps Liquid Glass Dock + Search Orb (slow Apple liquid glide)
             AnimatedVisibility(
-                visible = activeChat == null && activeStatusGroup == null && !showSearch && previewMedia == null && !showPairing,
+                visible = activeChat == null && activeStatusGroup == null && !showSearch && !showHdStatus && previewMedia == null && !showPairing,
                 enter = slideInVertically(
                     animationSpec = AppleMotion.sheetOpen(),
                     initialOffsetY = { it / 2 }
@@ -752,6 +757,23 @@ private fun NyxRoot(
                     onSearchWa = { q -> if (engineStatus.engineReachable) client.searchMessages(q) else NyxVaultFallback.searchMessages(context, q) },
                     onSearchVault = { q -> localStore.searchNotifications(q) },
                     onClose = { showSearch = false }
+                )
+            }
+
+            // Isolated HD Status Uploader (Zero compression, auto-cleans temp files)
+            AnimatedVisibility(
+                visible = showHdStatus,
+                enter = slideInHorizontally(animationSpec = AppleMotion.pagePush(), initialOffsetX = { it }) + fadeIn(tween(380)),
+                exit = slideOutHorizontally(animationSpec = AppleMotion.pagePush(), targetOffsetX = { it }) + fadeOut(tween(320))
+            ) {
+                HdStatusScreen(
+                    status = engineStatus,
+                    client = client,
+                    onBack = { showHdStatus = false },
+                    onPosted = {
+                        showHdStatus = false
+                        scope.launch { refreshAll(forceFull = true) }
+                    }
                 )
             }
 
