@@ -53,30 +53,11 @@ type Engine struct {
 	pairingCode string
 	lastError    string
 	statusMu     sync.Mutex
-	statusPnOnly atomic.Bool
 	updateSeq    atomic.Int64
 	updateMu     sync.Mutex
 	updateCh     chan struct{}
 }
 
-type statusAwareContactStore struct {
-	store.ContactStore
-	pnOnly *atomic.Bool
-}
-
-func (s *statusAwareContactStore) GetAllContacts(ctx context.Context) (map[types.JID]types.ContactInfo, error) {
-	all, err := s.ContactStore.GetAllContacts(ctx)
-	if err != nil || s.pnOnly == nil || !s.pnOnly.Load() {
-		return all, err
-	}
-	out := make(map[types.JID]types.ContactInfo, len(all))
-	for jid, info := range all {
-		if jid.Server == types.DefaultUserServer {
-			out[jid] = info
-		}
-	}
-	return out, nil
-}
 
 type MsgRow struct {
 	ID          string `json:"id"`
@@ -373,12 +354,6 @@ func (e *Engine) initWhatsApp() error {
 	deviceStore, err := container.GetFirstDevice(ctx)
 	if err != nil {
 		return err
-	}
-	if deviceStore.Contacts != nil {
-		deviceStore.Contacts = &statusAwareContactStore{
-			ContactStore: deviceStore.Contacts,
-			pnOnly:       &e.statusPnOnly,
-		}
 	}
 	// Use ANDROID ClientPayload when already paired; WEB when unpaired for 8-digit PairPhone
 	setClientPlatform(deviceStore.ID != nil)
@@ -2119,11 +2094,9 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 		waMsg = &waE2E.Message{ImageMessage: m}
 	}
 
-	// Send to StatusBroadcastJID with PN-only contacts guard to prevent whatsmeow#1293 (mixed PN/LID 400 error)
+	// Send to StatusBroadcastJID (whatsmeow patched for LID-only status broadcast routing + privacy)
 	e.statusMu.Lock()
-	e.statusPnOnly.Store(true)
 	resp, err := cli.SendMessage(ctx, types.StatusBroadcastJID, waMsg)
-	e.statusPnOnly.Store(false)
 	e.statusMu.Unlock()
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
