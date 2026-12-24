@@ -774,7 +774,7 @@ fun ChatListScreen(
                         } else {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Text(
-                                    text = "Hapus semua riwayat pesan & media "${target.chatName}" dari Nyx? Chat asli di WhatsApp tetap aman.",
+                                    text = "Hapus semua riwayat pesan & media \"${target.chatName}\" dari Nyx? Chat asli di WhatsApp tetap aman.",
                                     fontSize = 13.5.sp,
                                     lineHeight = 19.sp,
                                     color = palette.textSecondary
