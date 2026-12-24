@@ -2119,15 +2119,57 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 		waMsg = &waE2E.Message{ImageMessage: m}
 	}
 
-	// Send to StatusBroadcastJID (whatsmeow patched for LID-only status broadcast routing + privacy)
-	e.setStatusProgress("Memposting ke Status WhatsApp...", 82)
+	// Stamp MediaKeyTimestamp for full playback compatibility on recipient devices
+	mediaTS := time.Now().Unix()
+	if waMsg.VideoMessage != nil {
+		waMsg.VideoMessage.MediaKeyTimestamp = &mediaTS
+	} else if waMsg.ImageMessage != nil {
+		waMsg.ImageMessage.MediaKeyTimestamp = &mediaTS
+	}
+
+	// Temporarily switch ClientPayload to WEB for status@broadcast (ANDROID spoof causes 400),
+	// then immediately restore ANDROID on return so View-Once (RVO) stays intact.
 	e.statusMu.Lock()
+	defer e.statusMu.Unlock()
+
+	e.setStatusProgress("Menghubungkan jalur Status...", 76)
+	setClientPlatform(false)
+	cli.Disconnect()
+	defer func() {
+		setClientPlatform(true)
+		cli.Disconnect()
+		go func() {
+			_ = cli.Connect()
+		}()
+	}()
+
+	if cerr := cli.Connect(); cerr != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal beralih ke jalur Status: " + cerr.Error()})
+		return
+	}
+	connDeadline := time.Now().Add(12 * time.Second)
+	for !cli.IsConnected() || !cli.IsLoggedIn() {
+		if ctx.Err() != nil {
+			w.WriteHeader(http.StatusRequestTimeout)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Unggahan dibatalkan"})
+			return
+		}
+		if time.Now().After(connDeadline) {
+			w.WriteHeader(http.StatusGatewayTimeout)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Timeout menghubungkan jalur Status"})
+			return
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	time.Sleep(400 * time.Millisecond)
+
+	e.setStatusProgress("Memposting ke Status WhatsApp...", 84)
 	resp, err := cli.SendMessage(ctx, types.StatusBroadcastJID, waMsg)
-	e.statusMu.Unlock()
 	if err != nil {
 		diag := ""
 		if sp, sperr := cli.GetStatusPrivacy(ctx); sperr == nil && len(sp) > 0 {
-			diag = fmt.Sprintf(" [priv=%s, list=%d]", sp[0].Type, len(sp[0].List))
+			diag = fmt.Sprintf(" [priv=%s, list=%d, plat=WEB]", sp[0].Type, len(sp[0].List))
 		}
 		w.WriteHeader(http.StatusInternalServerError)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal memposting status HD: " + err.Error() + diag})
