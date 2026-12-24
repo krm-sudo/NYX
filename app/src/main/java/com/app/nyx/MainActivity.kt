@@ -58,6 +58,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.app.nyx.data.EngineStatus
 import com.app.nyx.data.NyxAutoVault
+import com.app.nyx.data.NyxContactResolver
 import com.app.nyx.data.NyxEngineClient
 import com.app.nyx.data.NyxLocalStore
 import com.app.nyx.data.NyxLockMode
@@ -124,18 +125,25 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun requestNotificationPermissionIfNeeded() {
+        val needed = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(
                     this,
                     Manifest.permission.POST_NOTIFICATIONS
                 ) != PackageManager.PERMISSION_GRANTED
             ) {
-                ActivityCompat.requestPermissions(
-                    this,
-                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                    1001
-                )
+                needed.add(Manifest.permission.POST_NOTIFICATIONS)
             }
+        }
+        if (ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.READ_CONTACTS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.READ_CONTACTS)
+        }
+        if (needed.isNotEmpty()) {
+            ActivityCompat.requestPermissions(this, needed.toTypedArray(), 1001)
         }
     }
 
@@ -233,20 +241,20 @@ private fun NyxRoot(
             if (status != engineStatus) engineStatus = status
             val open = activeChat
             if (open != null) {
-                val freshMsgs = client.getMessages(open.chatJid)
+                val freshMsgs = NyxContactResolver.resolveMessages(client.getMessages(open.chatJid))
                 if (freshMsgs != activeChatMessages) activeChatMessages = freshMsgs
                 if (fullSync) {
-                    val freshChats = client.getChats()
+                    val freshChats = NyxContactResolver.resolveChats(client.getChats())
                     if (freshChats != chats) chats = freshChats
                     freshChats.firstOrNull { it.chatJid == open.chatJid }?.let { fresh ->
                         if (fresh != open) activeChat = fresh
                     }
                 }
             } else {
-                val freshChats = client.getChats()
+                val freshChats = NyxContactResolver.resolveChats(client.getChats())
                 if (freshChats != chats) chats = freshChats
                 if (fullSync || selectedTab == NyxTab.CHATS || activeStatusGroup != null) {
-                    val freshStatuses = groupStatuses(client.getStatuses(), freshChats)
+                    val freshStatuses = NyxContactResolver.resolveStatusGroups(groupStatuses(client.getStatuses(), freshChats))
                     if (freshStatuses != statusGroups) {
                         statusGroups = freshStatuses
                         activeStatusGroup?.let { openGroup ->
@@ -257,11 +265,11 @@ private fun NyxRoot(
                     }
                 }
                 if (fullSync || selectedTab == NyxTab.DELETED) {
-                    val freshDel = client.getDeletedMessages()
+                    val freshDel = NyxContactResolver.resolveMessages(client.getDeletedMessages())
                     if (freshDel != deletedMessages) deletedMessages = freshDel
                 }
                 if (fullSync || selectedTab == NyxTab.VIEW_ONCE) {
-                    val freshMedia = client.getViewOnceMedia()
+                    val freshMedia = NyxContactResolver.resolveMessages(client.getViewOnceMedia())
                     if (freshMedia != mediaMessages) mediaMessages = freshMedia
                 }
             }
@@ -279,18 +287,18 @@ private fun NyxRoot(
                 viewOnceCount = vo
             )
             if (nextStatus != engineStatus) engineStatus = nextStatus
-            val freshChats = NyxVaultFallback.readChats(context)
+            val freshChats = NyxContactResolver.resolveChats(NyxVaultFallback.readChats(context))
             if (freshChats != chats) chats = freshChats
             if (fullSync) {
-                val freshStatuses = groupStatuses(NyxVaultFallback.readStatuses(context), freshChats)
+                val freshStatuses = NyxContactResolver.resolveStatusGroups(groupStatuses(NyxVaultFallback.readStatuses(context), freshChats))
                 if (freshStatuses != statusGroups) statusGroups = freshStatuses
-                val freshDel = NyxVaultFallback.readDeleted(context)
+                val freshDel = NyxContactResolver.resolveMessages(NyxVaultFallback.readDeleted(context))
                 if (freshDel != deletedMessages) deletedMessages = freshDel
-                val freshMedia = NyxVaultFallback.readViewOnce(context)
+                val freshMedia = NyxContactResolver.resolveMessages(NyxVaultFallback.readViewOnce(context))
                 if (freshMedia != mediaMessages) mediaMessages = freshMedia
             }
             activeChat?.let { open ->
-                val freshMsgs = NyxVaultFallback.readMessages(context, open.chatJid)
+                val freshMsgs = NyxContactResolver.resolveMessages(NyxVaultFallback.readMessages(context, open.chatJid))
                 if (freshMsgs != activeChatMessages) activeChatMessages = freshMsgs
             }
         }
@@ -300,6 +308,7 @@ private fun NyxRoot(
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             var tick = 0
+            NyxContactResolver.syncFromDevice(context)
             if (NyxAutoVault.autoRestoreIfNeeded(context)) {
                 if (prefs.shieldEnabled) {
                     onSetEngineRunning(false)
@@ -353,9 +362,9 @@ private fun NyxRoot(
         val open = activeChat
         if (open != null) {
             markChatReadLocal(open.chatJid, open.lastTimestamp)
-            val live = client.getMessages(open.chatJid)
+            val live = NyxContactResolver.resolveMessages(client.getMessages(open.chatJid))
             activeChatMessages = if (live.isNotEmpty() || engineStatus.engineReachable) live
-            else NyxVaultFallback.readMessages(context, open.chatJid)
+            else NyxContactResolver.resolveMessages(NyxVaultFallback.readMessages(context, open.chatJid))
         } else {
             activeChatMessages = emptyList()
         }

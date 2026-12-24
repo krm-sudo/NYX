@@ -434,7 +434,22 @@ func unwrapMessage(m *waE2E.Message) (*waE2E.Message, bool) {
 	return cur, isViewOnce
 }
 
+func (e *Engine) resolveToPhoneJID(jid types.JID) types.JID {
+	if jid.Server == types.HiddenUserServer {
+		e.mu.RLock()
+		cli := e.client
+		e.mu.RUnlock()
+		if cli != nil && cli.Store != nil && cli.Store.LIDs != nil {
+			if pn, err := cli.Store.LIDs.GetPNForLID(context.Background(), jid); err == nil && !pn.IsEmpty() && pn.User != "" {
+				return pn.ToNonAD()
+			}
+		}
+	}
+	return jid.ToNonAD()
+}
+
 func (e *Engine) resolveChatName(chat types.JID, sender types.JID, pushName string, isFromMe bool) string {
+	chat = e.resolveToPhoneJID(chat)
 	if chat.Server == types.GroupServer {
 		e.mu.RLock()
 		cli := e.client
@@ -624,17 +639,35 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 	}
 
 	msgID := info.ID
-	chatJID := info.Chat.ToNonAD().String()
-	senderJID := info.Sender.ToNonAD().String()
+	resolvedChat := info.Chat.ToNonAD()
+	if resolvedChat.Server == types.HiddenUserServer {
+		if info.IsFromMe && info.RecipientAlt.Server == types.DefaultUserServer && info.RecipientAlt.User != "" {
+			resolvedChat = info.RecipientAlt.ToNonAD()
+		} else if !info.IsFromMe && info.SenderAlt.Server == types.DefaultUserServer && info.SenderAlt.User != "" {
+			resolvedChat = info.SenderAlt.ToNonAD()
+		} else {
+			resolvedChat = e.resolveToPhoneJID(resolvedChat)
+		}
+	}
+	resolvedSender := info.Sender.ToNonAD()
+	if resolvedSender.Server == types.HiddenUserServer {
+		if info.SenderAlt.Server == types.DefaultUserServer && info.SenderAlt.User != "" {
+			resolvedSender = info.SenderAlt.ToNonAD()
+		} else {
+			resolvedSender = e.resolveToPhoneJID(resolvedSender)
+		}
+	}
+	chatJID := resolvedChat.String()
+	senderJID := resolvedSender.String()
 	senderName := strings.TrimSpace(info.PushName)
 	if senderName == "" {
 		if info.IsFromMe {
 			senderName = "Saya"
 		} else {
-			senderName = "+" + info.Sender.User
+			senderName = "+" + resolvedSender.User
 		}
 	}
-	chatName := e.resolveChatName(info.Chat.ToNonAD(), info.Sender.ToNonAD(), info.PushName, info.IsFromMe)
+	chatName := e.resolveChatName(resolvedChat, resolvedSender, info.PushName, info.IsFromMe)
 	tsMs := info.Timestamp.UnixMilli()
 	if tsMs == 0 {
 		tsMs = time.Now().UnixMilli()
@@ -1055,6 +1088,16 @@ func (e *Engine) handleChats(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var c ChatSummary
 		if err := rows.Scan(&c.ChatJID, &c.ChatName, &c.LastText, &c.LastMediaType, &c.LastTimestamp, &c.TotalCount, &c.DeletedCount, &c.ViewOnceCount, &c.UnreadCount); err == nil {
+			if strings.HasSuffix(c.ChatJID, "@lid") {
+				if parsed, perr := types.ParseJID(c.ChatJID); perr == nil {
+					pn := e.resolveToPhoneJID(parsed)
+					if pn.Server == types.DefaultUserServer && pn.User != "" {
+						if c.ChatName == "" || strings.HasPrefix(c.ChatName, "+") || strings.Contains(c.ChatName, "@") {
+							c.ChatName = e.resolveChatName(pn, pn, "", true)
+						}
+					}
+				}
+			}
 			av := e.avatarFilePath(c.ChatJID)
 			if fi, err := os.Stat(av); err == nil && fi.Size() > 100 {
 				c.AvatarPath = av
