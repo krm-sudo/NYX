@@ -49,12 +49,17 @@ jobs:
             echo "Release keystore active. Official SHA-256: $SHA"
           else
             mkdir -p "$HOME/.android"
-            if [ ! -f "$HOME/.android/debug.keystore" ]; then
-              keytool -genkey -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Nyx,O=Mfkm_,C=ID"
+            KS="$HOME/.android/nyx-ci.keystore"
+            if [ ! -f "$KS" ]; then
+              keytool -genkey -v -keystore "$KS" -storepass android -alias nyxrelease -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Nyx,O=Mfkm_,C=ID"
             fi
-            SHA=$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | grep -m1 "SHA256:" | sed 's/.*SHA256:[[:space:]]*//' | tr -d ':')
+            SHA=$(keytool -list -v -keystore "$KS" -storepass android -alias nyxrelease | grep -m1 "SHA256:" | sed 's/.*SHA256:[[:space:]]*//' | tr -d ':')
+            echo "NYX_KEYSTORE_PATH=$KS" >> "$GITHUB_ENV"
+            echo "NYX_KEYSTORE_PASS=android" >> "$GITHUB_ENV"
+            echo "NYX_KEY_ALIAS=nyxrelease" >> "$GITHUB_ENV"
+            echo "NYX_KEY_PASS=android" >> "$GITHUB_ENV"
             echo "NYX_EXPECTED_SIG_SHA256=$SHA" >> "$GITHUB_ENV"
-            echo "Debug keystore fallback active. Baked SHA-256: $SHA"
+            echo "CI keystore active (exact-match signing). Baked SHA-256: $SHA"
           fi
 
       - name: Setup Gradle 8.11.1
