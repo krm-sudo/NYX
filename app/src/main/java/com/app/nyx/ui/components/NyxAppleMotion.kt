@@ -1,6 +1,5 @@
 package com.app.nyx.ui.components
 
-import android.os.Build
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.SpringSpec
@@ -29,7 +28,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,21 +36,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.nyx.data.TypingState
 import com.app.nyx.ui.theme.LocalNyxPalette
-import com.kyant.backdrop.backdrops.LayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
-import com.kyant.backdrop.shadow.Shadow
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.sin
 
 /**
  * Apple HIG / WWDC18 / WWDC23 / WWDC25 Fluid Motion & Liquid Glass Physics:
  * - Spring Presets matching SwiftUI `.smooth`, `.snappy`, `.bouncy`, and `.interactiveSpring`
  * - WWDC18 Rubber-Banding formula for soft edge resistance (pull-down archive)
- * - Real Liquid Glass `telegramLiquidGlass` backdrop refraction modifier for floating chrome
  * - Telegram / iOS 26 staggered liquid wave typing indicator (dots + incoming bubble)
  */
 object AppleMotion {
@@ -100,49 +90,6 @@ object AppleMotion {
         if (dimension <= 0f || overshoot <= 0f) return 0f
         return (1f - (1f / ((overshoot * constant / dimension) + 1f))) * dimension
     }
-}
-
-/**
- * True iOS 26 / Telegram iOS Liquid Glass surface for floating navigation bars,
- * circular back/action orbs, header capsules, and the floating composer pill.
- * Refracts live scrolling wallpaper/content underneath via Kyant0 AndroidLiquidGlass.
- */
-fun Modifier.telegramLiquidGlass(
-    backdrop: LayerBackdrop,
-    shape: Shape,
-    isDark: Boolean,
-    tintAlpha: Float = if (isDark) 0.34f else 0.72f,
-    blurRadius: Dp = 18.dp,
-    lensRadius: Dp = 10.dp,
-    lensDepth: Dp = 20.dp,
-    shadowRadius: Dp = 12.dp
-): Modifier {
-    val surfaceTint = if (isDark) {
-        Color(0xFF1C1C1E).copy(alpha = tintAlpha)
-    } else {
-        Color(0xFFFFFFFF).copy(alpha = tintAlpha)
-    }
-    return this.drawBackdrop(
-        backdrop = backdrop,
-        shape = { shape },
-        effects = {
-            vibrancy()
-            if (Build.VERSION.SDK_INT >= 33) {
-                blur(blurRadius.toPx())
-                lens(lensRadius.toPx(), lensDepth.toPx(), chromaticAberration = true)
-            } else if (Build.VERSION.SDK_INT >= 31) {
-                blur(blurRadius.toPx())
-            }
-        },
-        highlight = { ios26GlassHighlight(isDark) },
-        shadow = {
-            Shadow(
-                radius = shadowRadius,
-                color = Color.Black.copy(alpha = if (isDark) 0.26f else 0.08f)
-            )
-        },
-        onDrawSurface = { drawRect(surfaceTint) }
-    )
 }
 
 /**

@@ -563,6 +563,11 @@ fun ChatDetailScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .widthIn(max = 420.dp)
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 20.dp)
                         .clickable(enabled = false) {},
                     horizontalAlignment = if (msg.isFromMe) Alignment.End else Alignment.Start
                 ) {
@@ -652,10 +657,14 @@ fun ChatDetailScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 26.dp)
+                    .widthIn(max = 380.dp)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 16.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(c.surface)
                     .border(1.dp, c.hairlineStrong, RoundedCornerShape(16.dp))
+                    .verticalScroll(rememberScrollState())
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {

@@ -1,5 +1,6 @@
 package com.app.nyx.ui.screens
 
+import androidx.compose.foundation.layout.widthIn
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -382,10 +383,14 @@ fun SettingsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 28.dp)
+                    .widthIn(max = 380.dp)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 16.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .background(c.surface)
                     .border(1.dp, c.hairlineStrong, RoundedCornerShape(18.dp))
+                    .verticalScroll(rememberScrollState())
                     .padding(20.dp)
             ) {
                 Text(
@@ -445,10 +450,14 @@ fun SettingsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 380.dp)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 16.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .background(c.surface)
                     .border(1.dp, c.hairlineStrong, RoundedCornerShape(18.dp))
+                    .verticalScroll(rememberScrollState())
                     .padding(20.dp)
             ) {
                 Text(
@@ -605,10 +614,14 @@ private fun PinSetupModalDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
+                .widthIn(max = 380.dp)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 16.dp)
                 .clip(RoundedCornerShape(20.dp))
                 .background(c.surface)
                 .border(1.dp, c.hairlineStrong, RoundedCornerShape(20.dp))
+                .verticalScroll(rememberScrollState())
                 .padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {

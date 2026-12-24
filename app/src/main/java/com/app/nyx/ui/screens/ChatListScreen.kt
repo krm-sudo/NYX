@@ -1,5 +1,8 @@
 package com.app.nyx.ui.screens
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -380,6 +383,7 @@ fun ChatListScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -564,8 +568,10 @@ fun ChatListScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 20.dp)
+                        .widthIn(max = 420.dp)
+                        .statusBarsPadding()
                         .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 20.dp)
                         .clip(RoundedCornerShape(20.dp))
                         .background(c.surface)
                         .border(1.dp, c.hairlineStrong, RoundedCornerShape(20.dp))
