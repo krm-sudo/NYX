@@ -19,7 +19,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.app.nyx.ui.theme.NyxTheme
+import com.app.nyx.ui.theme.LocalNyxPalette
 
 /**
  * In-app Nyx brand mark: ONLY the Ghost Peek character with NO background box/squircle.
@@ -29,7 +29,7 @@ fun NyxGhostPeekIcon(
     size: Dp = 44.dp,
     modifier: Modifier = Modifier
 ) {
-    val isDark = NyxTheme.palette.isDark
+    val isDark = LocalNyxPalette.current.isDark
     NyxGhostPeekCharacter(
         size = size,
         showRimLight = isDark,

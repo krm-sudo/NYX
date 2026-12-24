@@ -467,7 +467,7 @@ private fun NyxRoot(
                             showPairing = true
                         },
                         onLogoutWa = {
-                            status = status.copy(
+                            engineStatus = engineStatus.copy(
                                 loggedIn = false,
                                 connected = false,
                                 jid = "",
