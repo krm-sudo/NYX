@@ -109,7 +109,7 @@ enum class NyxTab(val label: String) {
 
 enum class NyxThemeMode(val id: String, val label: String) {
     SYSTEM("system", "Sistem"),
-    DARK("dark", "iOS Gelap"),
+    DARK("dark", "Gelap"),
     OLED("oled", "Obsidian"),
     LIGHT("light", "Terang");
 

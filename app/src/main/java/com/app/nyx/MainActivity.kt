@@ -676,7 +676,11 @@ private fun NyxRoot(
                 PairingSheet(
                     status = engineStatus,
                     initialPhone = prefs.lastPhoneInput,
-                    onRequestPair = { phone -> client.requestPairCode(phone) },
+                    onRequestPair = { phone ->
+                        val res = client.requestPairCode(phone)
+                        if (res.ok) Result.success(res.code)
+                        else Result.failure(Exception(res.error.ifBlank { "Gagal membuat kode pairing" }))
+                    },
                     onSavePhone = { prefs.lastPhoneInput = it },
                     onDismiss = { showPairing = false }
                 )

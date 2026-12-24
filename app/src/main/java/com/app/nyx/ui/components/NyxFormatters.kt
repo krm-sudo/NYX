@@ -81,3 +81,20 @@ object NyxFormatters {
         Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
     }
 }
+
+
+fun formatChatTime(ms: Long): String = NyxFormatters.formatTimestamp(ms)
+
+fun formatDayHeader(ms: Long): String {
+    if (ms <= 0L) return ""
+    val now = Calendar.getInstance()
+    val target = Calendar.getInstance().apply { timeInMillis = ms }
+    val sameYear = now.get(Calendar.YEAR) == target.get(Calendar.YEAR)
+    val dayDiff = now.get(Calendar.DAY_OF_YEAR) - target.get(Calendar.DAY_OF_YEAR)
+    return when {
+        sameYear && dayDiff == 0 -> "Hari ini"
+        sameYear && dayDiff == 1 -> "Kemarin"
+        sameYear -> SimpleDateFormat("dd MMM", Locale("id", "ID")).format(Date(ms))
+        else -> SimpleDateFormat("dd MMM yyyy", Locale("id", "ID")).format(Date(ms))
+    }
+}

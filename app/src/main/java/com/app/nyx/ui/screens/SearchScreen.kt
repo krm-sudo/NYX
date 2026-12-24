@@ -231,7 +231,7 @@ fun SearchScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = notif.sender,
+                                text = notif.title.ifBlank { notif.appLabel },
                                 color = c.textPrimary,
                                 fontSize = 14.5.sp,
                                 fontWeight = FontWeight.Medium,
@@ -246,7 +246,7 @@ fun SearchScreen(
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = notif.message,
+                            text = notif.text,
                             color = c.textSecondary,
                             fontSize = 13.5.sp,
                             maxLines = 2,

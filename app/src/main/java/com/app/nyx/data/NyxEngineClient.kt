@@ -445,3 +445,56 @@ class NyxEngineClient(private val token: String) {
             }
     }
 }
+
+
+suspend fun saveStatusToGallery(
+    context: Context,
+    mediaPath: String,
+    mediaType: String
+): Result<String> = withContext(Dispatchers.IO) {
+    runCatching {
+        val src = File(mediaPath)
+        require(src.exists() && src.length() > 0L) {
+            "File media belum tersedia di cache."
+        }
+        val ext = src.extension.ifBlank {
+            when (mediaType) {
+                "video" -> "mp4"
+                "audio" -> "ogg"
+                else -> "jpg"
+            }
+        }
+        val displayName = "NYX_${System.currentTimeMillis()}.$ext"
+        val mime = when (mediaType) {
+            "video" -> "video/mp4"
+            "audio" -> "audio/ogg"
+            else -> "image/jpeg"
+        }
+        val resolver = context.contentResolver
+        val (collectionUri, relDir) = when (mediaType) {
+            "video" -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_MOVIES}/NYX"
+            "audio" -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_MUSIC}/NYX"
+            else -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_PICTURES}/NYX"
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relDir)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+        }
+        val uri = resolver.insert(collectionUri, values)
+            ?: error("Gagal membuat entry MediaStore.")
+        resolver.openOutputStream(uri)?.use { out ->
+            src.inputStream().use { input -> input.copyTo(out) }
+        } ?: error("Gagal menulis file ke Galeri.")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val done = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }
+            resolver.update(uri, done, null, null)
+        }
+        "$relDir/$displayName"
+    }
+}
