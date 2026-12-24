@@ -207,6 +207,7 @@ private fun NyxRoot(
     var downloadedVoIds by remember { mutableStateOf(prefs.getDownloadedViewOnceIds()) }
     var showPairing by remember { mutableStateOf(false) }
 
+    var initialLoaded by remember { mutableStateOf(false) }
     var engineStatus by remember { mutableStateOf(EngineStatus()) }
     var chats by remember { mutableStateOf<List<WaChatSummary>>(emptyList()) }
     var statusGroups by remember { mutableStateOf<List<WaStatusGroup>>(emptyList()) }
@@ -308,7 +309,11 @@ private fun NyxRoot(
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             var tick = 0
-            NyxContactResolver.syncFromDevice(context)
+            launch {
+                if (NyxContactResolver.syncFromDevice(context)) {
+                    refreshAll(forceFull = true)
+                }
+            }
             if (NyxAutoVault.autoRestoreIfNeeded(context)) {
                 if (prefs.shieldEnabled) {
                     onSetEngineRunning(false)
@@ -319,6 +324,7 @@ private fun NyxRoot(
             }
             while (isActive) {
                 refreshAll()
+                if (!initialLoaded) initialLoaded = true
                 if (tick % 12 == 2) {
                     NyxAutoVault.autoSyncToExternal(context)
                 }
@@ -466,6 +472,7 @@ private fun NyxRoot(
                     NyxTab.CHATS -> ChatListScreen(
                         status = engineStatus,
                         shieldEnabled = shieldEnabled,
+                        isLoading = !initialLoaded,
                         chats = chats,
                         statuses = statusGroups,
                         typingStates = typingStates,

@@ -118,6 +118,7 @@ private enum class ChatFilter(val label: String) {
 fun ChatListScreen(
     status: EngineStatus,
     shieldEnabled: Boolean,
+    isLoading: Boolean = false,
     chats: List<WaChatSummary>,
     statuses: List<WaStatusGroup>,
     typingStates: Map<String, TypingState>,
@@ -325,11 +326,18 @@ fun ChatListScreen(
                             modifier = Modifier
                                 .size(7.dp)
                                 .clip(CircleShape)
-                                .background(if (isLive) c.success else c.danger)
+                                .background(
+                                    when {
+                                        isLive -> c.success
+                                        isLoading -> c.textMuted
+                                        else -> c.danger
+                                    }
+                                )
                         )
                         Text(
                             text = when {
                                 isLive -> "Aktif"
+                                isLoading -> "Memuat"
                                 !status.loggedIn -> "Tautkan"
                                 else -> "Mati"
                             },
@@ -602,7 +610,10 @@ fun ChatListScreen(
         }
 
         // 5. FLAT BEEPER CHAT LIST (72dp rows, 76dp inset divider, ZERO circles/buletan!)
-        if (displayedChats.isEmpty()) {
+        if (displayedChats.isEmpty() && isLoading) {
+            // Suppress cold-start "Tautkan WhatsApp" flash while initial SQLite/engine load finishes
+            Box(modifier = Modifier.fillMaxSize())
+        } else if (displayedChats.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
