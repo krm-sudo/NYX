@@ -4,13 +4,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
-import android.widget.MediaController
 import android.widget.Toast
 import android.widget.VideoView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,7 +28,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -56,15 +57,20 @@ import com.app.nyx.ui.components.bouncyClickable
 import com.app.nyx.ui.components.formatChatTime
 import com.app.nyx.ui.theme.NyxMonoFontFamily
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+private const val PHOTO_STATUS_DURATION_MS = 5000L
+
 /**
- * PART 7 Clean 3-Stage Status Viewer (Nyx Mode):
- * 1. Dedicated top bar (progress bars + avatar + sender + "Foto/Video/Teks · HH:mm · Nyx Mode" + close) — NEVER overlaps media!
- * 2. Dedicated center rounded 16dp media stage (weight 1f, ContentScale.Fit) — zero cropping or UI collision!
- * 3. Dedicated bottom bar (optional caption + sleek proportional Download / Tersimpan button) — NEVER covers bottom of photo!
+ * Clean 3-Stage Status Viewer (Nyx Mode):
+ * 1. Dedicated top bar (live animated progress bars + avatar + sender + close) — never overlaps media.
+ * 2. Dedicated center rounded 16dp media stage (weight 1f, ContentScale.Fit):
+ *    - Auto-advancing 5s duration timer for Foto & Teks; synced live progress for Video.
+ *    - Tap left 35% -> previous status, tap right 65% -> next status, press & hold -> pause timer & video.
+ * 3. Dedicated bottom bar (optional caption + proportional Download / Tersimpan button).
  */
 @Composable
 fun StatusViewerOverlay(
@@ -80,9 +86,74 @@ fun StatusViewerOverlay(
     }
 
     var currentIndex by remember(group.senderJid) { mutableIntStateOf(0) }
-    val item = items[currentIndex.coerceIn(0, items.lastIndex)]
+    val safeIndex = currentIndex.coerceIn(0, items.lastIndex)
+    val item = items[safeIndex]
     var savedIds by remember(group.senderJid) { mutableStateOf(setOf<String>()) }
     val isSaved = item.id in savedIds
+
+    var currentProgress by remember(safeIndex, item.id) { mutableFloatStateOf(0f) }
+    var isPaused by remember { mutableStateOf(false) }
+    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+
+    val isVideo = item.mediaType == "video" && item.mediaPath.isNotBlank() && File(item.mediaPath).exists()
+
+    fun goNext() {
+        if (safeIndex < items.lastIndex) {
+            currentIndex = safeIndex + 1
+        } else {
+            onDismiss()
+        }
+    }
+
+    fun goPrev() {
+        if (safeIndex > 0) {
+            currentIndex = safeIndex - 1
+        } else {
+            currentProgress = 0f
+            videoViewRef?.seekTo(0)
+        }
+    }
+
+    // Pause / resume active VideoView when user holds the screen
+    LaunchedEffect(isPaused, videoViewRef) {
+        val vv = videoViewRef ?: return@LaunchedEffect
+        runCatching {
+            if (isPaused) {
+                if (vv.isPlaying) vv.pause()
+            } else {
+                if (!vv.isPlaying) vv.start()
+            }
+        }
+    }
+
+    // Live progress driver: 5s smooth timer for Foto & Teks, real playback ratio for Video
+    LaunchedEffect(safeIndex, item.id, isVideo) {
+        currentProgress = 0f
+        if (!isVideo) {
+            var elapsed = 0L
+            val tickMs = 32L
+            while (elapsed < PHOTO_STATUS_DURATION_MS) {
+                delay(tickMs)
+                if (!isPaused) {
+                    elapsed += tickMs
+                    currentProgress = (elapsed.toFloat() / PHOTO_STATUS_DURATION_MS.toFloat()).coerceIn(0f, 1f)
+                }
+            }
+            goNext()
+        } else {
+            while (true) {
+                delay(50L)
+                val vv = videoViewRef
+                if (vv != null && !isPaused) {
+                    val dur = runCatching { vv.duration }.getOrDefault(0)
+                    val pos = runCatching { vv.currentPosition }.getOrDefault(0)
+                    if (dur > 0) {
+                        currentProgress = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                    }
+                }
+            }
+        }
+    }
 
     val mediaTypeLabel = when (item.mediaType) {
         "image" -> "Foto"
@@ -103,24 +174,33 @@ fun StatusViewerOverlay(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
-            // Segmented progress bars
+            // Live segmented progress bars
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 items.forEachIndexed { idx, _ ->
+                    val fillFraction = when {
+                        idx < safeIndex -> 1f
+                        idx == safeIndex -> currentProgress.coerceIn(0f, 1f)
+                        else -> 0f
+                    }
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .height(2.5.dp)
                             .clip(RoundedCornerShape(2.dp))
-                            .background(
-                                when {
-                                    idx <= currentIndex -> Color(0xFFEDEDED)
-                                    else -> Color(0x33EDEDED)
-                                }
+                            .background(Color(0x33EDEDED))
+                    ) {
+                        if (fillFraction > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(fillFraction)
+                                    .background(Color(0xFFEDEDED))
                             )
-                    )
+                        }
+                    }
                 }
             }
 
@@ -176,7 +256,11 @@ fun StatusViewerOverlay(
                                 .background(Color(0xFF9D7BFF))
                         )
                         Text(
-                            text = "$mediaTypeLabel · ${formatChatTime(item.timestamp)} · Nyx Mode",
+                            text = if (isPaused) {
+                                "$mediaTypeLabel · Dijeda · Nyx Mode"
+                            } else {
+                                "$mediaTypeLabel · ${formatChatTime(item.timestamp)} · Nyx Mode"
+                            },
                             color = Color(0xFFA1A1A6),
                             fontFamily = NyxMonoFontFamily,
                             fontSize = 11.5.sp,
@@ -205,7 +289,7 @@ fun StatusViewerOverlay(
             }
         }
 
-        // 2. DEDICATED CENTER STAGE (Media never collides with top or bottom chrome)
+        // 2. DEDICATED CENTER STAGE (Media + Tap Left/Right + Hold to Pause)
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -213,11 +297,31 @@ fun StatusViewerOverlay(
                 .padding(horizontal = 10.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color(0xFF111113))
-                .border(1.dp, Color(0x14EDEDED), RoundedCornerShape(16.dp)),
+                .border(1.dp, Color(0x14EDEDED), RoundedCornerShape(16.dp))
+                .pointerInput(safeIndex, items.size) {
+                    detectTapGestures(
+                        onPress = {
+                            isPaused = true
+                            try {
+                                tryAwaitRelease()
+                            } finally {
+                                isPaused = false
+                            }
+                        },
+                        onTap = { offset ->
+                            if (offset.x < size.width * 0.35f) {
+                                goPrev()
+                            } else {
+                                goNext()
+                            }
+                        }
+                    )
+                },
             contentAlignment = Alignment.Center
         ) {
             when {
                 item.mediaType == "image" && item.mediaPath.isNotBlank() && File(item.mediaPath).exists() -> {
+                    videoViewRef = null
                     AsyncImage(
                         model = File(item.mediaPath),
                         contentDescription = "Status Foto",
@@ -225,28 +329,40 @@ fun StatusViewerOverlay(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-                item.mediaType == "video" && item.mediaPath.isNotBlank() && File(item.mediaPath).exists() -> {
+                isVideo -> {
                     AndroidView(
                         factory = { ctx ->
                             VideoView(ctx).apply {
+                                videoViewRef = this
                                 setVideoURI(Uri.fromFile(File(item.mediaPath)))
-                                val mc = MediaController(ctx)
-                                mc.setAnchorView(this)
-                                setMediaController(mc)
                                 setOnPreparedListener { mp ->
-                                    mp.isLooping = true
-                                    start()
+                                    mp.isLooping = false
+                                    if (!isPaused) start()
+                                }
+                                setOnCompletionListener {
+                                    currentProgress = 1f
+                                    goNext()
                                 }
                             }
                         },
                         update = { vv ->
-                            vv.setVideoURI(Uri.fromFile(File(item.mediaPath)))
-                            vv.start()
+                            videoViewRef = vv
+                            val targetTag = item.mediaPath
+                            if (vv.tag != targetTag) {
+                                vv.tag = targetTag
+                                vv.setVideoURI(Uri.fromFile(File(item.mediaPath)))
+                                vv.setOnCompletionListener {
+                                    currentProgress = 1f
+                                    goNext()
+                                }
+                                if (!isPaused) vv.start()
+                            }
                         },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
                 else -> {
+                    videoViewRef = null
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -263,35 +379,6 @@ fun StatusViewerOverlay(
                             fontWeight = FontWeight.Medium
                         )
                     }
-                }
-            }
-
-            // Tap left / right zones to navigate multiple statuses (non-video or side edges)
-            if (items.size > 1) {
-                Row(modifier = Modifier.fillMaxSize()) {
-                    Box(
-                        modifier = Modifier
-                            .weight(0.32f)
-                            .fillMaxHeight()
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) {
-                                if (currentIndex > 0) currentIndex-- else onDismiss()
-                            }
-                    )
-                    Spacer(Modifier.weight(0.36f))
-                    Box(
-                        modifier = Modifier
-                            .weight(0.32f)
-                            .fillMaxHeight()
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) {
-                                if (currentIndex < items.lastIndex) currentIndex++ else onDismiss()
-                            }
-                    )
                 }
             }
         }
@@ -322,7 +409,7 @@ fun StatusViewerOverlay(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "${currentIndex + 1} / ${items.size}",
+                    text = "${safeIndex + 1} / ${items.size}",
                     color = Color(0xFF85858B),
                     fontFamily = NyxMonoFontFamily,
                     fontSize = 12.sp

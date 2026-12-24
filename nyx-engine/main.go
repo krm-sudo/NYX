@@ -40,8 +40,10 @@ type Engine struct {
 	avatarDir     string
 	avatarMu      sync.Mutex
 	avatarChecked map[string]time.Time
-	typingMu      sync.RWMutex
-	typingMap     map[string]TypingInfo
+	typingMu           sync.RWMutex
+	typingMap          map[string]TypingInfo
+	presenceMu         sync.Mutex
+	presenceSubscribed map[string]time.Time
 	token       string
 	db          *sql.DB
 	container   *sqlstore.Container
@@ -178,7 +180,8 @@ func main() {
 		avatarDir:     avatarDir,
 		token:         *token,
 		avatarChecked: make(map[string]time.Time),
-		typingMap:     make(map[string]TypingInfo),
+		typingMap:          make(map[string]TypingInfo),
+		presenceSubscribed: make(map[string]time.Time),
 	}
 
 	if err := eng.initVaultDB(); err != nil {
@@ -201,6 +204,7 @@ func main() {
 	mux.HandleFunc("/search", eng.auth(eng.handleSearch))
 	mux.HandleFunc("/clear", eng.auth(eng.handleClear))
 	mux.HandleFunc("/send", eng.auth(eng.handleSend))
+	mux.HandleFunc("/send-media", eng.auth(eng.handleSendMedia))
 	mux.HandleFunc("/typing", eng.auth(eng.handleTyping))
 	mux.HandleFunc("/statuses", eng.auth(eng.handleStatuses))
 
@@ -444,7 +448,9 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 		return
 	}
 	if !info.IsFromMe {
-		e.clearTyping(info.Chat.ToNonAD().String())
+		chatStr := info.Chat.ToNonAD().String()
+		e.clearTyping(chatStr)
+		go e.subscribePresenceAsync(chatStr)
 	}
 
 	rawMsg, isViewOnce := unwrapMessage(evt.Message)
@@ -850,7 +856,10 @@ func scanMsgRows(rows *sql.Rows) []MsgRow {
 }
 
 func (e *Engine) handleMessages(w http.ResponseWriter, r *http.Request) {
-	chatJID := r.URL.Query().Get("chatJid")
+	chatJID := strings.TrimSpace(r.URL.Query().Get("chatJid"))
+	if chatJID != "" {
+		go e.subscribePresenceAsync(chatJID)
+	}
 	rows, err := e.db.Query(`
 		SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp
 		FROM messages
@@ -1073,9 +1082,71 @@ func (e *Engine) ensureAvatarAsync(chatJID string) {
 }
 
 
+var safeSendFileRe = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
+
+func (e *Engine) resolveTwinJID(cli *whatsmeow.Client, jid types.JID) string {
+	if cli == nil || cli.Store == nil || cli.Store.LIDs == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if jid.Server == types.HiddenUserServer {
+		if pn, err := cli.Store.LIDs.GetPNForLID(ctx, jid); err == nil && !pn.IsEmpty() {
+			return pn.ToNonAD().String()
+		}
+	} else if jid.Server == types.DefaultUserServer {
+		if lid, err := cli.Store.LIDs.GetLIDForPN(ctx, jid); err == nil && !lid.IsEmpty() {
+			return lid.ToNonAD().String()
+		}
+	}
+	return ""
+}
+
+func (e *Engine) subscribePresenceAsync(chatJID string) {
+	if chatJID == "" || strings.HasSuffix(chatJID, "@g.us") || strings.HasSuffix(chatJID, "@broadcast") {
+		return
+	}
+	e.presenceMu.Lock()
+	if last, ok := e.presenceSubscribed[chatJID]; ok && time.Since(last) < 2*time.Minute {
+		e.presenceMu.Unlock()
+		return
+	}
+	e.presenceSubscribed[chatJID] = time.Now()
+	e.presenceMu.Unlock()
+
+	e.mu.RLock()
+	cli := e.client
+	e.mu.RUnlock()
+	if cli == nil || !cli.IsLoggedIn() || !cli.IsConnected() {
+		return
+	}
+	jid, err := types.ParseJID(chatJID)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	_ = cli.SubscribePresence(ctx, jid.ToNonAD())
+	if twinStr := e.resolveTwinJID(cli, jid.ToNonAD()); twinStr != "" {
+		if twinJID, err := types.ParseJID(twinStr); err == nil {
+			_ = cli.SubscribePresence(ctx, twinJID.ToNonAD())
+		}
+	}
+}
+
 func (e *Engine) clearTyping(chatJID string) {
+	e.mu.RLock()
+	cli := e.client
+	e.mu.RUnlock()
+	twin := ""
+	if jid, err := types.ParseJID(chatJID); err == nil {
+		twin = e.resolveTwinJID(cli, jid.ToNonAD())
+	}
 	e.typingMu.Lock()
 	delete(e.typingMap, chatJID)
+	if twin != "" {
+		delete(e.typingMap, twin)
+	}
 	e.typingMu.Unlock()
 }
 
@@ -1083,7 +1154,8 @@ func (e *Engine) handleChatPresence(evt *events.ChatPresence) {
 	if evt == nil || evt.IsFromMe {
 		return
 	}
-	chatJID := evt.Chat.ToNonAD().String()
+	chatNonAD := evt.Chat.ToNonAD()
+	chatJID := chatNonAD.String()
 	if evt.State == types.ChatPresencePaused {
 		e.clearTyping(chatJID)
 		return
@@ -1117,15 +1189,230 @@ func (e *Engine) handleChatPresence(evt *events.ChatPresence) {
 		media = "audio"
 	}
 
+	nowMs := time.Now().UnixMilli()
+	twin := e.resolveTwinJID(cli, chatNonAD)
 	e.typingMu.Lock()
 	e.typingMap[chatJID] = TypingInfo{
 		ChatJID:    chatJID,
 		SenderJID:  senderJID.String(),
 		SenderName: senderName,
 		Media:      media,
-		UpdatedAt:  time.Now().UnixMilli(),
+		UpdatedAt:  nowMs,
+	}
+	if twin != "" && twin != chatJID {
+		e.typingMap[twin] = TypingInfo{
+			ChatJID:    twin,
+			SenderJID:  senderJID.String(),
+			SenderName: senderName,
+			Media:      media,
+			UpdatedAt:  nowMs,
+		}
 	}
 	e.typingMu.Unlock()
+}
+
+func (e *Engine) handleSendMedia(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if err := r.ParseMultipartForm(64 << 20); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal membaca file lampiran"})
+		return
+	}
+	chatJIDStr := strings.TrimSpace(r.FormValue("chatJid"))
+	mediaType := strings.TrimSpace(r.FormValue("mediaType"))
+	caption := strings.TrimSpace(r.FormValue("caption"))
+	fileName := strings.TrimSpace(r.FormValue("fileName"))
+	mimeType := strings.TrimSpace(r.FormValue("mimeType"))
+
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "File tidak ditemukan"})
+		return
+	}
+	defer file.Close()
+	if fileName == "" && header != nil {
+		fileName = header.Filename
+	}
+
+	data, err := io.ReadAll(io.LimitReader(file, 64<<20))
+	if err != nil || len(data) == 0 {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "File kosong atau gagal dibaca"})
+		return
+	}
+
+	e.mu.RLock()
+	cli := e.client
+	e.mu.RUnlock()
+	if cli == nil || !cli.IsLoggedIn() || !cli.IsConnected() {
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "WhatsApp belum terhubung"})
+		return
+	}
+
+	targetJID, err := types.ParseJID(chatJIDStr)
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "JID tidak valid"})
+		return
+	}
+
+	if mimeType == "" {
+		mimeType = http.DetectContentType(data)
+	}
+	if mediaType == "" {
+		switch {
+		case strings.HasPrefix(mimeType, "image/"):
+			mediaType = "image"
+		case strings.HasPrefix(mimeType, "video/"):
+			mediaType = "video"
+		default:
+			mediaType = "document"
+		}
+	}
+
+	var uploadType whatsmeow.MediaType
+	switch mediaType {
+	case "image":
+		uploadType = whatsmeow.MediaImage
+	case "video":
+		uploadType = whatsmeow.MediaVideo
+	default:
+		mediaType = "document"
+		uploadType = whatsmeow.MediaDocument
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	uploaded, err := cli.Upload(ctx, data, uploadType)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal upload media: " + err.Error()})
+		return
+	}
+
+	urlStr := uploaded.URL
+	directPath := uploaded.DirectPath
+	fileLen := uploaded.FileLength
+	var waMsg *waE2E.Message
+
+	switch mediaType {
+	case "image":
+		if mimeType == "" || mimeType == "application/octet-stream" {
+			mimeType = "image/jpeg"
+		}
+		m := &waE2E.ImageMessage{
+			URL:           &urlStr,
+			DirectPath:    &directPath,
+			MediaKey:      uploaded.MediaKey,
+			Mimetype:      &mimeType,
+			FileEncSHA256: uploaded.FileEncSHA256,
+			FileSHA256:    uploaded.FileSHA256,
+			FileLength:    &fileLen,
+		}
+		if caption != "" {
+			m.Caption = &caption
+		}
+		waMsg = &waE2E.Message{ImageMessage: m}
+	case "video":
+		if mimeType == "" || mimeType == "application/octet-stream" {
+			mimeType = "video/mp4"
+		}
+		m := &waE2E.VideoMessage{
+			URL:           &urlStr,
+			DirectPath:    &directPath,
+			MediaKey:      uploaded.MediaKey,
+			Mimetype:      &mimeType,
+			FileEncSHA256: uploaded.FileEncSHA256,
+			FileSHA256:    uploaded.FileSHA256,
+			FileLength:    &fileLen,
+		}
+		if caption != "" {
+			m.Caption = &caption
+		}
+		waMsg = &waE2E.Message{VideoMessage: m}
+	default:
+		if fileName == "" {
+			fileName = "document"
+		}
+		m := &waE2E.DocumentMessage{
+			URL:           &urlStr,
+			DirectPath:    &directPath,
+			MediaKey:      uploaded.MediaKey,
+			Mimetype:      &mimeType,
+			Title:         &fileName,
+			FileName:      &fileName,
+			FileEncSHA256: uploaded.FileEncSHA256,
+			FileSHA256:    uploaded.FileSHA256,
+			FileLength:    &fileLen,
+		}
+		if caption != "" {
+			m.Caption = &caption
+		}
+		waMsg = &waE2E.Message{DocumentMessage: m}
+	}
+
+	resp, err := cli.SendMessage(ctx, targetJID, waMsg)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal mengirim media: " + err.Error()})
+		return
+	}
+
+	ext := filepath.Ext(fileName)
+	if ext == "" {
+		if exts, _ := mime.ExtensionsByType(mimeType); len(exts) > 0 {
+			ext = exts[0]
+		}
+	}
+	if ext == "" {
+		switch mediaType {
+		case "image":
+			ext = ".jpg"
+		case "video":
+			ext = ".mp4"
+		default:
+			ext = ".bin"
+		}
+	}
+	safeID := safeSendFileRe.ReplaceAllString(resp.ID, "_")
+	localPath := filepath.Join(e.mediaDir, safeID+ext)
+	_ = os.WriteFile(localPath, data, 0o600)
+
+	nowMs := resp.Timestamp.UnixMilli()
+	if nowMs == 0 {
+		nowMs = time.Now().UnixMilli()
+	}
+	selfJID := ""
+	if cli.Store != nil && cli.Store.ID != nil {
+		selfJID = cli.Store.ID.ToNonAD().String()
+	}
+	nonAD := targetJID.ToNonAD()
+	chatName := ""
+	_ = e.db.QueryRow(`
+		SELECT chat_name FROM messages
+		WHERE chat_jid = ? AND chat_name != '' AND chat_name NOT LIKE '+%' AND chat_name NOT LIKE '%@%'
+		ORDER BY timestamp DESC LIMIT 1
+	`, nonAD.String()).Scan(&chatName)
+	if strings.TrimSpace(chatName) == "" {
+		chatName = e.resolveChatName(nonAD, nonAD, "", true)
+	}
+	displayText := caption
+	if displayText == "" && mediaType == "document" && fileName != "" {
+		displayText = fileName
+	}
+	_, _ = e.db.Exec(`
+		INSERT OR IGNORE INTO messages
+		(id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp)
+		VALUES (?, ?, ?, ?, 'Saya', 1, ?, ?, ?, ?, 0, 0, 0, ?)
+	`, resp.ID, nonAD.String(), chatName, selfJID, displayText, mediaType, mimeType, localPath, nowMs)
+
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": resp.ID})
 }
 
 func (e *Engine) handleTyping(w http.ResponseWriter, r *http.Request) {

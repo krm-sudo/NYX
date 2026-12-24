@@ -1,5 +1,9 @@
 package com.app.nyx
 
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
+import com.app.nyx.ui.theme.LocalNyxPalette
+import androidx.compose.foundation.background
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
@@ -340,11 +344,33 @@ private fun NyxRoot(
             label = "bg_parallax_alpha"
         )
 
-        Box(modifier = Modifier.fillMaxSize()) {
-            // Main tabbed content captured into Liquid Glass backdrop (with iOS parallax depth motion)
+        val rootBg = LocalNyxPalette.current.background
+        val globalFocusManager = LocalFocusManager.current
+        val globalKeyboard = LocalSoftwareKeyboardController.current
+        LaunchedEffect(
+            selectedTab,
+            activeChat?.chatJid,
+            activeStatusGroup != null,
+            showSearch,
+            previewMedia != null,
+            showPairing,
+            isLocked
+        ) {
+            if (!showSearch) {
+                globalFocusManager.clearFocus(force = true)
+                globalKeyboard?.hide()
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(rootBg)
+        ) {
+            // Main tabbed content captured into Liquid Glass backdrop (solid canvas prevents purple windowBackground flash)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .background(rootBg)
                     .graphicsLayer {
                         scaleX = bgParallaxScale
                         scaleY = bgParallaxScale
@@ -604,6 +630,18 @@ private fun NyxRoot(
                         },
                         onSendMessage = { text ->
                             val res = client.sendMessage(chat.chatJid, text)
+                            if (res.isSuccess) {
+                                activeChatMessages = client.getMessages(chat.chatJid)
+                                val updated = client.getChats()
+                                chats = updated
+                                updated.firstOrNull { it.chatJid == chat.chatJid }?.let { fresh ->
+                                    if (activeChat?.chatJid == fresh.chatJid) activeChat = fresh
+                                }
+                            }
+                            res
+                        },
+                        onSendMedia = { uri, mediaType, caption ->
+                            val res = client.sendMedia(context, chat.chatJid, uri, mediaType, caption)
                             if (res.isSuccess) {
                                 activeChatMessages = client.getMessages(chat.chatJid)
                                 val updated = client.getChats()

@@ -1,5 +1,8 @@
 package com.app.nyx.data
 
+import okhttp3.MultipartBody
+import android.provider.OpenableColumns
+import android.net.Uri
 import android.content.ContentValues
 import android.content.Context
 import android.os.Build
@@ -85,6 +88,68 @@ class NyxEngineClient(private val token: String) {
         }
     }
 
+
+
+    suspend fun sendMedia(
+        context: Context,
+        chatJid: String,
+        uri: Uri,
+        mediaType: String,
+        caption: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = context.contentResolver
+            val mime = resolver.getType(uri) ?: when (mediaType) {
+                "image" -> "image/jpeg"
+                "video" -> "video/mp4"
+                else -> "application/octet-stream"
+            }
+            var fileName = "nyx_media"
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val got = c.getString(idx)
+                        if (!got.isNullOrBlank()) fileName = got
+                    }
+                }
+            }
+            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: error("Gagal membuka file yang dipilih")
+            require(bytes.isNotEmpty()) { "File kosong" }
+            require(bytes.size <= 60 * 1024 * 1024) { "Ukuran file maksimal 60 MB" }
+
+            val mediaBody = bytes.toRequestBody(mime.toMediaType())
+            val multipart = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("chatJid", chatJid)
+                .addFormDataPart("mediaType", mediaType)
+                .addFormDataPart("caption", caption)
+                .addFormDataPart("fileName", fileName)
+                .addFormDataPart("mimeType", mime)
+                .addFormDataPart("file", fileName, mediaBody)
+                .build()
+
+            val uploadClient = http.newBuilder()
+                .writeTimeout(90, TimeUnit.SECONDS)
+                .readTimeout(90, TimeUnit.SECONDS)
+                .build()
+
+            val req = Request.Builder()
+                .url("$baseUrl/send-media")
+                .header("X-Nyx-Token", token)
+                .post(multipart)
+                .build()
+
+            uploadClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val err = runCatching { JSONObject(raw).optString("error") }.getOrNull()
+                    error(if (!err.isNullOrBlank()) err else "Gagal mengirim media (HTTP ${resp.code})")
+                }
+            }
+        }
+    }
 
     suspend fun sendMessage(chatJid: String, text: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {

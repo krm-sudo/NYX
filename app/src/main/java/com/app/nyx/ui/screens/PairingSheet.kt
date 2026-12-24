@@ -1,5 +1,8 @@
 package com.app.nyx.ui.screens
 
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.runtime.DisposableEffect
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -92,7 +95,21 @@ fun PairingSheet(
     val c = LocalNyxPalette.current
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
+
+    fun hideIme() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+
+    LaunchedEffect(status.loggedIn) {
+        if (status.loggedIn) hideIme()
+    }
+    DisposableEffect(Unit) {
+        onDispose { hideIme() }
+    }
 
     var phone by remember { mutableStateOf(initialPhone) }
     var loading by remember { mutableStateOf(false) }
@@ -112,7 +129,7 @@ fun PairingSheet(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onDismiss
+                onClick = { hideIme(); onDismiss() }
             ),
         contentAlignment = Alignment.BottomCenter
     ) {
@@ -156,6 +173,7 @@ fun PairingSheet(
                     ConnectedSuccessContent(
                         phoneLabel = connectedPhone,
                         onFinished = {
+                            hideIme()
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onDismiss()
                         }
@@ -281,6 +299,7 @@ fun PairingSheet(
                                             errorMsg = "Masukkan nomor WhatsApp dengan kode negara (contoh: 628...)"
                                             return@bouncyClickable
                                         }
+                                        hideIme()
                                         onSavePhone(digits)
                                         loading = true
                                         errorMsg = null

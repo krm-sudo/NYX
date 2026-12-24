@@ -1,5 +1,17 @@
 package com.app.nyx.ui.screens
 
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.expandVertically
+import kotlinx.coroutines.delay
+import com.app.nyx.ui.components.TelegramTypingBubble
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.animation.core.Animatable
+import android.provider.OpenableColumns
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.runtime.DisposableEffect
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -186,7 +198,8 @@ fun ChatDetailScreen(
     onToggleArchive: () -> Unit,
     onDeleteChat: () -> Unit,
     onSaveWallpaper: (spec: String, dim: Float, applyAll: Boolean) -> Unit,
-    onSendMessage: suspend (String) -> Result<Unit>
+    onSendMessage: suspend (String) -> Result<Unit>,
+    onSendMedia: suspend (android.net.Uri, String, String) -> Result<Unit>
 ) {
     val c = LocalNyxPalette.current
     val context = LocalContext.current
@@ -199,10 +212,68 @@ fun ChatDetailScreen(
     var infoMessage by remember { mutableStateOf<WaMessage?>(null) }
     var draftText by remember { mutableStateOf("") }
     var pendingLocalMessages by remember(chat.chatJid) { mutableStateOf<List<WaMessage>>(emptyList()) }
+    var showAttachPicker by remember { mutableStateOf(false) }
+    var pendingAttachUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var pendingAttachType by remember { mutableStateOf("") }
+    var pendingAttachName by remember { mutableStateOf("") }
+    var sendingMedia by remember { mutableStateOf(false) }
+
+    fun resolveDisplayName(uri: android.net.Uri, fallback: String): String {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) {
+                    val got = c.getString(idx)
+                    if (!got.isNullOrBlank()) return got
+                }
+            }
+        }
+        return fallback
+    }
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            pendingAttachUri = uri
+            pendingAttachType = "image"
+            pendingAttachName = resolveDisplayName(uri, "Foto")
+        }
+    }
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            pendingAttachUri = uri
+            pendingAttachType = "video"
+            pendingAttachName = resolveDisplayName(uri, "Video")
+        }
+    }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            pendingAttachUri = uri
+            pendingAttachType = "document"
+            pendingAttachName = resolveDisplayName(uri, "Dokumen")
+        }
+    }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(showFullProfile, showAttachPicker, selectedMessage != null, infoMessage != null) {
+        if (showFullProfile || showAttachPicker || selectedMessage != null || infoMessage != null) {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
+    }
 
     // PART 4 FIX: System Back inside Profile returns to Chat Room, NOT Chat List!
     BackHandler(enabled = showFullProfile) {
         showFullProfile = false
+    }
+    BackHandler(enabled = selectedMessage != null && !showFullProfile) {
+        selectedMessage = null
     }
 
     // Merge real messages with any in-flight optimistic messages not yet echoed by DB
@@ -233,10 +304,23 @@ fun ChatDetailScreen(
     val listState = rememberLazyListState()
     val imeBottomPx = WindowInsets.ime.getBottom(density)
 
-    // Auto-scroll to bottom when new message arrives OR keyboard rises (PART 3 FIX)
-    LaunchedEffect(combinedMessages.size, imeBottomPx > 0) {
-        if (combinedMessages.isNotEmpty()) {
-            listState.animateScrollToItem(combinedMessages.lastIndex)
+    // Smooth auto-scroll on new messages, typing bubble, and every IME frame so last bubble is NEVER covered
+    val totalListItems = combinedMessages.size + (if (typingState != null) 1 else 0) + 1
+    LaunchedEffect(combinedMessages.size, typingState != null) {
+        if (totalListItems > 0) {
+            listState.animateScrollToItem(totalListItems - 1)
+        }
+    }
+    LaunchedEffect(selectedMessage?.id) {
+        val sel = selectedMessage ?: return@LaunchedEffect
+        if (combinedMessages.lastOrNull()?.id == sel.id && totalListItems > 0) {
+            delay(120)
+            listState.animateScrollToItem(totalListItems - 1)
+        }
+    }
+    LaunchedEffect(imeBottomPx) {
+        if (imeBottomPx > 0 && totalListItems > 0) {
+            listState.scrollToItem(totalListItems - 1)
         }
     }
 
@@ -398,27 +482,230 @@ fun ChatDetailScreen(
                         }
 
                         val isPending = msg.id.startsWith("local_")
-                        BeeperMessageBubble(
-                            msg = msg,
-                            isGroup = isGroup,
-                            isPending = isPending,
-                            onPreviewMedia = { onPreviewMedia(msg) },
-                            onLongPress = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                selectedMessage = msg
+                        val isSelected = selectedMessage?.id == msg.id
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = if (msg.isFromMe) Alignment.End else Alignment.Start
+                        ) {
+                            BeeperMessageBubble(
+                                msg = msg,
+                                isGroup = isGroup,
+                                isPending = isPending,
+                                onPreviewMedia = {
+                                    if (selectedMessage != null) selectedMessage = null else onPreviewMedia(msg)
+                                },
+                                onLongPress = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    selectedMessage = if (isSelected) null else msg
+                                }
+                            )
+
+                            // Inline silky-spreading WhatsApp-style action pill: bubbles above/below smoothly part to make space!
+                            AnimatedVisibility(
+                                visible = isSelected,
+                                enter = expandVertically(
+                                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 115f),
+                                    expandFrom = Alignment.Top
+                                ) + fadeIn(tween(380)),
+                                exit = shrinkVertically(
+                                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 125f),
+                                    shrinkTowards = Alignment.Top
+                                ) + fadeOut(tween(260))
+                            ) {
+                                val actions = buildList {
+                                    if (msg.text.isNotBlank()) {
+                                        add(Triple("Salin", NyxIcons.Copy, c.textPrimary) to {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                            cm.setPrimaryClip(ClipData.newPlainText("Pesan", msg.text))
+                                            Toast.makeText(context, "Pesan disalin", Toast.LENGTH_SHORT).show()
+                                            selectedMessage = null
+                                        })
+                                    }
+                                    if (msg.mediaPath.isNotBlank()) {
+                                        add(Triple("Simpan", NyxIcons.Download, c.accent) to {
+                                            val target = msg
+                                            selectedMessage = null
+                                            scope.launch {
+                                                val res = withContext(Dispatchers.IO) {
+                                                    saveStatusToGallery(context, target.mediaPath, target.mediaType.ifBlank { "image" })
+                                                }
+                                                res.onSuccess {
+                                                    Toast.makeText(context, "Tersimpan di Galeri (NYX)", Toast.LENGTH_SHORT).show()
+                                                }.onFailure { err ->
+                                                    Toast.makeText(context, err.message ?: "Gagal menyimpan", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                            Unit
+                                        })
+                                    }
+                                    add(Triple("Info", NyxIcons.Info, c.textPrimary) to {
+                                        infoMessage = msg
+                                        selectedMessage = null
+                                    })
+                                    add(Triple("Hapus", NyxIcons.DeletedRadar, c.danger) to {
+                                        selectedMessage = null
+                                        onDeleteMessage(msg)
+                                    })
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .padding(top = 8.dp, bottom = 6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(24.dp))
+                                            .background(c.surface)
+                                            .border(1.dp, c.hairlineStrong, RoundedCornerShape(24.dp))
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        actions.forEachIndexed { aIdx, (meta, action) ->
+                                            val (label, icon, tint) = meta
+                                            val itemPop = remember(msg.id, aIdx) { Animatable(0f) }
+                                            LaunchedEffect(msg.id, aIdx) {
+                                                delay(aIdx * 55L)
+                                                itemPop.animateTo(
+                                                    1f,
+                                                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 135f)
+                                                )
+                                            }
+                                            Column(
+                                                modifier = Modifier
+                                                    .graphicsLayer {
+                                                        val p = itemPop.value
+                                                        scaleX = 0.72f + 0.28f * p
+                                                        scaleY = 0.72f + 0.28f * p
+                                                        translationY = (1f - p) * 10f
+                                                        alpha = p.coerceIn(0f, 1f)
+                                                    }
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .bouncyClickable(scaleDown = 0.92f) { action() }
+                                                    .padding(horizontal = 13.dp, vertical = 7.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = icon,
+                                                    contentDescription = label,
+                                                    tint = tint,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = label,
+                                                    color = tint,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                        )
+                        }
+                    }
+                    if (typingState != null) {
+                        item(key = "typing_bubble") {
+                            TelegramTypingBubble(
+                                typing = typingState,
+                                isGroup = isGroup
+                            )
+                        }
+                    }
+                    item(key = "bottom_spacer") {
+                        Spacer(Modifier.height(14.dp))
                     }
                 }
             }
 
-            // 3. CLEAN BEEPER COMPOSER BAR (Solid surface, 1dp top hairline, off-white CTA send button)
+            // 3. CLEAN BEEPER COMPOSER BAR (Solid surface, attachment preview + picker, off-white CTA send)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(c.background)
             ) {
                 HorizontalDivider(color = c.divider, thickness = 1.dp)
+
+                // Pending Attachment Preview Strip (Foto / Video / File)
+                pendingAttachUri?.let { attachUri ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 10.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(c.surface)
+                            .border(1.dp, c.hairlineStrong, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(c.surfaceElevated),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (pendingAttachType == "image") {
+                                AsyncImage(
+                                    model = attachUri,
+                                    contentDescription = "Preview",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (pendingAttachType == "video") NyxIcons.Play else NyxIcons.Wallpaper,
+                                    contentDescription = null,
+                                    tint = c.accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = pendingAttachName.ifBlank { "Lampiran" },
+                                color = c.textPrimary,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = when (pendingAttachType) {
+                                    "image" -> "Foto · siap dikirim"
+                                    "video" -> "Video · siap dikirim"
+                                    else -> "Dokumen · siap dikirim"
+                                },
+                                color = c.textMuted,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(c.surfaceElevated)
+                                .bouncyClickable {
+                                    if (!sendingMedia) {
+                                        pendingAttachUri = null
+                                        pendingAttachType = ""
+                                        pendingAttachName = ""
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = NyxIcons.Close,
+                                contentDescription = "Batal lampiran",
+                                tint = c.textSecondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -427,6 +714,26 @@ fun ChatDetailScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    // Attachment button (Foto / Video / File)
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(c.surface)
+                            .border(1.dp, c.hairlineStrong, RoundedCornerShape(12.dp))
+                            .bouncyClickable(scaleDown = 0.92f) {
+                                if (!sendingMedia) showAttachPicker = true
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = NyxIcons.Wallpaper,
+                            contentDescription = "Lampirkan media atau file",
+                            tint = if (pendingAttachUri != null) c.accent else c.textSecondary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -439,7 +746,7 @@ fun ChatDetailScreen(
                     ) {
                         if (draftText.isEmpty()) {
                             Text(
-                                text = "Pesan...",
+                                text = if (pendingAttachUri != null) "Tambah keterangan..." else "Pesan...",
                                 color = c.textMuted,
                                 fontSize = 14.5.sp
                             )
@@ -457,7 +764,7 @@ fun ChatDetailScreen(
                         )
                     }
 
-                    val canSend = draftText.trim().isNotEmpty()
+                    val canSend = !sendingMedia && (draftText.trim().isNotEmpty() || pendingAttachUri != null)
                     val sendAlpha by animateFloatAsState(
                         targetValue = if (canSend) 1f else 0.42f,
                         animationSpec = tween(260),
@@ -469,9 +776,34 @@ fun ChatDetailScreen(
                             .clip(RoundedCornerShape(12.dp))
                             .background(c.ctaBg.copy(alpha = sendAlpha))
                             .bouncyClickable(scaleDown = 0.92f) {
+                                if (sendingMedia) return@bouncyClickable
+                                val attach = pendingAttachUri
+                                if (attach != null) {
+                                    val mType = pendingAttachType.ifBlank { "document" }
+                                    val cap = draftText.trim()
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    sendingMedia = true
+                                    scope.launch {
+                                        val res = onSendMedia(attach, mType, cap)
+                                        sendingMedia = false
+                                        res.onSuccess {
+                                            pendingAttachUri = null
+                                            pendingAttachType = ""
+                                            pendingAttachName = ""
+                                            draftText = ""
+                                        }.onFailure { err ->
+                                            Toast.makeText(
+                                                context,
+                                                err.message ?: "Gagal mengirim lampiran",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                    return@bouncyClickable
+                                }
+
                                 val textToSend = draftText.trim()
                                 if (textToSend.isEmpty()) return@bouncyClickable
-                                // PART 6 FIX: Instant Optimistic UI!
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 draftText = ""
                                 val optimistic = WaMessage(
@@ -505,12 +837,20 @@ fun ChatDetailScreen(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = NyxIcons.ArrowUp,
-                            contentDescription = "Kirim",
-                            tint = c.ctaText,
-                            modifier = Modifier.size(19.dp)
-                        )
+                        if (sendingMedia) {
+                            CircularProgressIndicator(
+                                color = c.ctaText,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = NyxIcons.ArrowUp,
+                                contentDescription = "Kirim",
+                                tint = c.ctaText,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -546,19 +886,18 @@ fun ChatDetailScreen(
         }
     }
 
-    // PART 11 FIX: Connected Focused Bubble Long-Press Overlay (Bubble + attached vertical menu!)
-    selectedMessage?.let { msg ->
+    // Attachment Picker Dialog (Foto / Video / Dokumen)
+    if (showAttachPicker) {
         Dialog(
-            onDismissRequest = { selectedMessage = null },
+            onDismissRequest = { showAttachPicker = false },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.68f))
-                    .clickable { selectedMessage = null }
-                    .padding(horizontal = 20.dp),
-                contentAlignment = Alignment.Center
+                    .background(Color.Black.copy(alpha = 0.54f))
+                    .clickable { showAttachPicker = false },
+                contentAlignment = Alignment.BottomCenter
             ) {
                 Column(
                     modifier = Modifier
@@ -566,81 +905,51 @@ fun ChatDetailScreen(
                         .widthIn(max = 420.dp)
                         .statusBarsPadding()
                         .navigationBarsPadding()
-                        .verticalScroll(rememberScrollState())
-                        .padding(vertical = 20.dp)
-                        .clickable(enabled = false) {},
-                    horizontalAlignment = if (msg.isFromMe) Alignment.End else Alignment.Start
+                        .padding(horizontal = 16.dp, vertical = 18.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(c.surface)
+                        .border(1.dp, c.hairlineStrong, RoundedCornerShape(20.dp))
+                        .clickable(enabled = false) {}
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Highlighted selected bubble in focus
-                    BeeperMessageBubble(
-                        msg = msg,
-                        isGroup = isGroup,
-                        isPending = false,
-                        onPreviewMedia = {},
-                        onLongPress = {}
+                    Text(
+                        text = "Kirim Lampiran",
+                        color = c.textPrimary,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 4.dp)
                     )
-
-                    Spacer(Modifier.height(10.dp))
-
-                    // Directly attached vertical Beeper action menu
-                    Column(
-                        modifier = Modifier
-                            .width(228.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(c.surface)
-                            .border(1.dp, c.hairlineStrong, RoundedCornerShape(14.dp))
-                            .padding(vertical = 4.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        if (msg.text.isNotBlank()) {
-                            BubbleMenuRow(
-                                label = "Salin Pesan",
-                                icon = NyxIcons.Copy,
-                                tint = c.textPrimary
-                            ) {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("Pesan", msg.text))
-                                Toast.makeText(context, "Pesan disalin", Toast.LENGTH_SHORT).show()
-                                selectedMessage = null
-                            }
-                            HorizontalDivider(color = c.divider, thickness = 1.dp)
-                        }
-                        if (msg.mediaPath.isNotBlank()) {
-                            BubbleMenuRow(
-                                label = "Simpan ke Galeri",
-                                icon = NyxIcons.Download,
-                                tint = c.accent
-                            ) {
-                                val target = msg
-                                selectedMessage = null
-                                scope.launch {
-                                    val res = withContext(Dispatchers.IO) {
-                                        saveStatusToGallery(context, target.mediaPath, target.mediaType.ifBlank { "image" })
-                                    }
-                                    res.onSuccess {
-                                        Toast.makeText(context, "Tersimpan di Galeri (NYX)", Toast.LENGTH_SHORT).show()
-                                    }.onFailure { err ->
-                                        Toast.makeText(context, err.message ?: "Gagal menyimpan", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
-                            HorizontalDivider(color = c.divider, thickness = 1.dp)
-                        }
-                        BubbleMenuRow(
-                            label = "Info Pesan",
-                            icon = NyxIcons.Info,
-                            tint = c.textPrimary
+                        AttachOptionTile(
+                            label = "Foto",
+                            icon = NyxIcons.Wallpaper,
+                            tint = c.accent,
+                            modifier = Modifier.weight(1f)
                         ) {
-                            infoMessage = msg
-                            selectedMessage = null
+                            showAttachPicker = false
+                            imagePicker.launch("image/*")
                         }
-                        HorizontalDivider(color = c.divider, thickness = 1.dp)
-                        BubbleMenuRow(
-                            label = "Hapus Lokal",
-                            icon = NyxIcons.DeletedRadar,
-                            tint = c.danger
+                        AttachOptionTile(
+                            label = "Video",
+                            icon = NyxIcons.Play,
+                            tint = c.success,
+                            modifier = Modifier.weight(1f)
                         ) {
-                            selectedMessage = null
-                            onDeleteMessage(msg)
+                            showAttachPicker = false
+                            videoPicker.launch("video/*")
+                        }
+                        AttachOptionTile(
+                            label = "File",
+                            icon = NyxIcons.Archive,
+                            tint = c.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            showAttachPicker = false
+                            filePicker.launch(arrayOf("*/*"))
                         }
                     }
                 }
@@ -1613,6 +1922,42 @@ private fun InfoDetailLine(label: String, value: String) {
             color = c.textPrimary,
             fontFamily = NyxMonoFontFamily,
             fontSize = 12.5.sp
+        )
+    }
+}
+
+
+@Composable
+private fun AttachOptionTile(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val c = LocalNyxPalette.current
+    Column(
+        modifier = modifier
+            .height(74.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(c.surfaceElevated)
+            .border(1.dp, c.divider, RoundedCornerShape(14.dp))
+            .bouncyClickable(scaleDown = 0.94f, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(21.dp)
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = label,
+            color = c.textPrimary,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium
         )
     }
 }

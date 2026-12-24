@@ -1,5 +1,8 @@
 package com.app.nyx.ui.screens
 
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -61,6 +64,14 @@ fun SearchScreen(
     onClose: () -> Unit
 ) {
     val c = LocalNyxPalette.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    DisposableEffect(Unit) {
+        onDispose {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
+    }
     var query by remember { mutableStateOf("") }
     var waResults by remember { mutableStateOf<List<WaMessage>>(emptyList()) }
     var vaultResults by remember { mutableStateOf<List<CapturedNotification>>(emptyList()) }
