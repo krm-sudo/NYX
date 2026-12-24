@@ -76,6 +76,30 @@ data class CapturedNotification(
     val timestamp: Long
 )
 
+
+@Immutable
+data class WaStatusItem(
+    val id: String,
+    val senderJid: String,
+    val senderName: String,
+    val text: String,
+    val mediaType: String,
+    val mimeType: String,
+    val mediaPath: String,
+    val isDeleted: Boolean,
+    val timestamp: Long,
+    val avatarPath: String = ""
+)
+
+@Immutable
+data class WaStatusGroup(
+    val senderJid: String,
+    val senderName: String,
+    val avatarPath: String,
+    val latestTimestamp: Long,
+    val items: List<WaStatusItem>
+)
+
 enum class NyxTab(val label: String) {
     CHATS("Pesan"),
     DELETED("Dihapus"),

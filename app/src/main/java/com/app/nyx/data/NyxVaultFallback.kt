@@ -123,6 +123,41 @@ object NyxVaultFallback {
         }
     }
 
+
+    suspend fun readStatuses(context: Context): List<WaStatusItem> = withContext(Dispatchers.IO) {
+        val db = openReadOnly(context) ?: return@withContext emptyList()
+        val avatarDir = File(File(context.filesDir, "nyx_engine"), "avatars")
+        val cutoff = System.currentTimeMillis() - 48L * 60L * 60L * 1000L
+        db.use { sql ->
+            runCatching {
+                val out = mutableListOf<WaStatusItem>()
+                sql.rawQuery(
+                    "SELECT id, sender_jid, sender_name, text, media_type, mime_type, media_path, is_deleted, timestamp FROM statuses WHERE timestamp >= ? ORDER BY timestamp DESC LIMIT 150",
+                    arrayOf(cutoff.toString())
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val senderJid = c.getString(1) ?: continue
+                        out.add(
+                            WaStatusItem(
+                                id = c.getString(0) ?: "",
+                                senderJid = senderJid,
+                                senderName = c.getString(2) ?: senderJid,
+                                text = c.getString(3) ?: "",
+                                mediaType = c.getString(4) ?: "",
+                                mimeType = c.getString(5) ?: "",
+                                mediaPath = c.getString(6) ?: "",
+                                isDeleted = c.getInt(7) == 1,
+                                timestamp = c.getLong(8),
+                                avatarPath = findAvatar(avatarDir, senderJid)
+                            )
+                        )
+                    }
+                }
+                out
+            }.getOrDefault(emptyList())
+        }
+    }
+
     suspend fun readMessages(context: Context, chatJid: String): List<WaMessage> = withContext(Dispatchers.IO) {
         queryMessages(
             context,

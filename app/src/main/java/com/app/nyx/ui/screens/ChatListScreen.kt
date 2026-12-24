@@ -87,6 +87,7 @@ import coil.compose.AsyncImage
 import com.app.nyx.data.EngineStatus
 import com.app.nyx.data.TypingState
 import com.app.nyx.data.WaChatSummary
+import com.app.nyx.data.WaStatusGroup
 import com.app.nyx.ui.components.AppleMotion
 import com.app.nyx.ui.components.IosTypingDots
 import com.app.nyx.ui.components.NyxFormatters
@@ -122,11 +123,13 @@ fun ChatListScreen(
     status: EngineStatus,
     shieldEnabled: Boolean,
     chats: List<WaChatSummary>,
+    statuses: List<WaStatusGroup>,
     typingStates: Map<String, TypingState>,
     pinnedJids: Set<String>,
     archivedJids: Set<String>,
     onToggleShield: (Boolean) -> Unit,
     onOpenChat: (WaChatSummary) -> Unit,
+    onOpenStatus: (WaStatusGroup) -> Unit,
     onOpenPairing: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSearch: () -> Unit,
@@ -278,40 +281,66 @@ fun ChatListScreen(
             contentPadding = PaddingValues(top = 104.dp, bottom = 108.dp)
         ) {
             if (!viewingArchived) {
-                // Twitch-style Electric Violet Category Filter Pills
-                item(key = "folder_tabs") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ChatFolder.entries.forEach { folder ->
-                            val selected = folder == activeFolder
-                            Box(
-                                modifier = Modifier
-                                    .defaultMinSize(minHeight = 40.dp)
-                                    .clip(CircleShape)
-                                    .background(if (selected) palette.accent else palette.surface)
-                                    .bouncyClickable(scaleDown = 0.94f) {
-                                        if (activeFolder != folder) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            activeFolder = folder
-                                        }
-                                    }
-                                    .padding(horizontal = 18.dp, vertical = 9.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = folder.label,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) Color.White else palette.textSecondary,
-                                    maxLines = 1
+                // WhatsApp Status Strip (Foto, Video & Teks — Nyx Mode, zero read receipts)
+                if (statuses.isNotEmpty()) {
+                    item(key = "wa_status_strip") {
+                        LazyRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp, bottom = 10.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            items(statuses, key = { "st_${it.senderJid}" }) { group ->
+                                WaStatusAvatarItem(
+                                    group = group,
+                                    onClick = { onOpenStatus(group) }
                                 )
                             }
                         }
+                    }
+                }
+
+                // Unslopped Nocturnal Instrument Segmented Filter Bar
+                item(key = "folder_tabs") {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ChatFolder.entries.forEach { folder ->
+                                val selected = folder == activeFolder
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = 36.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (selected) palette.surfaceElevated else Color.Transparent)
+                                        .bouncyClickable(scaleDown = 0.95f) {
+                                            if (activeFolder != folder) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                activeFolder = folder
+                                            }
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = folder.label,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (selected) palette.textPrimary else palette.textMuted,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(
+                            thickness = 0.6.dp,
+                            color = palette.divider
+                        )
                     }
                 }
 
@@ -537,12 +566,12 @@ fun ChatListScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    NyxGhostPeekIcon(size = 38.dp)
+                    NyxGhostPeekIcon(size = 34.dp)
                     Text(
                         text = "Nyx",
-                        fontSize = 23.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.6).sp,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = (-0.5).sp,
                         color = palette.textPrimary
                     )
                 }
@@ -1323,5 +1352,112 @@ private fun EmptyChatsCard(
                 )
             }
         }
+    }
+}
+
+
+@Composable
+private fun WaStatusAvatarItem(
+    group: WaStatusGroup,
+    onClick: () -> Unit
+) {
+    val palette = LocalNyxPalette.current
+    val context = LocalContext.current
+    val latest = group.items.maxByOrNull { it.timestamp } ?: group.items.firstOrNull()
+    val hasVideo = group.items.any { it.mediaType == "video" }
+    val hasPhoto = group.items.any { it.mediaType == "image" }
+    val avatarFile = remember(group.avatarPath) {
+        if (group.avatarPath.isNotBlank()) {
+            val f = File(group.avatarPath)
+            if (f.exists() && f.length() > 0L) f else null
+        } else null
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .width(62.dp)
+            .bouncyClickable(scaleDown = 0.92f, onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier.size(58.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .border(2.dp, palette.accent, CircleShape)
+                    .padding(3.dp)
+                    .clip(CircleShape)
+                    .background(palette.surfaceElevated),
+                contentAlignment = Alignment.Center
+            ) {
+                if (avatarFile != null) {
+                    val req = remember(avatarFile.absolutePath, avatarFile.lastModified()) {
+                        ImageRequest.Builder(context)
+                            .data(avatarFile)
+                            .size(160)
+                            .crossfade(false)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = req,
+                        contentDescription = group.senderName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Text(
+                        text = NyxFormatters.initialsFor(group.senderName),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.textPrimary
+                    )
+                }
+            }
+
+            // Crisp vector media kind badge (Video / Foto / Teks)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(palette.background)
+                    .border(1.dp, palette.divider, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                if (group.items.size > 1) {
+                    Text(
+                        text = "${group.items.size}",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary
+                    )
+                } else {
+                    Icon(
+                        imageVector = when {
+                            hasVideo -> NyxIcons.Play
+                            hasPhoto -> NyxIcons.Wallpaper
+                            else -> NyxIcons.Chats
+                        },
+                        contentDescription = latest?.mediaType,
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(10.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(5.dp))
+
+        Text(
+            text = group.senderName,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = palette.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

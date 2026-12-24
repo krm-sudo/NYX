@@ -18,7 +18,7 @@ object NyxFormatters {
 
     private val avatarColors = listOf(
         Color(0xFF5E5CE6),
-        Color(0xFF0A84FF),
+        Color(0xFF5E6AD2),
         Color(0xFF30D158),
         Color(0xFFFF9F0A),
         Color(0xFFFF375F),

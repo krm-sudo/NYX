@@ -61,6 +61,7 @@ import com.app.nyx.data.NyxThemeMode
 import com.app.nyx.data.NyxVaultFallback
 import com.app.nyx.data.WaChatSummary
 import com.app.nyx.data.WaMessage
+import com.app.nyx.data.WaStatusGroup
 import com.app.nyx.service.NyxEngineService
 import com.app.nyx.service.NyxNotificationListener
 import com.app.nyx.ui.components.NyxLiquidDock
@@ -73,6 +74,7 @@ import com.app.nyx.ui.screens.NyxLockOverlay
 import com.app.nyx.ui.screens.PairingSheet
 import com.app.nyx.ui.screens.SearchScreen
 import com.app.nyx.ui.screens.SettingsScreen
+import com.app.nyx.ui.screens.StatusViewerOverlay
 import com.app.nyx.ui.screens.ViewOnceMediaScreen
 import com.app.nyx.ui.theme.NyxTheme
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -185,6 +187,7 @@ private fun NyxRoot(
     var activeChat by remember { mutableStateOf<WaChatSummary?>(null) }
     var activeChatMessages by remember { mutableStateOf<List<WaMessage>>(emptyList()) }
     var previewMedia by remember { mutableStateOf<WaMessage?>(null) }
+    var activeStatusGroup by remember { mutableStateOf<WaStatusGroup?>(null) }
     var showSearch by remember { mutableStateOf(false) }
     var showSplash by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
@@ -195,6 +198,7 @@ private fun NyxRoot(
 
     var engineStatus by remember { mutableStateOf(EngineStatus()) }
     var chats by remember { mutableStateOf<List<WaChatSummary>>(emptyList()) }
+    var statusGroups by remember { mutableStateOf<List<WaStatusGroup>>(emptyList()) }
     var deletedMessages by remember { mutableStateOf<List<WaMessage>>(emptyList()) }
     var mediaMessages by remember { mutableStateOf<List<WaMessage>>(emptyList()) }
     var typingStates by remember { mutableStateOf<Map<String, TypingState>>(emptyMap()) }
@@ -219,6 +223,7 @@ private fun NyxRoot(
         if (status.engineReachable) {
             engineStatus = status
             chats = client.getChats()
+            statusGroups = client.getStatuses()
             deletedMessages = client.getDeletedMessages()
             mediaMessages = client.getViewOnceMedia()
             activeChat?.let { open ->
@@ -238,6 +243,7 @@ private fun NyxRoot(
                 viewOnceCount = vo
             )
             chats = NyxVaultFallback.readChats(context)
+            statusGroups = NyxVaultFallback.readStatuses(context)
             deletedMessages = NyxVaultFallback.readDeleted(context)
             mediaMessages = NyxVaultFallback.readViewOnce(context)
             activeChat?.let { open ->
@@ -302,8 +308,9 @@ private fun NyxRoot(
         }
     }
 
-    BackHandler(enabled = previewMedia != null || showSearch || activeChat != null) {
+    BackHandler(enabled = activeStatusGroup != null || previewMedia != null || showSearch || activeChat != null) {
         when {
+            activeStatusGroup != null -> activeStatusGroup = null
             previewMedia != null -> previewMedia = null
             showSearch -> showSearch = false
             activeChat != null -> activeChat = null
@@ -317,7 +324,7 @@ private fun NyxRoot(
             drawContent()
         }
 
-        val overlayActive = activeChat != null || showSearch || showPairing
+        val overlayActive = activeChat != null || activeStatusGroup != null || showSearch || showPairing
         val bgParallaxScale by animateFloatAsState(
             targetValue = if (overlayActive) 0.94f else 1f,
             animationSpec = AppleMotion.PagePush,
@@ -354,6 +361,7 @@ private fun NyxRoot(
                         status = engineStatus,
                         shieldEnabled = shieldEnabled,
                         chats = chats,
+                        statuses = statusGroups,
                         typingStates = typingStates,
                         pinnedJids = pinnedJids,
                         archivedJids = archivedJids,
@@ -364,6 +372,7 @@ private fun NyxRoot(
                             if (!enable) engineStatus = engineStatus.copy(connected = false, engineReachable = false)
                         },
                         onOpenChat = { activeChat = it },
+                        onOpenStatus = { activeStatusGroup = it },
                         onOpenPairing = {
                             if (!shieldEnabled) {
                                 shieldEnabled = true
@@ -517,7 +526,7 @@ private fun NyxRoot(
 
             // Floating 120fps Liquid Glass Dock + Search Orb (slow Apple liquid glide)
             AnimatedVisibility(
-                visible = activeChat == null && !showSearch && previewMedia == null && !showPairing,
+                visible = activeChat == null && activeStatusGroup == null && !showSearch && previewMedia == null && !showPairing,
                 enter = slideInVertically(
                     animationSpec = AppleMotion.sheetOpen(),
                     initialOffsetY = { it / 2 }
@@ -636,6 +645,20 @@ private fun NyxRoot(
                                 refreshAll()
                             }
                         }
+                    )
+                }
+            }
+
+            // Full-Screen Nyx Mode WhatsApp Status Viewer (Foto, Video & Teks + 1-Tap Download)
+            AnimatedVisibility(
+                visible = activeStatusGroup != null,
+                enter = scaleIn(initialScale = 0.92f, animationSpec = AppleMotion.SheetOpen) + fadeIn(tween(220)),
+                exit = scaleOut(targetScale = 0.94f, animationSpec = AppleMotion.Smooth) + fadeOut(tween(200))
+            ) {
+                activeStatusGroup?.let { group ->
+                    StatusViewerOverlay(
+                        group = group,
+                        onDismiss = { activeStatusGroup = null }
                     )
                 }
             }

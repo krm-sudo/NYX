@@ -36,6 +36,7 @@ type Engine struct {
 	dataDir     string
 	mediaDir      string
 	rvoVaultDir   string
+	statusDir     string
 	avatarDir     string
 	avatarMu      sync.Mutex
 	avatarChecked map[string]time.Time
@@ -84,6 +85,19 @@ type TypingInfo struct {
 	SenderName string `json:"senderName"`
 	Media      string `json:"media"`
 	UpdatedAt  int64  `json:"updatedAt"`
+}
+
+type StatusRow struct {
+	ID         string `json:"id"`
+	SenderJID  string `json:"senderJid"`
+	SenderName string `json:"senderName"`
+	Text       string `json:"text"`
+	MediaType  string `json:"mediaType"`
+	MimeType   string `json:"mimeType"`
+	MediaPath  string `json:"mediaPath"`
+	IsDeleted  bool   `json:"isDeleted"`
+	Timestamp  int64  `json:"timestamp"`
+	AvatarPath string `json:"avatarPath"`
 }
 
 func configureAndroidDNS(dnsList string) {
@@ -149,15 +163,18 @@ func main() {
 	}
 	mediaDir := filepath.Join(*dataDir, "media")
 	rvoVaultDir := filepath.Join(*dataDir, "rvo_vault")
+	statusDir := filepath.Join(*dataDir, "status_media")
 	avatarDir := filepath.Join(*dataDir, "avatars")
 	_ = os.MkdirAll(mediaDir, 0o700)
 	_ = os.MkdirAll(rvoVaultDir, 0o700)
+	_ = os.MkdirAll(statusDir, 0o700)
 	_ = os.MkdirAll(avatarDir, 0o700)
 
 	eng := &Engine{
 		dataDir:       *dataDir,
 		mediaDir:      mediaDir,
 		rvoVaultDir:   rvoVaultDir,
+		statusDir:     statusDir,
 		avatarDir:     avatarDir,
 		token:         *token,
 		avatarChecked: make(map[string]time.Time),
@@ -185,6 +202,7 @@ func main() {
 	mux.HandleFunc("/clear", eng.auth(eng.handleClear))
 	mux.HandleFunc("/send", eng.auth(eng.handleSend))
 	mux.HandleFunc("/typing", eng.auth(eng.handleTyping))
+	mux.HandleFunc("/statuses", eng.auth(eng.handleStatuses))
 
 	addr := fmt.Sprintf("127.0.0.1:%d", *port)
 	srv := &http.Server{
@@ -242,6 +260,19 @@ func (e *Engine) initVaultDB() error {
 	CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_jid, timestamp DESC);
 	CREATE INDEX IF NOT EXISTS idx_messages_deleted ON messages(is_deleted, deleted_at DESC);
 	CREATE INDEX IF NOT EXISTS idx_messages_vo ON messages(is_view_once, timestamp DESC);
+	CREATE TABLE IF NOT EXISTS statuses (
+		id TEXT PRIMARY KEY,
+		sender_jid TEXT NOT NULL,
+		sender_name TEXT NOT NULL DEFAULT '',
+		text TEXT NOT NULL DEFAULT '',
+		media_type TEXT NOT NULL DEFAULT '',
+		mime_type TEXT NOT NULL DEFAULT '',
+		media_path TEXT NOT NULL DEFAULT '',
+		is_deleted INTEGER NOT NULL DEFAULT 0,
+		timestamp INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX IF NOT EXISTS idx_statuses_ts ON statuses(timestamp DESC);
+	CREATE INDEX IF NOT EXISTS idx_statuses_sender ON statuses(sender_jid, timestamp DESC);
 	`
 	if _, err := db.Exec(schema); err != nil {
 		return err
@@ -403,7 +434,13 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 		return
 	}
 	info := evt.Info
-	if info.Chat.Server == types.BroadcastServer || info.Chat.Server == types.NewsletterServer {
+	if info.Chat.Server == types.BroadcastServer {
+		if info.Chat.User == "status" {
+			e.handleIncomingStatus(evt)
+		}
+		return
+	}
+	if info.Chat.Server == types.NewsletterServer {
 		return
 	}
 	if !info.IsFromMe {
@@ -885,6 +922,12 @@ func (e *Engine) handleClear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = e.db.Exec(`DELETE FROM messages`)
+	_, _ = e.db.Exec(`DELETE FROM statuses`)
+	if entries, err := os.ReadDir(e.statusDir); err == nil {
+		for _, ent := range entries {
+			_ = os.Remove(filepath.Join(e.statusDir, ent.Name()))
+		}
+	}
 	if entries, err := os.ReadDir(e.mediaDir); err == nil {
 		for _, ent := range entries {
 			_ = os.Remove(filepath.Join(e.mediaDir, ent.Name()))
@@ -1087,5 +1130,164 @@ func (e *Engine) handleTyping(w http.ResponseWriter, r *http.Request) {
 	}
 	e.typingMu.Unlock()
 
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+
+func (e *Engine) handleIncomingStatus(evt *events.Message) {
+	if evt == nil || evt.Message == nil {
+		return
+	}
+	info := evt.Info
+	rawMsg, _ := unwrapMessage(evt.Message)
+	if rawMsg == nil && evt.RawMessage != nil {
+		rawMsg, _ = unwrapMessage(evt.RawMessage)
+	}
+	if rawMsg == nil {
+		return
+	}
+
+	if pm := rawMsg.GetProtocolMessage(); pm != nil {
+		if pm.GetType() == waE2E.ProtocolMessage_REVOKE && pm.GetKey() != nil {
+			targetID := pm.GetKey().GetID()
+			if targetID != "" {
+				_, _ = e.db.Exec(`UPDATE statuses SET is_deleted = 1 WHERE id = ?`, targetID)
+			}
+		}
+		return
+	}
+
+	var text, mediaType, mimeType string
+	var downloadable whatsmeow.DownloadableMessage
+
+	switch {
+	case rawMsg.GetImageMessage() != nil:
+		img := rawMsg.GetImageMessage()
+		text = img.GetCaption()
+		mediaType = "image"
+		mimeType = img.GetMimetype()
+		downloadable = img
+	case rawMsg.GetVideoMessage() != nil:
+		vid := rawMsg.GetVideoMessage()
+		text = vid.GetCaption()
+		mediaType = "video"
+		mimeType = vid.GetMimetype()
+		downloadable = vid
+	case rawMsg.GetPtvMessage() != nil:
+		ptv := rawMsg.GetPtvMessage()
+		text = ptv.GetCaption()
+		mediaType = "video"
+		mimeType = ptv.GetMimetype()
+		downloadable = ptv
+	case rawMsg.GetAudioMessage() != nil:
+		aud := rawMsg.GetAudioMessage()
+		mediaType = "audio"
+		mimeType = aud.GetMimetype()
+		downloadable = aud
+	case rawMsg.GetExtendedTextMessage() != nil:
+		text = rawMsg.GetExtendedTextMessage().GetText()
+		mediaType = "text"
+	case rawMsg.GetConversation() != "":
+		text = rawMsg.GetConversation()
+		mediaType = "text"
+	default:
+		return
+	}
+
+	if text == "" && mediaType == "" {
+		return
+	}
+
+	msgID := info.ID
+	sender := info.Sender.ToNonAD()
+	senderJID := sender.String()
+	senderName := e.resolveChatName(sender, sender, info.PushName, info.IsFromMe)
+	if info.IsFromMe {
+		senderName = "Status Saya"
+	}
+	tsMs := info.Timestamp.UnixMilli()
+	if tsMs == 0 {
+		tsMs = time.Now().UnixMilli()
+	}
+
+	_, _ = e.db.Exec(`
+		INSERT OR IGNORE INTO statuses
+		(id, sender_jid, sender_name, text, media_type, mime_type, media_path, is_deleted, timestamp)
+		VALUES (?, ?, ?, ?, ?, ?, '', 0, ?)
+	`, msgID, senderJID, senderName, text, mediaType, mimeType, tsMs)
+
+	go e.ensureAvatarAsync(senderJID)
+
+	if downloadable != nil {
+		go e.preDecryptStatusMedia(msgID, mediaType, mimeType, downloadable)
+	}
+}
+
+func (e *Engine) preDecryptStatusMedia(msgID, mediaType, mimeType string, dl whatsmeow.DownloadableMessage) {
+	e.mu.RLock()
+	cli := e.client
+	e.mu.RUnlock()
+	if cli == nil {
+		return
+	}
+
+	const maxStatusBytes = 35 * 1024 * 1024
+	var data []byte
+	var err error
+	backoffs := []time.Duration{0, 800 * time.Millisecond, 2000 * time.Millisecond}
+	for _, wait := range backoffs {
+		if wait > 0 {
+			time.Sleep(wait)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		data, err = cli.Download(ctx, dl)
+		cancel()
+		if err == nil && len(data) > 0 {
+			break
+		}
+	}
+	if err != nil || len(data) == 0 || len(data) > maxStatusBytes {
+		return
+	}
+
+	ext := guessExt(mediaType, mimeType)
+	safeID := regexp.MustCompile(`[^a-zA-Z0-9_-]`).ReplaceAllString(msgID, "_")
+	outPath := filepath.Join(e.statusDir, safeID+ext)
+	if err := os.WriteFile(outPath, data, 0o600); err != nil {
+		return
+	}
+	_, _ = e.db.Exec(`UPDATE statuses SET media_path = ? WHERE id = ? AND (media_path = '' OR media_path IS NULL)`, outPath, msgID)
+}
+
+func (e *Engine) handleStatuses(w http.ResponseWriter, r *http.Request) {
+	cutoff := time.Now().Add(-48 * time.Hour).UnixMilli()
+	rows, err := e.db.Query(`
+		SELECT id, sender_jid, sender_name, text, media_type, mime_type, media_path, is_deleted, timestamp
+		FROM statuses
+		WHERE timestamp >= ?
+		ORDER BY timestamp DESC
+		LIMIT 150
+	`, cutoff)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+
+	out := make([]StatusRow, 0)
+	for rows.Next() {
+		var s StatusRow
+		var isDel int
+		if err := rows.Scan(&s.ID, &s.SenderJID, &s.SenderName, &s.Text, &s.MediaType, &s.MimeType, &s.MediaPath, &isDel, &s.Timestamp); err == nil {
+			s.IsDeleted = isDel == 1
+			av := e.avatarFilePath(s.SenderJID)
+			if fi, err := os.Stat(av); err == nil && fi.Size() > 100 {
+				s.AvatarPath = av
+			} else {
+				go e.ensureAvatarAsync(s.SenderJID)
+			}
+			out = append(out, s)
+		}
+	}
 	_ = json.NewEncoder(w).Encode(out)
 }

@@ -201,6 +201,42 @@ class NyxEngineClient(private val token: String) {
         }
     }
 
+
+    suspend fun getStatuses(): List<WaStatusItem> = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$baseUrl/statuses")
+                .header("X-Nyx-Token", token)
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext emptyList()
+                val arr = JSONArray(resp.body?.string().orEmpty())
+                buildList(arr.length()) {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        add(
+                            WaStatusItem(
+                                id = o.optString("id"),
+                                senderJid = o.optString("senderJid"),
+                                senderName = o.optString("senderName"),
+                                text = o.optString("text"),
+                                mediaType = o.optString("mediaType"),
+                                mimeType = o.optString("mimeType"),
+                                mediaPath = o.optString("mediaPath"),
+                                isDeleted = o.optBoolean("isDeleted"),
+                                timestamp = o.optLong("timestamp"),
+                                avatarPath = o.optString("avatarPath", "")
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     suspend fun getMessages(chatJid: String): List<WaMessage> = withContext(Dispatchers.IO) {
         val enc = URLEncoder.encode(chatJid, "UTF-8")
         fetchMessageList("$baseUrl/messages?chatJid=$enc")
@@ -352,6 +388,58 @@ class NyxEngineClient(private val token: String) {
                     }
 
                     markMediaSaved(context, msg.id)
+                    "$relDir/$displayName"
+                }
+            }
+
+        suspend fun saveStatusToGallery(context: Context, status: WaStatusItem): Result<String> =
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val src = File(status.mediaPath)
+                    require(src.exists() && src.length() > 0L) {
+                        "File status belum tersedia di cache."
+                    }
+                    val ext = src.extension.ifBlank {
+                        when (status.mediaType) {
+                            "video" -> "mp4"
+                            "audio" -> "ogg"
+                            else -> "jpg"
+                        }
+                    }
+                    val displayName = "NYX_STATUS_${status.timestamp}.$ext"
+                    val mime = status.mimeType.ifBlank {
+                        when (status.mediaType) {
+                            "video" -> "video/mp4"
+                            "audio" -> "audio/ogg"
+                            else -> "image/jpeg"
+                        }
+                    }
+                    val resolver = context.contentResolver
+                    val (collectionUri, relDir) = when (status.mediaType) {
+                        "video" -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_MOVIES}/NYX"
+                        "audio" -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_MUSIC}/NYX"
+                        else -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_PICTURES}/NYX"
+                    }
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                        put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            put(MediaStore.MediaColumns.RELATIVE_PATH, relDir)
+                            put(MediaStore.MediaColumns.IS_PENDING, 1)
+                        }
+                    }
+                    val uri = resolver.insert(collectionUri, values)
+                        ?: error("Gagal membuat entry MediaStore.")
+                    resolver.openOutputStream(uri)?.use { out ->
+                        src.inputStream().use { input -> input.copyTo(out) }
+                    } ?: error("Gagal menulis file status ke Galeri.")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val done = ContentValues().apply {
+                            put(MediaStore.MediaColumns.IS_PENDING, 0)
+                        }
+                        resolver.update(uri, done, null, null)
+                    }
+                    markMediaSaved(context, status.id)
                     "$relDir/$displayName"
                 }
             }

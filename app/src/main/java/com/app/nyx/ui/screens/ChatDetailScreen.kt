@@ -121,9 +121,9 @@ private data class WallpaperPreset(
 private val WALLPAPER_PRESETS = listOf(
     WallpaperPreset(
         "none",
-        "Telegram",
-        listOf(Color(0xFF0E1B2A), Color(0xFF0B1522), Color(0xFF070C14)),
-        listOf(Color(0xFFCDE2F7), Color(0xFFDDE7FA), Color(0xFFE7E1F6))
+        "Nyx",
+        listOf(Color(0xFF141415), Color(0xFF111113), Color(0xFF0E0E10)),
+        listOf(Color(0xFFFAFAFA), Color(0xFFF5F5F7), Color(0xFFEFEFF2))
     ),
     WallpaperPreset(
         "solid",
@@ -444,7 +444,7 @@ fun ChatDetailScreen(
                             }
                         } else {
                             Text(
-                                text = "Mode Hantu",
+                                text = "Nyx Mode",
                                 fontSize = 11.5.sp,
                                 color = palette.accent
                             )
@@ -1124,7 +1124,7 @@ private fun TelegramFullProfileOverlay(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Mode Hantu • $phoneSub",
+                        text = "Nyx Mode · $phoneSub",
                         fontSize = 13.5.sp,
                         color = Color.White.copy(alpha = 0.78f)
                     )
@@ -1179,8 +1179,9 @@ private fun TelegramFullProfileOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(palette.surface)
+                    .border(0.8.dp, palette.divider, RoundedCornerShape(16.dp))
             ) {
                 if (hasRealPhone || isGroup) {
                     Column(
@@ -1237,11 +1238,10 @@ private fun TelegramFullProfileOverlay(
                         .padding(vertical = 14.dp)
                 ) {
                     Text(
-                        text = "MEDIA & SEKALI LIHAT (${chatMedia.size})",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.5.sp,
-                        color = palette.textMuted,
+                        text = "Media & Sekali Lihat (${chatMedia.size})",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.textSecondary,
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
                     Spacer(Modifier.height(10.dp))
@@ -1297,11 +1297,10 @@ private fun TelegramFullProfileOverlay(
                     .padding(vertical = 16.dp)
             ) {
                 Text(
-                    text = "WALLPAPER CHAT",
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.5.sp,
-                    color = palette.textMuted,
+                    text = "Wallpaper Chat",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.textSecondary,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
                 Spacer(Modifier.height(10.dp))
@@ -1317,7 +1316,7 @@ private fun TelegramFullProfileOverlay(
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
-                                .width(64.dp)
+                                .width(68.dp)
                                 .bouncyClickable(scaleDown = 0.92f) {
                                     selectedSpec = preset.id
                                     onApplyWallpaper(preset.id, dimValue, false)
@@ -1414,8 +1413,8 @@ private fun TelegramFullProfileOverlay(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(palette.accent)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (palette.isDark) Color(0xFFEDEDED) else Color(0xFF171717))
                             .bouncyClickable {
                                 onApplyWallpaper(selectedSpec, dimValue, false)
                                 onBack()
@@ -1427,7 +1426,7 @@ private fun TelegramFullProfileOverlay(
                             text = "Selesai",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color.White
+                            color = if (palette.isDark) Color(0xFF0F0F10) else Color(0xFFFAFAFA)
                         )
                     }
                 }
@@ -1588,16 +1587,8 @@ private fun TelegramChatBubble(
         isMe -> palette.bubbleOutgoing
         else -> palette.bubbleIncoming
     }
-    val textColor = when {
-        msg.isDeleted -> palette.textPrimary
-        isMe -> Color.White
-        else -> palette.textPrimary
-    }
-    val timeColor = when {
-        msg.isDeleted -> palette.textMuted
-        isMe -> Color.White.copy(alpha = 0.78f)
-        else -> palette.textMuted
-    }
+    val textColor = palette.textPrimary
+    val timeColor = palette.textMuted
 
     val bubbleShape = if (isMe) {
         RoundedCornerShape(
@@ -1635,8 +1626,11 @@ private fun TelegramChatBubble(
                 .clip(bubbleShape)
                 .background(bubbleBg)
                 .then(
-                    if (msg.isDeleted) Modifier.border(0.8.dp, palette.danger.copy(alpha = 0.48f), bubbleShape)
-                    else Modifier
+                    when {
+                        msg.isDeleted -> Modifier.border(1.dp, palette.danger.copy(alpha = 0.65f), bubbleShape)
+                        isMe -> Modifier.border(0.8.dp, palette.accent.copy(alpha = 0.30f), bubbleShape)
+                        else -> Modifier.border(0.8.dp, palette.divider, bubbleShape)
+                    }
                 )
                 .combinedClickable(
                     onClick = {
