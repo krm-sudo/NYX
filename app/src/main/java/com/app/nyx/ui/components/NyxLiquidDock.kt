@@ -137,8 +137,8 @@ fun NyxLiquidDock(
     }
 
     // BitChord Frosted Liquid Glass: richer frosted translucent tint + raised white indicator
-    val barTint = if (palette.isDark) Color(0x9416161D) else Color(0xC2FAF9FF)
-    val pillFill = if (palette.isDark) Color(0x339146FF) else Color(0x24772CE8)
+    val barTint = if (palette.isDark) Color(0xCC141416) else Color(0xD6FFFFFF)
+    val pillFill = if (palette.isDark) Color(0x1AEDEDED) else Color(0x14171717)
 
     Row(
         modifier = modifier

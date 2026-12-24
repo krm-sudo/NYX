@@ -1,685 +1,261 @@
 package com.app.nyx.ui.components
 
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.VectorGroup
-import androidx.compose.ui.graphics.vector.VectorPath
-import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
-import com.composables.sfsymbols.SfSymbols
-import com.composables.sfsymbols.monochrome.SFChevronBackward
-import com.composables.sfsymbols.monochrome.SFLock
-import com.composables.sfsymbols.monochrome.SFSliderHorizontal3
-import com.composables.sfsymbols.monochrome.SFSquareAndArrowUp
-import com.composables.sfsymbols.monochrome.SFTrash
 
 /**
- * Authentic Apple SF Symbols icon set (ported from FRAMR v1.0.3 using Jetpack_SF_Symbols 1.1.1)
- * paired with matched rounded SF-style vectors for WhatsApp/NYX-specific glyphs.
+ * Genuine Hugeicons (24x24 rounded 1.65dp stroke) vector icon set for Nyx.
  */
 object NyxIcons {
-    private const val CANVAS = 24.0f
-
-    private inline fun sfCanvas(
-        name: String,
-        width: Float,
-        height: Float,
-        targetFill: Float = 0.84f,
-        offsetX: Float = 0f,
-        offsetY: Float = 0f,
-        autoMirror: Boolean = false,
-        content: ImageVector.Builder.() -> Unit,
-    ): ImageVector {
-        val maxDim = maxOf(width, height).coerceAtLeast(1f)
-        val fit = (CANVAS * targetFill) / maxDim
-        return ImageVector.Builder(
+    private fun hugeIcon(name: String, strokeWidth: Float = 1.65f, vararg paths: String): ImageVector {
+        val builder = ImageVector.Builder(
             name = name,
             defaultWidth = 24.dp,
             defaultHeight = 24.dp,
-            viewportWidth = CANVAS,
-            viewportHeight = CANVAS,
-            autoMirror = autoMirror,
-        ).apply {
-            addGroup(
-                translationX = (CANVAS - width * fit) / 2f + offsetX,
-                translationY = (CANVAS - height * fit) / 2f + offsetY,
-                scaleX = fit,
-                scaleY = fit,
-            )
-            content()
-            clearGroup()
-        }.build()
-    }
-
-    private fun sfIcon(
-        regular: ImageVector,
-        extraStroke: Float = 0f,
-        targetFill: Float = 0.86f,
-        offsetX: Float = 0f,
-        offsetY: Float = 0f,
-    ): ImageVector {
-        val pad = extraStroke / 2f
-        return sfCanvas(
-            name = regular.name + ".norm",
-            width = regular.viewportWidth + pad * 2f,
-            height = regular.viewportHeight + pad * 2f,
-            targetFill = targetFill,
-            offsetX = offsetX,
-            offsetY = offsetY,
-            autoMirror = regular.autoMirror,
-        ) {
-            addGroup(translationX = pad, translationY = pad)
-            copyInto(this, regular.root, extraStroke)
-            clearGroup()
-        }
-    }
-
-    private fun copyInto(builder: ImageVector.Builder, group: VectorGroup, extraStroke: Float) {
-        for (node in group) {
-            when (node) {
-                is VectorGroup -> {
-                    builder.addGroup(
-                        name = node.name,
-                        rotate = node.rotation,
-                        pivotX = node.pivotX,
-                        pivotY = node.pivotY,
-                        scaleX = node.scaleX,
-                        scaleY = node.scaleY,
-                        translationX = node.translationX,
-                        translationY = node.translationY,
-                        clipPathData = node.clipPathData,
-                    )
-                    copyInto(builder, node, extraStroke)
-                    builder.clearGroup()
-                }
-                is VectorPath -> builder.addPath(
-                    pathData = node.pathData,
-                    pathFillType = node.pathFillType,
-                    name = node.name,
-                    fill = node.fill,
-                    fillAlpha = 1f,
-                    stroke = if (extraStroke > 0f) (node.stroke ?: node.fill) else node.stroke,
-                    strokeAlpha = 1f,
-                    strokeLineWidth = if (extraStroke > 0f) node.strokeLineWidth + extraStroke else node.strokeLineWidth,
-                    strokeLineCap = node.strokeLineCap,
-                    strokeLineJoin = StrokeJoin.Round,
-                    strokeLineMiter = node.strokeLineMiter,
-                )
-            }
-        }
-    }
-
-    private fun strokeIcon(
-        name: String,
-        block: ImageVector.Builder.() -> Unit
-    ): ImageVector = ImageVector.Builder(
-        name = name,
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f
-    ).apply(block).build()
-
-    /** Genuine Apple SF Symbols from Jetpack_SF_Symbols 1.1.1 (same as FRAMR v1.0.3) */
-    val DeletedRadar: ImageVector by lazy { sfIcon(SfSymbols.Monochrome.SFTrash, targetFill = 0.88f) }
-    val Settings: ImageVector by lazy { sfIcon(SfSymbols.Monochrome.SFSliderHorizontal3, targetFill = 0.88f) }
-    val Back: ImageVector by lazy { sfIcon(SfSymbols.Monochrome.SFChevronBackward, extraStroke = 0.08f, targetFill = 0.78f, offsetX = -0.5f) }
-    val Lock: ImageVector by lazy { sfIcon(SfSymbols.Monochrome.SFLock, targetFill = 0.82f) }
-    val Share: ImageVector by lazy { sfIcon(SfSymbols.Monochrome.SFSquareAndArrowUp, targetFill = 0.88f, offsetY = -0.3f) }
-
-    /** Minimalist Night Phantom ghost silhouette (NYX brand mark). */
-    val Phantom: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "Phantom",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
             viewportWidth = 24f,
-            viewportHeight = 24f
-        ).apply {
-            path(
-                fill = SolidColor(Color.Black),
-                pathFillType = PathFillType.EvenOdd
-            ) {
-                moveTo(12f, 2.6f)
-                curveTo(7.4f, 2.6f, 4.2f, 5.9f, 4.2f, 10.6f)
-                lineTo(4.2f, 19.8f)
-                curveTo(4.2f, 20.8f, 5.3f, 21.4f, 6.1f, 20.8f)
-                lineTo(8.3f, 19.2f)
-                curveTo(8.9f, 18.8f, 9.7f, 18.8f, 10.3f, 19.2f)
-                lineTo(11.4f, 20.0f)
-                curveTo(11.8f, 20.3f, 12.2f, 20.3f, 12.6f, 20.0f)
-                lineTo(13.7f, 19.2f)
-                curveTo(14.3f, 18.8f, 15.1f, 18.8f, 15.7f, 19.2f)
-                lineTo(17.9f, 20.8f)
-                curveTo(18.7f, 21.4f, 19.8f, 20.8f, 19.8f, 19.8f)
-                lineTo(19.8f, 10.6f)
-                curveTo(19.8f, 5.9f, 16.6f, 2.6f, 12f, 2.6f)
-                close()
-                moveTo(9.3f, 9.6f)
-                arcTo(1.25f, 1.55f, 0f, true, false, 9.3f, 12.7f)
-                arcTo(1.25f, 1.55f, 0f, true, false, 9.3f, 9.6f)
-                close()
-                moveTo(14.7f, 9.6f)
-                arcTo(1.25f, 1.55f, 0f, true, false, 14.7f, 12.7f)
-                arcTo(1.25f, 1.55f, 0f, true, false, 14.7f, 9.6f)
-                close()
-            }
-        }.build()
+            viewportHeight = 24f,
+        )
+        for (d in paths) {
+            if (d.isBlank()) continue
+            builder.addPath(
+                pathData = PathParser().parsePathString(d).toNodes(),
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = strokeWidth,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            )
+        }
+        return builder.build()
+    }
+
+    val DeletedRadar: ImageVector by lazy {
+        hugeIcon("DeletedRadar", 1.65f,
+        "M19.5 5.5L18.8803 15.5251C18.7219 18.0864 18.6428 19.3671 18.0008 20.2879C17.6833 20.7431 17.2747 21.1273 16.8007 21.416C15.8421 22 14.559 22 11.9927 22C9.42312 22 8.1383 22 7.17905 21.4149C6.7048 21.1257 6.296 20.7408 5.97868 20.2848C5.33688 19.3626 5.25945 18.0801 5.10461 15.5152L4.5 5.5",
+        "M3 5.5H21M16.0557 5.5L15.3731 4.09173C14.9196 3.15626 14.6928 2.68852 14.3017 2.39681C14.215 2.3321 14.1231 2.27454 14.027 2.2247C13.5939 2 13.0741 2 12.0345 2C10.9688 2 10.436 2 9.99568 2.23412C9.8981 2.28601 9.80498 2.3459 9.71729 2.41317C9.32164 2.7167 9.10063 3.20155 8.65861 4.17126L8.05292 5.5",
+        "M9.5 16.5L9.5 10.5",
+        "M14.5 16.5L14.5 10.5"
+        )
+    }
+
+    val Settings: ImageVector by lazy {
+        hugeIcon("Settings", 1.65f,
+        "M13 4L3 4",
+        "M11 19L3 19",
+        "M21 19L17 19",
+        "M21 11.5L11 11.5",
+        "M21 4L19 4",
+        "M5 11.5L3 11.5",
+        "M14.5 2C14.9659 2 15.1989 2 15.3827 2.07612C15.6277 2.17761 15.8224 2.37229 15.9239 2.61732C16 2.80109 16 3.03406 16 3.5L16 4.5C16 4.96594 16 5.19891 15.9239 5.38268C15.8224 5.62771 15.6277 5.82239 15.3827 5.92388C15.1989 6 14.9659 6 14.5 6C14.0341 6 13.8011 6 13.6173 5.92388C13.3723 5.82239 13.1776 5.62771 13.0761 5.38268C13 5.19891 13 4.96594 13 4.5L13 3.5C13 3.03406 13 2.80109 13.0761 2.61732C13.1776 2.37229 13.3723 2.17761 13.6173 2.07612C13.8011 2 14.0341 2 14.5 2Z",
+        "M12.5 17C12.9659 17 13.1989 17 13.3827 17.0761C13.6277 17.1776 13.8224 17.3723 13.9239 17.6173C14 17.8011 14 18.0341 14 18.5L14 19.5C14 19.9659 14 20.1989 13.9239 20.3827C13.8224 20.6277 13.6277 20.8224 13.3827 20.9239C13.1989 21 12.9659 21 12.5 21C12.0341 21 11.8011 21 11.6173 20.9239C11.3723 20.8224 11.1776 20.6277 11.0761 20.3827C11 20.1989 11 19.9659 11 19.5L11 18.5C11 18.0341 11 17.8011 11.0761 17.6173C11.1776 17.3723 11.3723 17.1776 11.6173 17.0761C11.8011 17 12.0341 17 12.5 17Z",
+        "M9.5 9.5C9.96594 9.5 10.1989 9.5 10.3827 9.57612C10.6277 9.67761 10.8224 9.87229 10.9239 10.1173C11 10.3011 11 10.5341 11 11L11 12C11 12.4659 11 12.6989 10.9239 12.8827C10.8224 13.1277 10.6277 13.3224 10.3827 13.4239C10.1989 13.5 9.96594 13.5 9.5 13.5C9.03406 13.5 8.80109 13.5 8.61732 13.4239C8.37229 13.3224 8.17761 13.1277 8.07612 12.8827C8 12.6989 8 12.4659 8 12L8 11C8 10.5341 8 10.3011 8.07612 10.1173C8.17761 9.87229 8.37229 9.67761 8.61732 9.57612C8.80109 9.5 9.03406 9.5 9.5 9.5Z"
+        )
+    }
+
+    val Back: ImageVector by lazy {
+        hugeIcon("Back", 1.65f,
+        "M15 6C15 6 9.00001 10.4189 9 12C8.99999 13.5812 15 18 15 18"
+        )
+    }
+
+    val Lock: ImageVector by lazy {
+        hugeIcon("Lock", 1.65f,
+        "M12 14.5V17.5M13 14.5C13 15.0523 12.5523 15.5 12 15.5C11.4477 15.5 11 15.0523 11 14.5C11 13.9477 11.4477 13.5 12 13.5C12.5523 13.5 13 13.9477 13 14.5Z",
+        "M16.5 9V6.5C16.5 4.01472 14.4853 2 12 2C9.51471 2 7.49999 4.01472 7.49999 6.5V9",
+        "M4.2678 18.8447C4.49268 20.515 5.87612 21.8235 7.55965 21.9009C8.97627 21.966 10.4153 22 12 22C13.5847 22 15.0237 21.966 16.4403 21.9009C18.1239 21.8235 19.5073 20.515 19.7322 18.8447C19.8789 17.7547 20 16.6376 20 15.5C20 14.3624 19.8789 13.2453 19.7322 12.1553C19.5073 10.485 18.1239 9.17649 16.4403 9.09909C15.0237 9.03397 13.5847 9 12 9C10.4153 9 8.97627 9.03397 7.55965 9.09909C5.87612 9.17649 4.49268 10.485 4.2678 12.1553C4.12104 13.2453 3.99999 14.3624 3.99999 15.5C3.99999 16.6376 4.12104 17.7547 4.2678 18.8447Z"
+        )
+    }
+
+    val Share: ImageVector by lazy {
+        hugeIcon("Share", 1.65f,
+        "M21 6.5C21 8.15685 19.6569 9.5 18 9.5C16.3431 9.5 15 8.15685 15 6.5C15 4.84315 16.3431 3.5 18 3.5C19.6569 3.5 21 4.84315 21 6.5Z",
+        "M9 12C9 13.6569 7.65685 15 6 15C4.34315 15 3 13.6569 3 12C3 10.3431 4.34315 9 6 9C7.65685 9 9 10.3431 9 12Z",
+        "M21 17.5C21 19.1569 19.6569 20.5 18 20.5C16.3431 20.5 15 19.1569 15 17.5C15 15.8431 16.3431 14.5 18 14.5C19.6569 14.5 21 15.8431 21 17.5Z",
+        "M8.72852 10.7495L15.2285 7.75M8.72852 13.25L15.2285 16.2495"
+        )
     }
 
     val Chats: ImageVector by lazy {
-        strokeIcon("Chats") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.85f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(20.5f, 11.4f)
-                curveTo(20.5f, 15.7f, 16.7f, 19.2f, 12f, 19.2f)
-                curveTo(10.5f, 19.2f, 9.1f, 18.8f, 7.9f, 18.2f)
-                lineTo(3.9f, 19.5f)
-                lineTo(5.1f, 15.8f)
-                curveTo(4.1f, 14.5f, 3.5f, 13.0f, 3.5f, 11.4f)
-                curveTo(3.5f, 7.1f, 7.3f, 3.6f, 12f, 3.6f)
-                curveTo(16.7f, 3.6f, 20.5f, 7.1f, 20.5f, 11.4f)
-                close()
-            }
-        }
+        hugeIcon("Chats", 1.65f,
+        "M8.5 14.5H15.5M8.5 9.5H12",
+        "M14.1706 20.8905C18.3536 20.6125 21.6856 17.2332 21.9598 12.9909C22.0134 12.1607 22.0134 11.3009 21.9598 10.4707C21.6856 6.22838 18.3536 2.84913 14.1706 2.57107C12.7435 2.47621 11.2536 2.47641 9.8294 2.57107C5.64639 2.84913 2.31441 6.22838 2.04024 10.4707C1.98659 11.3009 1.98659 12.1607 2.04024 12.9909C2.1401 14.536 2.82343 15.9666 3.62791 17.1746C4.09501 18.0203 3.78674 19.0758 3.30021 19.9978C2.94941 20.6626 2.77401 20.995 2.91484 21.2351C3.05568 21.4752 3.37026 21.4829 3.99943 21.4982C5.24367 21.5285 6.08268 21.1757 6.74868 20.6846C7.1264 20.4061 7.31527 20.2668 7.44544 20.2508C7.5756 20.2348 7.83177 20.3403 8.34401 20.5513C8.8044 20.7409 9.33896 20.8579 9.8294 20.8905C11.2536 20.9852 12.7435 20.9854 14.1706 20.8905Z"
+        )
     }
 
     val ViewOnceEye: ImageVector by lazy {
-        strokeIcon("ViewOnceEye") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.85f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(2.5f, 12f)
-                curveTo(4.8f, 7.6f, 8.2f, 5.5f, 12f, 5.5f)
-                curveTo(15.8f, 5.5f, 19.2f, 7.6f, 21.5f, 12f)
-                curveTo(19.2f, 16.4f, 15.8f, 18.5f, 12f, 18.5f)
-                curveTo(8.2f, 18.5f, 4.8f, 16.4f, 2.5f, 12f)
-                close()
-                moveTo(12f, 9f)
-                arcTo(3f, 3f, 0f, true, false, 12f, 15f)
-                arcTo(3f, 3f, 0f, true, false, 12f, 9f)
-                close()
-            }
-        }
+        hugeIcon("ViewOnceEye", 1.65f,
+        "M21.544 11.045C21.848 11.4713 22 11.6845 22 12C22 12.3155 21.848 12.5287 21.544 12.955C20.1779 14.8706 16.6892 19 12 19C7.31078 19 3.8221 14.8706 2.45604 12.955C2.15201 12.5287 2 12.3155 2 12C2 11.6845 2.15201 11.4713 2.45604 11.045C3.8221 9.12944 7.31078 5 12 5C16.6892 5 20.1779 9.12944 21.544 11.045Z",
+        "M15 12C15 10.3431 13.6569 9 12 9C10.3431 9 9 10.3431 9 12C9 13.6569 10.3431 15 12 15C13.6569 15 15 13.6569 15 12Z"
+        )
     }
 
     val VaultBell: ImageVector by lazy {
-        strokeIcon("VaultBell") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.85f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(18f, 15.5f)
-                lineTo(18f, 10.5f)
-                curveTo(18f, 7.1f, 15.3f, 4.4f, 12f, 4.4f)
-                curveTo(8.7f, 4.4f, 6f, 7.1f, 6f, 10.5f)
-                lineTo(6f, 15.5f)
-                lineTo(4.2f, 17.5f)
-                lineTo(19.8f, 17.5f)
-                close()
-                moveTo(9.8f, 20.2f)
-                curveTo(10.4f, 21.0f, 11.2f, 21.4f, 12f, 21.4f)
-                curveTo(12.8f, 21.4f, 13.6f, 21.0f, 14.2f, 20.2f)
-            }
-        }
+        hugeIcon("VaultBell", 1.65f,
+        "M19 18V9.5C19 5.63401 15.866 2.5 12 2.5C8.13401 2.5 5 5.63401 5 9.5V18",
+        "M20.5 18H3.5",
+        "M13.5 20C13.5 20.8284 12.8284 21.5 12 21.5M10.5 20C10.5 20.8284 11.1716 21.5 12 21.5M12 21.5V20"
+        )
     }
 
     val Search: ImageVector by lazy {
-        strokeIcon("Search") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.95f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(11f, 4.2f)
-                arcTo(6.8f, 6.8f, 0f, true, false, 11f, 17.8f)
-                arcTo(6.8f, 6.8f, 0f, true, false, 11f, 4.2f)
-                close()
-                moveTo(16.2f, 16.2f)
-                lineTo(20.4f, 20.4f)
-            }
-        }
+        hugeIcon("Search", 1.65f,
+        "M17 17L21 21",
+        "M19 11C19 6.58172 15.4183 3 11 3C6.58172 3 3 6.58172 3 11C3 15.4183 6.58172 19 11 19C15.4183 19 19 15.4183 19 11Z"
+        )
     }
 
     val Close: ImageVector by lazy {
-        strokeIcon("Close") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2.0f,
-                strokeLineCap = StrokeCap.Round
-            ) {
-                moveTo(6.2f, 6.2f)
-                lineTo(17.8f, 17.8f)
-                moveTo(17.8f, 6.2f)
-                lineTo(6.2f, 17.8f)
-            }
-        }
+        hugeIcon("Close", 1.65f,
+        "M18 6L6.00081 17.9992M17.9992 18L6 6.00085"
+        )
     }
 
     val Download: ImageVector by lazy {
-        strokeIcon("Download") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.9f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(12f, 4.2f)
-                lineTo(12f, 15.2f)
-                moveTo(7.8f, 11.2f)
-                lineTo(12f, 15.6f)
-                lineTo(16.2f, 11.2f)
-                moveTo(4.8f, 19.2f)
-                lineTo(19.2f, 19.2f)
-            }
-        }
+        hugeIcon("Download", 1.65f,
+        "M16.9504 12.1817C17.1981 12.814 16.5076 13.5726 15.1267 15.0899C13.6702 16.6902 12.9201 17.4904 12 17.5C11.0799 17.4904 10.3298 16.6902 8.87331 15.0899C7.49239 13.5726 6.80193 12.814 7.04964 12.1817C7.05868 12.1586 7.06851 12.1359 7.0791 12.1135C7.34928 11.542 8.24477 11.5029 10 11.5002V4.99998C10 4.53501 10 4.30253 10.0511 4.11179C10.1898 3.59414 10.5941 3.1898 11.1118 3.05111C11.3025 3 11.535 3 12 3C12.4649 3 12.6974 3 12.8882 3.05111C13.4058 3.1898 13.8102 3.59414 13.9489 4.11179C14 4.30253 14 4.53501 14 4.99998V11.5002C15.7552 11.5029 16.6507 11.542 16.9209 12.1135C16.9315 12.1359 16.9413 12.1586 16.9504 12.1817Z",
+        "M5.00006 21H19.0001"
+        )
     }
 
     val Copy: ImageVector by lazy {
-        strokeIcon("Copy") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.85f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(9f, 9f)
-                lineTo(18.5f, 9f)
-                curveTo(19.6f, 9f, 20.5f, 9.9f, 20.5f, 11f)
-                lineTo(20.5f, 19f)
-                curveTo(20.5f, 20.1f, 19.6f, 21f, 18.5f, 21f)
-                lineTo(10.5f, 21f)
-                curveTo(9.4f, 21f, 8.5f, 20.1f, 8.5f, 19f)
-                lineTo(8.5f, 11f)
-                curveTo(8.5f, 9.9f, 9.4f, 9f, 10.5f, 9f)
-                moveTo(15.5f, 9f)
-                lineTo(15.5f, 5.5f)
-                curveTo(15.5f, 4.4f, 14.6f, 3.5f, 13.5f, 3.5f)
-                lineTo(5.5f, 3.5f)
-                curveTo(4.4f, 3.5f, 3.5f, 4.4f, 3.5f, 5.5f)
-                lineTo(3.5f, 13.5f)
-                curveTo(3.5f, 14.6f, 4.4f, 15.5f, 5.5f, 15.5f)
-                lineTo(8.5f, 15.5f)
-            }
-        }
+        hugeIcon("Copy", 1.65f,
+        "M7.5 14.5C7.5 11.2002 7.5 9.55025 8.52513 8.52513C9.55025 7.5 11.2002 7.5 14.5 7.5C17.7998 7.5 19.4497 7.5 20.4749 8.52513C21.5 9.55025 21.5 11.2002 21.5 14.5C21.5 17.7998 21.5 19.4497 20.4749 20.4749C19.4497 21.5 17.7998 21.5 14.5 21.5C11.2002 21.5 9.55025 21.5 8.52513 20.4749C7.5 19.4497 7.5 17.7998 7.5 14.5Z",
+        "M7.5 16.5C6.10355 16.5 5.40533 16.5 4.84402 16.3036C3.83866 15.9518 3.0482 15.1613 2.69641 14.156C2.5 13.5947 2.5 12.8964 2.5 11.5V9.5C2.5 6.20017 2.5 4.55025 3.52513 3.52513C4.55025 2.5 6.20017 2.5 9.5 2.5H11.5C12.8964 2.5 13.5947 2.5 14.156 2.69641C15.1613 3.0482 15.9518 3.83866 16.3036 4.84402C16.5 5.40533 16.5 6.10355 16.5 7.5"
+        )
     }
 
     val LinkPair: ImageVector by lazy {
-        strokeIcon("LinkPair") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.9f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(10.2f, 13.8f)
-                curveTo(11.4f, 15.0f, 13.3f, 15.0f, 14.5f, 13.8f)
-                lineTo(18.2f, 10.1f)
-                curveTo(19.4f, 8.9f, 19.4f, 7.0f, 18.2f, 5.8f)
-                curveTo(17.0f, 4.6f, 15.1f, 4.6f, 13.9f, 5.8f)
-                lineTo(12.2f, 7.5f)
-                moveTo(13.8f, 10.2f)
-                curveTo(12.6f, 9.0f, 10.7f, 9.0f, 9.5f, 10.2f)
-                lineTo(5.8f, 13.9f)
-                curveTo(4.6f, 15.1f, 4.6f, 17.0f, 5.8f, 18.2f)
-                curveTo(7.0f, 19.4f, 8.9f, 19.4f, 10.1f, 18.2f)
-                lineTo(11.8f, 16.5f)
-            }
-        }
+        hugeIcon("LinkPair", 1.65f,
+        "M10 13.229C10.1416 13.4609 10.3097 13.6804 10.5042 13.8828C11.7117 15.1395 13.5522 15.336 14.9576 14.4722C15.218 14.3121 15.4634 14.1157 15.6872 13.8828L18.9266 10.5114C20.3578 9.02184 20.3578 6.60676 18.9266 5.11718C17.4953 3.6276 15.1748 3.62761 13.7435 5.11718L13.03 5.85978",
+        "M10.9703 18.14L10.2565 18.8828C8.82526 20.3724 6.50471 20.3724 5.07345 18.8828C3.64218 17.3932 3.64218 14.9782 5.07345 13.4886L8.31287 10.1172C9.74413 8.62761 12.0647 8.6276 13.4959 10.1172C13.6904 10.3195 13.8584 10.539 14 10.7708"
+        )
     }
 
     val ShieldCheck: ImageVector by lazy {
-        strokeIcon("ShieldCheck") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.85f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(12f, 3.2f)
-                lineTo(19.2f, 6.0f)
-                lineTo(19.2f, 11.6f)
-                curveTo(19.2f, 16.2f, 16.0f, 19.6f, 12f, 21.0f)
-                curveTo(8.0f, 19.6f, 4.8f, 16.2f, 4.8f, 11.6f)
-                lineTo(4.8f, 6.0f)
-                close()
-                moveTo(9.0f, 12.2f)
-                lineTo(11.2f, 14.4f)
-                lineTo(15.4f, 9.8f)
-            }
-        }
+        hugeIcon("ShieldCheck", 1.65f,
+        "M18.7088 3.49534C16.8165 2.55382 14.5009 2 12 2C9.4991 2 7.1835 2.55382 5.29116 3.49534C4.36318 3.95706 3.89919 4.18792 3.4496 4.91378C3 5.63965 3 6.34248 3 7.74814V11.2371C3 16.9205 7.54236 20.0804 10.173 21.4338C10.9067 21.8113 11.2735 22 12 22C12.7265 22 13.0933 21.8113 13.8269 21.4338C16.4576 20.0804 21 16.9205 21 11.2371L21 7.74814C21 6.34249 21 5.63966 20.5504 4.91378C20.1008 4.18791 19.6368 3.95706 18.7088 3.49534Z"
+        )
     }
 
     val Play: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "Play",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f
-        ).apply {
-            path(fill = SolidColor(Color.Black)) {
-                moveTo(8.0f, 5.6f)
-                lineTo(18.8f, 12.0f)
-                lineTo(8.0f, 18.4f)
-                close()
-            }
-        }.build()
+        hugeIcon("Play", 1.65f,
+        "M18.8906 12.846C18.5371 14.189 16.8667 15.138 13.5257 17.0361C10.296 18.8709 8.6812 19.7884 7.37983 19.4196C6.8418 19.2671 6.35159 18.9776 5.95624 18.5787C5 17.6139 5 15.7426 5 12C5 8.2574 5 6.3861 5.95624 5.42132C6.35159 5.02245 6.8418 4.73288 7.37983 4.58042C8.6812 4.21165 10.296 5.12907 13.5257 6.96393C16.8667 8.86197 18.5371 9.811 18.8906 11.154C19.0365 11.7084 19.0365 12.2916 18.8906 12.846Z"
+        )
     }
 
     val AudioWave: ImageVector by lazy {
-        strokeIcon("AudioWave") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2.0f,
-                strokeLineCap = StrokeCap.Round
-            ) {
-                moveTo(4.5f, 10f); lineTo(4.5f, 14f)
-                moveTo(8.2f, 6.5f); lineTo(8.2f, 17.5f)
-                moveTo(12f, 4.5f); lineTo(12f, 19.5f)
-                moveTo(15.8f, 7.5f); lineTo(15.8f, 16.5f)
-                moveTo(19.5f, 10f); lineTo(19.5f, 14f)
-            }
-        }
+        hugeIcon("AudioWave", 1.65f,
+        "M9 3V21",
+        "M6 7V17",
+        "M12 6V18",
+        "M15 9L15 15",
+        "M18 7L18 17",
+        "M21 11L21 13",
+        "M3 11L3 13"
+        )
     }
 
     val Refresh: ImageVector by lazy {
-        strokeIcon("Refresh") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.9f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(19.2f, 11.8f)
-                arcTo(7.2f, 7.2f, 0f, true, true, 16.8f, 6.4f)
-                lineTo(19.5f, 8.6f)
-                moveTo(19.5f, 4.2f)
-                lineTo(19.5f, 8.6f)
-                lineTo(15.1f, 8.6f)
-            }
-        }
+        hugeIcon("Refresh", 1.65f,
+        "M20.0092 2V5.13219C20.0092 5.42605 19.6418 5.55908 19.4537 5.33333C17.6226 3.2875 14.9617 2 12 2C6.47715 2 2 6.47715 2 12C2 17.5228 6.47715 22 12 22C17.5228 22 22 17.5228 22 12"
+        )
     }
 
     val ChevronRight: ImageVector by lazy {
-        strokeIcon("ChevronRight") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2.0f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(9.2f, 5.5f)
-                lineTo(15.7f, 12.0f)
-                lineTo(9.2f, 18.5f)
-            }
-        }
+        hugeIcon("ChevronRight", 1.65f,
+        "M9.00005 6C9.00005 6 15 10.4189 15 12C15 13.5812 9 18 9 18"
+        )
     }
 
     val KeyOtp: ImageVector by lazy {
-        strokeIcon("KeyOtp") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.85f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(8.2f, 8.5f)
-                arcTo(4.2f, 4.2f, 0f, true, false, 8.2f, 16.9f)
-                arcTo(4.2f, 4.2f, 0f, true, false, 8.2f, 8.5f)
-                close()
-                moveTo(12.2f, 12.7f)
-                lineTo(20.5f, 12.7f)
-                moveTo(17.2f, 12.7f)
-                lineTo(17.2f, 16.0f)
-                moveTo(20.0f, 12.7f)
-                lineTo(20.0f, 15.2f)
-            }
-        }
+        hugeIcon("KeyOtp", 1.65f,
+        "M15.5 14.5C18.8137 14.5 21.5 11.8137 21.5 8.5C21.5 5.18629 18.8137 2.5 15.5 2.5C12.1863 2.5 9.5 5.18629 9.5 8.5C9.5 9.38041 9.68962 10.2165 10.0303 10.9697L2.5 18.5V21.5H5.5V19.5H7.5V17.5H9.5L13.0303 13.9697C13.7835 14.3104 14.6196 14.5 15.5 14.5Z",
+        "M17.5 6.5L16.5 7.5"
+        )
     }
 
     val Backspace: ImageVector by lazy {
-        strokeIcon("Backspace") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.85f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(9.2f, 5.5f)
-                lineTo(20.2f, 5.5f)
-                curveTo(21.0f, 5.5f, 21.5f, 6.0f, 21.5f, 6.8f)
-                lineTo(21.5f, 17.2f)
-                curveTo(21.5f, 18.0f, 21.0f, 18.5f, 20.2f, 18.5f)
-                lineTo(9.2f, 18.5f)
-                lineTo(3.2f, 12.0f)
-                close()
-                moveTo(12.4f, 9.6f)
-                lineTo(17.2f, 14.4f)
-                moveTo(17.2f, 9.6f)
-                lineTo(12.4f, 14.4f)
-            }
-        }
+        hugeIcon("Backspace", 1.65f,
+        "M4.47461 6.10018L5.31543 18.1768C5.40886 19.3365 6.28178 21.5536 8.51889 21.8022C10.756 22.0507 15.2503 21.9951 16.0699 21.9951C16.8895 21.9951 19.0128 21.4136 19.0128 19.0059C19.0128 16.5756 16.9833 15.9419 15.7077 15.9635H12.0554M12.0554 15.9635C12.0607 15.7494 12.1515 15.5372 12.3278 15.3828L14.487 13.4924M12.0554 15.9635C12.0497 16.1919 12.1412 16.4224 12.33 16.5864L14.487 18.4609M19.4701 5.82422L19.0023 13.4792",
+        "M3 5.49561H21M16.0555 5.49561L15.3729 4.08911C14.9194 3.15481 14.6926 2.68766 14.3015 2.39631C14.2148 2.33168 14.1229 2.2742 14.0268 2.22442C13.5937 2 13.0739 2 12.0343 2C10.9686 2 10.4358 2 9.99549 2.23383C9.89791 2.28565 9.80479 2.34547 9.7171 2.41265C9.32145 2.7158 9.10044 3.20004 8.65842 4.16854L8.05273 5.49561"
+        )
     }
 
     val ArrowUp: ImageVector by lazy {
-        strokeIcon("ArrowUp") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2.2f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(12f, 18.5f)
-                lineTo(12f, 5.8f)
-                moveTo(6.8f, 11.0f)
-                lineTo(12f, 5.6f)
-                lineTo(17.2f, 11.0f)
-            }
-        }
+        hugeIcon("ArrowUp", 1.65f,
+        "M12 5.5V19",
+        "M18 11C18 11 13.5811 5.00001 12 5C10.4188 4.99999 6 11 6 11"
+        )
     }
 
     val EclipseEye: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "NyxEclipseEye",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f
-        ).apply {
-            path(
-                fill = SolidColor(Color.Black),
-                pathFillType = PathFillType.EvenOdd
-            ) {
-                // Almond eye outer silhouette
-                moveTo(2f, 12f)
-                curveTo(4.6f, 7.6f, 8.1f, 5.6f, 12f, 5.6f)
-                curveTo(15.9f, 5.6f, 19.4f, 7.6f, 22f, 12f)
-                curveTo(19.4f, 16.4f, 15.9f, 18.4f, 12f, 18.4f)
-                curveTo(8.1f, 18.4f, 4.6f, 16.4f, 2f, 12f)
-                close()
-                // Inner circular iris cutout
-                moveTo(12f, 8.3f)
-                curveTo(9.96f, 8.3f, 8.3f, 9.96f, 8.3f, 12f)
-                curveTo(8.3f, 14.04f, 9.96f, 15.7f, 12f, 15.7f)
-                curveTo(14.04f, 15.7f, 15.7f, 14.04f, 15.7f, 12f)
-                curveTo(15.7f, 9.96f, 14.04f, 8.3f, 12f, 8.3f)
-                close()
-            }
-            // Crescent pupil mark inside
-            path(fill = SolidColor(Color.Black)) {
-                moveTo(11.3f, 9.6f)
-                curveTo(10.0f, 10.1f, 9.4f, 11.5f, 9.9f, 12.8f)
-                curveTo(10.4f, 14.1f, 11.8f, 14.7f, 13.1f, 14.2f)
-                curveTo(13.6f, 14.0f, 14.0f, 13.6f, 14.3f, 13.1f)
-                curveTo(13.2f, 13.3f, 12.1f, 12.7f, 11.7f, 11.7f)
-                curveTo(11.3f, 10.9f, 11.5f, 10.1f, 12.0f, 9.5f)
-                curveTo(11.8f, 9.5f, 11.5f, 9.5f, 11.3f, 9.6f)
-                close()
-            }
-        }.build()
+        hugeIcon("EclipseEye", 1.65f,
+        "M19.439 15.439C20.3636 14.5212 21.0775 13.6091 21.544 12.955C21.848 12.5287 22 12.3155 22 12C22 11.6845 21.848 11.4713 21.544 11.045C20.1779 9.12944 16.6892 5 12 5C11.0922 5 10.2294 5.15476 9.41827 5.41827M6.74742 6.74742C4.73118 8.1072 3.24215 9.94266 2.45604 11.045C2.15201 11.4713 2 11.6845 2 12C2 12.3155 2.15201 12.5287 2.45604 12.955C3.8221 14.8706 7.31078 19 12 19C13.9908 19 15.7651 18.2557 17.2526 17.2526",
+        "M9.85786 10C9.32783 10.53 9 11.2623 9 12.0711C9 13.6887 10.3113 15 11.9289 15C12.7377 15 13.47 14.6722 14 14.1421",
+        "M3 3L21 21"
+        )
     }
 
     val Pin: ImageVector by lazy {
-        strokeIcon("NyxPin") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.85f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(15.5f, 4.5f)
-                lineTo(19.5f, 8.5f)
-                lineTo(16.5f, 11.5f)
-                lineTo(16.5f, 14.5f)
-                lineTo(14.5f, 16.5f)
-                lineTo(7.5f, 9.5f)
-                lineTo(9.5f, 7.5f)
-                lineTo(12.5f, 7.5f)
-                close()
-                moveTo(11f, 13f)
-                lineTo(5f, 19f)
-            }
-        }
+        hugeIcon("Pin", 1.65f,
+        "M3 21L8 16",
+        "M13.2585 18.8714C9.51516 18.0215 5.97844 14.4848 5.12853 10.7415C4.99399 10.1489 4.92672 9.85266 5.12161 9.37197C5.3165 8.89129 5.55457 8.74255 6.03071 8.44509C7.10705 7.77265 8.27254 7.55888 9.48209 7.66586C11.1793 7.81598 12.0279 7.89104 12.4512 7.67048C12.8746 7.44991 13.1622 6.93417 13.7376 5.90269L14.4664 4.59604C14.9465 3.73528 15.1866 3.3049 15.7513 3.10202C16.316 2.89913 16.6558 3.02199 17.3355 3.26771C18.9249 3.84236 20.1576 5.07505 20.7323 6.66449C20.978 7.34417 21.1009 7.68401 20.898 8.2487C20.6951 8.8134 20.2647 9.05346 19.4039 9.53358L18.0672 10.2792C17.0376 10.8534 16.5229 11.1406 16.3024 11.568C16.0819 11.9955 16.162 12.8256 16.3221 14.4859C16.4399 15.7068 16.2369 16.88 15.5555 17.9697C15.2577 18.4458 15.1088 18.6839 14.6283 18.8786C14.1477 19.0733 13.8513 19.006 13.2585 18.8714Z"
+        )
     }
 
     val Archive: ImageVector by lazy {
-        strokeIcon("NyxArchive") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.85f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(4f, 5.5f)
-                lineTo(20f, 5.5f)
-                lineTo(20f, 9f)
-                lineTo(4f, 9f)
-                close()
-                moveTo(5.5f, 9f)
-                lineTo(5.5f, 18.5f)
-                curveTo(5.5f, 19.3f, 6.2f, 20f, 7f, 20f)
-                lineTo(17f, 20f)
-                curveTo(17.8f, 20f, 18.5f, 19.3f, 18.5f, 18.5f)
-                lineTo(18.5f, 9f)
-                moveTo(10f, 13f)
-                lineTo(14f, 13f)
-            }
-        }
+        hugeIcon("Archive", 1.65f,
+        "M13 2H11C7.22876 2 5.34315 2 4.17157 3.17157C3 4.34315 3 6.22876 3 10V14C3 17.7712 3 19.6569 4.17157 20.8284C5.34315 22 7.22876 22 11 22H13C16.7712 22 18.6569 22 19.8284 20.8284C21 19.6569 21 17.7712 21 14V10C21 6.22876 21 4.34315 19.8284 3.17157C18.6569 2 16.7712 2 13 2Z",
+        "M21 12H3",
+        "M15 7H9",
+        "M15 17H9"
+        )
     }
 
     val Wallpaper: ImageVector by lazy {
-        strokeIcon("NyxWallpaper") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.85f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(5f, 4.5f)
-                lineTo(19f, 4.5f)
-                curveTo(20.1f, 4.5f, 21f, 5.4f, 21f, 6.5f)
-                lineTo(21f, 17.5f)
-                curveTo(21f, 18.6f, 20.1f, 19.5f, 19f, 19.5f)
-                lineTo(5f, 19.5f)
-                curveTo(3.9f, 19.5f, 3f, 18.6f, 3f, 17.5f)
-                lineTo(3f, 6.5f)
-                curveTo(3f, 5.4f, 3.9f, 4.5f, 5f, 4.5f)
-                close()
-                moveTo(4.5f, 16.5f)
-                lineTo(9.5f, 11.5f)
-                lineTo(13.5f, 15.5f)
-                lineTo(16f, 13f)
-                lineTo(19.5f, 16.5f)
-            }
-            path(fill = SolidColor(Color.Black)) {
-                moveTo(15.5f, 8.2f)
-                curveTo(14.7f, 8.2f, 14f, 8.9f, 14f, 9.7f)
-                curveTo(14f, 10.5f, 14.7f, 11.2f, 15.5f, 11.2f)
-                curveTo(16.3f, 11.2f, 17f, 10.5f, 17f, 9.7f)
-                curveTo(17f, 8.9f, 16.3f, 8.2f, 15.5f, 8.2f)
-                close()
-            }
-        }
+        hugeIcon("Wallpaper", 1.65f,
+        "M6.0,7.5a1.5,1.5 0 1,0 3.0,0a1.5,1.5 0 1,0 -3.0,0",
+        "M2.5 12C2.5 7.52166 2.5 5.28249 3.89124 3.89124C5.28249 2.5 7.52166 2.5 12 2.5C16.4783 2.5 18.7175 2.5 20.1088 3.89124C21.5 5.28249 21.5 7.52166 21.5 12C21.5 16.4783 21.5 18.7175 20.1088 20.1088C18.7175 21.5 16.4783 21.5 12 21.5C7.52166 21.5 5.28249 21.5 3.89124 20.1088C2.5 18.7175 2.5 16.4783 2.5 12Z",
+        "M5 21C9.37246 15.775 14.2741 8.88406 21.4975 13.5424"
+        )
     }
 
     val Check: ImageVector by lazy {
-        strokeIcon("NyxCheck") {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2.1f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(5f, 12.5f)
-                lineTo(9.8f, 17.2f)
-                lineTo(19f, 7.5f)
-            }
-        }
+        hugeIcon("Check", 1.65f,
+        "M5 14L8.5 17.5L19 6.5"
+        )
     }
 
     val Sun: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "Sun",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f
-        ).apply {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.9f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(12f, 7.5f)
-                arcToRelative(4.5f, 4.5f, 0f, true, true, 0f, 9f)
-                arcToRelative(4.5f, 4.5f, 0f, true, true, 0f, -9f)
-                moveTo(12f, 2.5f); lineTo(12f, 4.5f)
-                moveTo(12f, 19.5f); lineTo(12f, 21.5f)
-                moveTo(4.5f, 12f); lineTo(2.5f, 12f)
-                moveTo(21.5f, 12f); lineTo(19.5f, 12f)
-                moveTo(6.3f, 6.3f); lineTo(4.9f, 4.9f)
-                moveTo(19.1f, 19.1f); lineTo(17.7f, 17.7f)
-                moveTo(17.7f, 6.3f); lineTo(19.1f, 4.9f)
-                moveTo(4.9f, 19.1f); lineTo(6.3f, 17.7f)
-            }
-        }.build()
+        hugeIcon("Sun", 1.65f,
+        "M17 12C17 14.7614 14.7614 17 12 17C9.23858 17 7 14.7614 7 12C7 9.23858 9.23858 7 12 7C14.7614 7 17 9.23858 17 12Z",
+        "M12 2V3.5M12 20.5V22M19.0708 19.0713L18.0101 18.0106M5.98926 5.98926L4.9286 4.9286M22 12H20.5M3.5 12H2M19.0713 4.92871L18.0106 5.98937M5.98975 18.0107L4.92909 19.0714"
+        )
     }
 
     val Moon: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "Moon",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f
-        ).apply {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.9f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(20.5f, 14.5f)
-                arcToRelative(8.5f, 8.5f, 0f, true, true, -11f, -11f)
-                arcToRelative(7f, 7f, 0f, false, false, 11f, 11f)
-                close()
-            }
-        }.build()
+        hugeIcon("Moon", 1.65f,
+        "M21.5 14.0784C20.3003 14.7189 18.9301 15.0821 17.4751 15.0821C12.7491 15.0821 8.91792 11.2509 8.91792 6.52485C8.91792 5.06986 9.28105 3.69968 9.92163 2.5C5.66765 3.49698 2.5 7.31513 2.5 11.8731C2.5 17.1899 6.8101 21.5 12.1269 21.5C16.6849 21.5 20.503 18.3324 21.5 14.0784Z"
+        )
+    }
+
+    val Info: ImageVector by lazy {
+        hugeIcon("Info", 1.65f,
+        "M2.0,12.0a10.0,10.0 0 1,0 20.0,0a10.0,10.0 0 1,0 -20.0,0",
+        "M12 16V12",
+        "M12.125 8.25H12M12.25 8.25C12.25 8.11193 12.1381 8 12 8C11.8619 8 11.75 8.11193 11.75 8.25C11.75 8.38807 11.8619 8.5 12 8.5C12.1381 8.5 12.25 8.38807 12.25 8.25Z"
+        )
+    }
+
+    val Phantom: ImageVector by lazy {
+        hugeIcon("Phantom", 1.65f,
+            "M12 3C7.5 3 5 6.4 5 12.2C5 16.4 6.2 19.8 8.3 19.8C9.7 19.8 10.4 18.6 12 18.6C13.6 18.6 14.3 19.8 15.7 19.8C17.8 19.8 19 16.4 19 12.2C19 6.4 16.5 3 12 3Z",
+            "M9.4 10.2V12.8",
+            "M14.6 10.2V12.8"
+        )
     }
 }

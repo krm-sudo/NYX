@@ -1,11 +1,6 @@
 package com.app.nyx.ui.screens
 
-import android.widget.Toast
 import androidx.compose.foundation.background
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,49 +9,43 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import com.app.nyx.data.NyxEngineClient
 import com.app.nyx.data.WaMessage
-import com.app.nyx.ui.components.NyxFormatters
 import com.app.nyx.ui.components.NyxIcons
 import com.app.nyx.ui.components.bouncyClickable
+import com.app.nyx.ui.components.formatChatTime
+import com.app.nyx.ui.components.formatDayHeader
 import com.app.nyx.ui.theme.LocalNyxPalette
-import kotlinx.coroutines.launch
-import java.io.File
+import com.app.nyx.ui.theme.NyxMonoFontFamily
 
+/**
+ * Unslopped Beeper Nocturnal Instrument Deleted Radar Screen:
+ * - Quiet 56dp header ("Dihapus" + red text action "Bersihkan")
+ * - Forensic log cards with 3dp crimson left accent bar, mono timestamp, zero clunky badges
+ */
 @Composable
 fun DeletedRadarScreen(
     deletedMessages: List<WaMessage>,
@@ -65,265 +54,154 @@ fun DeletedRadarScreen(
     onClearAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalNyxPalette.current
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var showClearConfirm by remember { mutableStateOf(false) }
+    val c = LocalNyxPalette.current
 
-    if (showClearConfirm) {
-        AlertDialog(
-            onDismissRequest = { showClearConfirm = false },
-            containerColor = palette.surfaceElevated,
-            title = { Text("Bersihkan Riwayat Dihapus?", color = palette.textPrimary, fontWeight = FontWeight.SemiBold) },
-            text = { Text("Semua pesan di daftar Dihapus akan dihapus permanen dari Nyx.", color = palette.textSecondary) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showClearConfirm = false
-                    onClearAll()
-                }) {
-                    Text("Bersihkan", color = palette.danger, fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearConfirm = false }) {
-                    Text("Batal", color = palette.accent)
-                }
-            }
-        )
-    }
-
-    LazyColumn(
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .background(palette.background),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 124.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .background(c.background)
+            .statusBarsPadding()
     ) {
-        item(key = "deleted_header") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "Dihapus",
-                            fontSize = 30.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-0.8).sp,
-                            color = palette.textPrimary
-                        )
-                        if (deletedMessages.isNotEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(palette.accentSoft)
-                                    .padding(horizontal = 9.dp, vertical = 3.dp)
-                            ) {
-                                Text(
-                                    text = "${deletedMessages.size}",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = palette.accent
-                                )
-                            }
-                        }
-                    }
-                    if (deletedMessages.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(palette.dangerSoft)
-                                .border(1.dp, palette.danger.copy(alpha = 0.3f), CircleShape)
-                                .bouncyClickable { showClearConfirm = true }
-                                .defaultMinSize(minHeight = 40.dp).padding(horizontal = 14.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = "Bersihkan",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.danger
-                            )
-                        }
-                    }
-                }
+        // Quiet 56dp Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Dihapus",
+                color = c.textPrimary,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = (-0.5).sp
+            )
+            if (deletedMessages.isNotEmpty()) {
+                Text(
+                    text = "Bersihkan",
+                    color = c.danger,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .bouncyClickable { onClearAll() }
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                )
             }
         }
 
         if (deletedMessages.isEmpty()) {
-            item(key = "empty_deleted") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 36.dp, vertical = 80.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+                    .padding(bottom = 110.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
                         imageVector = NyxIcons.DeletedRadar,
                         contentDescription = null,
-                        tint = palette.textMuted,
-                        modifier = Modifier.size(44.dp)
+                        tint = c.textMuted,
+                        modifier = Modifier.size(30.dp)
                     )
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "Belum Ada Pesan Dihapus",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.textPrimary
+                        text = "Belum ada pesan dihapus",
+                        color = c.textSecondary,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Medium
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Pesan yang ditarik otomatis tersimpan di sini.",
-                        fontSize = 14.sp,
-                        color = palette.textSecondary,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 20.sp
+                        text = "Pesan yang ditarik pengirim akan tersimpan di sini",
+                        color = c.textMuted,
+                        fontSize = 12.5.sp
                     )
                 }
             }
         } else {
-            items(deletedMessages, key = { it.id }) { msg ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .height(IntrinsicSize.Min)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(palette.surface)
-                        
-                        .clickable {
-                            if (msg.text.isNotBlank()) {
-                                NyxFormatters.copyToClipboard(context, "Pesan Dihapus", msg.text, "Pesan disalin")
-                            }
-                        }
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(4.dp)
-                            .fillMaxHeight()
-                            .background(
-                                Brush.verticalGradient(listOf(palette.danger, palette.accent))
-                            )
-                    )
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 120.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(deletedMessages, key = { it.id }) { msg ->
+                    val shape = RoundedCornerShape(topStart = 4.dp, topEnd = 12.dp, bottomEnd = 12.dp, bottomStart = 4.dp)
+                    val accentBarColor = c.danger
                     Column(
                         modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 14.dp, vertical = 14.dp)
+                            .fillMaxWidth()
+                            .clip(shape)
+                            .background(c.surface)
+                            .border(1.dp, c.divider, shape)
+                            .drawBehind {
+                                drawRect(
+                                    color = accentBarColor,
+                                    topLeft = Offset.Zero,
+                                    size = Size(3.dp.toPx(), size.height)
+                                )
+                            }
+                            .clickable {
+                                if (msg.mediaPath.isNotBlank()) onPreviewMedia(msg)
+                            }
+                            .padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp)
                     ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = msg.senderName.ifBlank { msg.chatName },
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.5.sp,
-                            color = palette.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.surfaceElevated)
-                                    .bouncyClickable { onDeleteItem(msg) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = NyxIcons.DeletedRadar,
-                                    contentDescription = "Hapus",
-                                    tint = palette.textMuted,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(3.dp))
-
-                    Text(
-                        text = "${msg.chatName} • ${NyxFormatters.formatFullDateTime(msg.timestamp)}",
-                        fontSize = 12.sp,
-                        color = palette.textMuted
-                    )
-
-                    if (msg.mediaPath.isNotBlank() && File(msg.mediaPath).exists()) {
-                        Spacer(Modifier.height(10.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(160.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onPreviewMedia(msg) }
-                        ) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(File(msg.mediaPath))
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(8.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.65f))
-                                    .bouncyClickable {
-                                        scope.launch {
-                                            NyxEngineClient.saveMediaToGallery(context, msg)
-                                                .onSuccess { p ->
-                                                    Toast.makeText(context, "Tersimpan di $p", Toast.LENGTH_LONG).show()
-                                                }
-                                        }
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                            ) {
-                                Text(
-                                    text = "Simpan",
-                                    fontSize = 11.5.sp,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                    }
-
-                    if (msg.text.isNotBlank()) {
-                        Spacer(Modifier.height(10.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(palette.background.copy(alpha = 0.65f))
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = msg.text,
-                                fontSize = 15.sp,
-                                color = palette.textPrimary,
-                                lineHeight = 21.sp
+                                text = msg.senderName.ifBlank { msg.chatName },
+                                color = c.textPrimary,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "${formatDayHeader(msg.timestamp)} · ${formatChatTime(msg.timestamp)}",
+                                color = c.textMuted,
+                                fontFamily = NyxMonoFontFamily,
+                                fontSize = 11.5.sp
                             )
                         }
-                    }
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = when {
+                                    msg.text.isNotBlank() -> msg.text
+                                    msg.mediaType == "image" -> "Foto dihapus"
+                                    msg.mediaType == "video" -> "Video dihapus"
+                                    msg.mediaType == "audio" -> "Pesan suara dihapus"
+                                    else -> "Media dihapus"
+                                },
+                                color = c.textSecondary,
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Icon(
+                                imageVector = NyxIcons.Close,
+                                contentDescription = "Hapus log",
+                                tint = c.textMuted,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clickable { onDeleteItem(msg) }
+                            )
+                        }
                     }
                 }
             }

@@ -19,8 +19,7 @@ import com.app.nyx.R
 import com.app.nyx.data.NyxThemeMode
 
 /**
- * Bundled Inter font family (ported 1:1 from FRAMR v1.0.3) so typography stays crisp,
- * proportional, and Apple SF Pro-like across every Android device & system font.
+ * Primary UI sans-serif family for Nyx Beeper Nocturnal Instrument.
  */
 val InterFontFamily = FontFamily(
     Font(R.font.inter_regular, FontWeight.Normal),
@@ -30,6 +29,17 @@ val InterFontFamily = FontFamily(
     Font(R.font.inter_extrabold, FontWeight.ExtraBold)
 )
 
+/**
+ * Bundled Monospace telemetry font family for timestamps, 1x/deleted counters,
+ * phone numbers, pairing codes, and step numbers.
+ */
+val NyxMonoFontFamily = FontFamily(
+    Font(R.font.nyx_mono_regular, FontWeight.Normal),
+    Font(R.font.nyx_mono_regular, FontWeight.Medium),
+    Font(R.font.nyx_mono_bold, FontWeight.SemiBold),
+    Font(R.font.nyx_mono_bold, FontWeight.Bold)
+)
+
 @Immutable
 data class NyxPalette(
     val isDark: Boolean,
@@ -37,11 +47,15 @@ data class NyxPalette(
     val surface: Color,
     val surfaceElevated: Color,
     val divider: Color,
+    val hairlineStrong: Color,
     val textPrimary: Color,
     val textSecondary: Color,
     val textMuted: Color,
     val accent: Color,
     val accentSoft: Color,
+    val accentBorder: Color,
+    val ctaBg: Color,
+    val ctaText: Color,
     val danger: Color,
     val dangerSoft: Color,
     val success: Color,
@@ -53,50 +67,58 @@ data class NyxPalette(
     val bubbleDeletedBorder: Color
 )
 
-/** Unslopped Beeper Nocturnal Instrument Dark (Graphite #141415 + Surface #19191B + Restrained Violet #9D7BFF) */
+/** Unslopped Beeper Nocturnal Instrument Dark */
 val IosDarkPalette = NyxPalette(
     isDark = true,
     background = Color(0xFF141415),
     surface = Color(0xFF19191B),
     surfaceElevated = Color(0xFF232326),
-    divider = Color(0x1AEDEDED),
+    divider = Color(0x14EDEDED),
+    hairlineStrong = Color(0x24EDEDED),
     textPrimary = Color(0xFFEDEDED),
-    textSecondary = Color(0xFFA6A6AC),
-    textMuted = Color(0xFF88888F),
+    textSecondary = Color(0xFFA1A1A6),
+    textMuted = Color(0xFF85858B),
     accent = Color(0xFF9D7BFF),
     accentSoft = Color(0xFF251F36),
-    danger = Color(0xFFF25F64),
-    dangerSoft = Color(0x22F25F64),
+    accentBorder = Color(0x479D7BFF),
+    ctaBg = Color(0xFFEDEDED),
+    ctaText = Color(0xFF0F0F10),
+    danger = Color(0xFFE5484D),
+    dangerSoft = Color(0x22E5484D),
     success = Color(0xFF4CC38A),
     successSoft = Color(0x224CC38A),
     warning = Color(0xFFE5A93C),
     bubbleIncoming = Color(0xFF19191B),
     bubbleOutgoing = Color(0xFF251F36),
     bubbleDeletedBg = Color(0xFF19191B),
-    bubbleDeletedBorder = Color(0x99F25F64)
+    bubbleDeletedBorder = Color(0xFFE5484D)
 )
 
-/** Unslopped Beeper Nocturnal Instrument Light (Crisp #FAFAFA + Pure White #FFFFFF + Deep Violet #6D28D9) */
+/** Unslopped Beeper Nocturnal Instrument Light */
 val IosLightPalette = NyxPalette(
     isDark = false,
     background = Color(0xFFFAFAFA),
     surface = Color(0xFFFFFFFF),
     surfaceElevated = Color(0xFFF2F2F5),
-    divider = Color(0x1A171717),
+    divider = Color(0x14171717),
+    hairlineStrong = Color(0x24171717),
     textPrimary = Color(0xFF171717),
     textSecondary = Color(0xFF525258),
-    textMuted = Color(0xFF636369),
+    textMuted = Color(0xFF737378),
     accent = Color(0xFF6D28D9),
     accentSoft = Color(0xFFF3EEFF),
-    danger = Color(0xFFC8282D),
-    dangerSoft = Color(0x1AC8282D),
-    success = Color(0xFF15803D),
-    successSoft = Color(0x1A15803D),
+    accentBorder = Color(0x386D28D9),
+    ctaBg = Color(0xFF171717),
+    ctaText = Color(0xFFFAFAFA),
+    danger = Color(0xFFDC2626),
+    dangerSoft = Color(0x1ADC2626),
+    success = Color(0xFF16A34A),
+    successSoft = Color(0x1A16A34A),
     warning = Color(0xFFD97706),
     bubbleIncoming = Color(0xFFFFFFFF),
     bubbleOutgoing = Color(0xFFF3EEFF),
     bubbleDeletedBg = Color(0xFFFFFFFF),
-    bubbleDeletedBorder = Color(0x88C8282D)
+    bubbleDeletedBorder = Color(0xFFDC2626)
 )
 
 val LocalNyxPalette = staticCompositionLocalOf { IosDarkPalette }
@@ -104,76 +126,73 @@ val LocalNyxPalette = staticCompositionLocalOf { IosDarkPalette }
 private val NyxTypography = Typography(
     displayLarge = TextStyle(
         fontFamily = InterFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 34.sp,
-        lineHeight = 40.sp,
-        letterSpacing = (-0.9).sp
+        fontWeight = FontWeight.Medium,
+        fontSize = 28.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.6).sp
     ),
     displaySmall = TextStyle(
         fontFamily = InterFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 32.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.8).sp
+        fontWeight = FontWeight.Medium,
+        fontSize = 24.sp,
+        lineHeight = 30.sp,
+        letterSpacing = (-0.5).sp
     ),
     headlineSmall = TextStyle(
         fontFamily = InterFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 22.sp,
-        lineHeight = 27.sp,
-        letterSpacing = (-0.4).sp
+        fontWeight = FontWeight.Medium,
+        fontSize = 20.sp,
+        lineHeight = 25.sp,
+        letterSpacing = (-0.3).sp
     ),
     titleLarge = TextStyle(
         fontFamily = InterFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        lineHeight = 23.sp,
-        letterSpacing = (-0.25).sp
+        fontWeight = FontWeight.Medium,
+        fontSize = 17.sp,
+        lineHeight = 22.sp,
+        letterSpacing = (-0.2).sp
     ),
     titleMedium = TextStyle(
         fontFamily = InterFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 21.sp,
+        fontWeight = FontWeight.Medium,
+        fontSize = 15.sp,
+        lineHeight = 20.sp,
         letterSpacing = (-0.15).sp
     ),
     bodyLarge = TextStyle(
         fontFamily = InterFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 15.5.sp,
+        fontSize = 14.5.sp,
         lineHeight = 21.sp,
-        letterSpacing = (-0.1).sp
+        letterSpacing = (-0.05).sp
     ),
     bodyMedium = TextStyle(
         fontFamily = InterFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 19.sp,
-        letterSpacing = (-0.05).sp
+        fontSize = 13.5.sp,
+        lineHeight = 19.sp
     ),
     bodySmall = TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = NyxMonoFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 16.sp
+        fontSize = 11.5.sp,
+        lineHeight = 15.sp
     ),
     labelLarge = TextStyle(
         fontFamily = InterFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp,
-        lineHeight = 16.sp,
-        letterSpacing = (-0.1).sp
+        fontWeight = FontWeight.Medium,
+        fontSize = 13.5.sp,
+        lineHeight = 17.sp
     ),
     labelMedium = TextStyle(
-        fontFamily = InterFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontFamily = NyxMonoFontFamily,
+        fontWeight = FontWeight.Medium,
         fontSize = 11.5.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.4.sp
+        lineHeight = 14.sp
     ),
     labelSmall = TextStyle(
-        fontFamily = InterFontFamily,
-        fontWeight = FontWeight.Medium,
+        fontFamily = NyxMonoFontFamily,
+        fontWeight = FontWeight.Normal,
         fontSize = 10.5.sp,
         lineHeight = 12.sp
     )
@@ -185,7 +204,6 @@ fun NyxTheme(
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
-    // Strictly iOS Light & iOS Dark (no extra Android theme bloat)
     val isDark = when (themeMode) {
         NyxThemeMode.LIGHT -> false
         NyxThemeMode.DARK, NyxThemeMode.OLED -> true

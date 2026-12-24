@@ -1,11 +1,11 @@
 package com.app.nyx.ui.screens
 
 import android.net.Uri
+import android.widget.MediaController
 import android.widget.Toast
 import android.widget.VideoView
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.viewinterop.AndroidView
-import kotlinx.coroutines.delay
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,14 +25,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,21 +45,29 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import com.app.nyx.data.NyxEngineClient
 import com.app.nyx.data.WaMessage
-import com.app.nyx.ui.components.NyxFormatters
+import com.app.nyx.data.saveStatusToGallery
 import com.app.nyx.ui.components.NyxIcons
 import com.app.nyx.ui.components.bouncyClickable
+import com.app.nyx.ui.components.formatChatTime
 import com.app.nyx.ui.theme.LocalNyxPalette
+import com.app.nyx.ui.theme.NyxMonoFontFamily
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
+/**
+ * Unslopped Beeper Nocturnal Instrument Media Vault Screen:
+ * - Quiet 56dp header ("Media" + red "Bersihkan")
+ * - Segmented filter bar ("Semua", "Sekali Lihat") + hairline
+ * - 2-column nested-radius vault cards (14dp outer -> 4dp pad -> 10dp inner 4:3 thumb)
+ */
 @Composable
 fun ViewOnceMediaScreen(
     mediaMessages: List<WaMessage>,
@@ -72,400 +76,179 @@ fun ViewOnceMediaScreen(
     onClearAll: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalNyxPalette.current
-    val context = LocalContext.current
-    var onlyViewOnce by remember { mutableStateOf(false) }
-    var showClearConfirm by remember { mutableStateOf(false) }
-    val savedIds = remember(mediaMessages, showClearConfirm) {
-        NyxEngineClient.getSavedMediaIds(context)
+    val c = LocalNyxPalette.current
+    var viewOnceOnly by remember { mutableStateOf(false) }
+
+    val visible = remember(mediaMessages, viewOnceOnly) {
+        if (viewOnceOnly) mediaMessages.filter { it.isViewOnce } else mediaMessages
     }
 
-    val filtered = remember(mediaMessages, onlyViewOnce) {
-        mediaMessages.filter { msg ->
-            (!onlyViewOnce || msg.isViewOnce) && msg.mediaPath.isNotBlank() && File(msg.mediaPath).exists()
-        }
-    }
-
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .background(palette.background),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 124.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .background(c.background)
+            .statusBarsPadding()
     ) {
-        item(span = { GridItemSpan(2) }, key = "vo_header") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(top = 12.dp, bottom = 8.dp)
-            ) {
-                if (showClearConfirm) {
-                    val savedItems = filtered.filter { it.id in savedIds }
-                    val unsavedCount = filtered.size - savedItems.size
-                    AlertDialog(
-                        onDismissRequest = { showClearConfirm = false },
-                        containerColor = palette.surfaceElevated,
-                        title = {
-                            Text(
-                                text = if (unsavedCount > 0) "Ada Media Belum Diunduh" else "Bersihkan Riwayat Media?",
-                                color = palette.textPrimary,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        },
-                        text = {
-                            val msgText = when {
-                                unsavedCount == 0 -> "Semua ${filtered.size} media di sini sudah tersimpan di Galeri. Bersihkan daftar sekarang?"
-                                savedItems.isNotEmpty() -> "${savedItems.size} media sudah diunduh ke Galeri, tapi masih ada $unsavedCount media yang belum kamu unduh. Pilih hapus yang sudah diunduh saja atau hapus semua?"
-                                else -> "Belum ada media di sini yang diunduh ke Galeri ($unsavedCount media). Tetap hapus semuanya dari Nyx?"
-                            }
-                            Text(text = msgText, color = palette.textSecondary)
-                        },
-                        confirmButton = {
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                if (unsavedCount > 0 && savedItems.isNotEmpty()) {
-                                    TextButton(onClick = {
-                                        showClearConfirm = false
-                                        onDeleteSavedOnly(savedItems)
-                                    }) {
-                                        Text("Hapus yg Diunduh (${savedItems.size})", color = palette.accent, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                                TextButton(onClick = {
-                                    showClearConfirm = false
-                                    onClearAll(onlyViewOnce)
-                                }) {
-                                    Text(
-                                        text = if (unsavedCount > 0) "Hapus Semua" else "Bersihkan",
-                                        color = palette.danger,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { showClearConfirm = false }) {
-                                Text("Batal", color = palette.textMuted)
-                            }
-                        }
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "Media",
-                            fontSize = 30.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-0.8).sp,
-                            color = palette.textPrimary
-                        )
-                        if (filtered.isNotEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(palette.accentSoft)
-                                    .padding(horizontal = 9.dp, vertical = 3.dp)
-                            ) {
-                                Text(
-                                    text = "${filtered.size}",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = palette.accent
-                                )
-                            }
-                        }
-                    }
-                    if (filtered.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(palette.dangerSoft)
-                                .border(1.dp, palette.danger.copy(alpha = 0.3f), CircleShape)
-                                .bouncyClickable { showClearConfirm = true }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = "Bersihkan",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.danger
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                // Twitch Electric Violet Category Pill Switcher
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    IosSegmentItem("Semua", !onlyViewOnce, Modifier.weight(1f)) { onlyViewOnce = false }
-                    IosSegmentItem("Sekali Lihat", onlyViewOnce, Modifier.weight(1f)) { onlyViewOnce = true }
-                }
+        // Quiet 56dp Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Media",
+                color = c.textPrimary,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = (-0.5).sp
+            )
+            if (visible.isNotEmpty()) {
+                Text(
+                    text = "Bersihkan",
+                    color = c.danger,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .bouncyClickable { onClearAll(viewOnceOnly) }
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                )
             }
         }
 
-        if (filtered.isEmpty()) {
-            item(span = { GridItemSpan(2) }, key = "vo_empty") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 28.dp, vertical = 72.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
+        // Segmented Filter Bar + Hairline
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MediaFilterTab("Semua", !viewOnceOnly) { viewOnceOnly = false }
+            MediaFilterTab("Sekali Lihat", viewOnceOnly) { viewOnceOnly = true }
+        }
+        HorizontalDivider(color = c.divider, thickness = 1.dp)
+
+        if (visible.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+                    .padding(bottom = 110.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
                         imageVector = NyxIcons.ViewOnceEye,
                         contentDescription = null,
-                        tint = palette.textMuted,
-                        modifier = Modifier.size(44.dp)
+                        tint = c.textMuted,
+                        modifier = Modifier.size(30.dp)
                     )
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "Belum Ada Media",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.textPrimary
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Media Sekali Lihat otomatis tersimpan di sini.",
-                        fontSize = 14.sp,
-                        color = palette.textSecondary,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 20.sp
+                        text = if (viewOnceOnly) "Belum ada media Sekali Lihat" else "Belum ada media tersimpan",
+                        color = c.textSecondary,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
         } else {
-            val hero = filtered.first()
-            val rest = filtered.drop(1)
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 120.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(visible, key = { it.id }) { msg ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(c.surface)
+                            .border(1.dp, c.divider, RoundedCornerShape(14.dp))
+                            .bouncyClickable(scaleDown = 0.97f) { onPreviewMedia(msg) }
+                            .padding(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(4f / 3f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        if (c.isDark) listOf(Color(0xFF241D35), Color(0xFF141416))
+                                        else listOf(Color(0xFFECE8F7), Color(0xFFF4F4F6))
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val file = remember(msg.mediaPath) {
+                                if (msg.mediaPath.isNotBlank()) File(msg.mediaPath) else null
+                            }
+                            if (file != null && file.exists() && msg.mediaType == "image") {
+                                AsyncImage(
+                                    model = file,
+                                    contentDescription = msg.chatName,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = when (msg.mediaType) {
+                                        "video" -> NyxIcons.Play
+                                        "audio" -> NyxIcons.AudioWave
+                                        else -> NyxIcons.Wallpaper
+                                    },
+                                    contentDescription = null,
+                                    tint = c.textSecondary,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                        }
 
-            // 1. Twitch Featured 16:9 Hero Clip Card (Metadata Footer BELOW Thumbnail!)
-            item(span = { GridItemSpan(2) }, key = "hero_${hero.id}") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(palette.surface)
-                        .bouncyClickable(scaleDown = 0.98f) { onPreviewMedia(hero) }
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(16f / 9f)
-                            .background(palette.surfaceElevated)
-                    ) {
-                        if (hero.mediaType == "audio") {
-                            Column(
-                                modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.Center,
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Icon(
-                                    imageVector = NyxIcons.AudioWave,
-                                    contentDescription = null,
-                                    tint = palette.accent,
-                                    modifier = Modifier.size(44.dp)
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = "Voice Note Terdekripsi",
-                                    fontWeight = FontWeight.Bold,
-                                    color = palette.textPrimary,
-                                    fontSize = 15.sp
-                                )
-                            }
-                        } else {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(File(hero.mediaPath))
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        if (hero.isViewOnce) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(10.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.accent)
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = "1× SEKALI LIHAT",
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = 0.4.sp,
-                                    color = Color.White
-                                )
-                            }
-                        }
-                        if (hero.mediaType == "video") {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.6f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = NyxIcons.Play,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        }
-                    }
-                    // Clean Metadata Footer BELOW thumbnail (zero text over photo!)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 7.dp)
+                        ) {
                             Text(
-                                text = hero.senderName.ifBlank { hero.chatName },
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.textPrimary,
+                                text = msg.senderName.ifBlank { msg.chatName },
+                                color = c.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "${NyxFormatters.mediaBadgeLabel(hero.mediaType, hero.isViewOnce)} • ${NyxFormatters.formatFullDateTime(hero.timestamp)}",
-                                fontSize = 12.sp,
-                                color = palette.textMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                    }
-                }
-            }
-
-            // 2. Remaining Media in 2-Column Clips Grid (Separate Footer BELOW each thumbnail!)
-            items(rest, key = { it.id }) { msg ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(palette.surface)
-                        .bouncyClickable(scaleDown = 0.96f) { onPreviewMedia(msg) }
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .background(palette.surfaceElevated)
-                    ) {
-                        if (msg.mediaType == "audio") {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.Center,
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Icon(
-                                    imageVector = NyxIcons.AudioWave,
-                                    contentDescription = null,
-                                    tint = palette.accent,
-                                    modifier = Modifier.size(36.dp)
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = "Voice Note",
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = palette.textPrimary,
-                                    fontSize = 13.5.sp
-                                )
-                            }
-                        } else {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(File(msg.mediaPath))
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        if (msg.isViewOnce) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(8.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.accent)
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "1×",
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color.White
+                                    text = formatChatTime(msg.timestamp),
+                                    color = c.textMuted,
+                                    fontFamily = NyxMonoFontFamily,
+                                    fontSize = 11.sp
                                 )
+                                if (msg.isViewOnce) {
+                                    Text(
+                                        text = "1×",
+                                        color = c.accent,
+                                        fontFamily = NyxMonoFontFamily,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
                         }
-                        if (msg.mediaType == "video") {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .size(42.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.58f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = NyxIcons.Play,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            }
-                        }
-                    }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 11.dp, vertical = 10.dp)
-                    ) {
-                        Text(
-                            text = msg.senderName.ifBlank { msg.chatName },
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = NyxFormatters.formatFullDateTime(msg.timestamp),
-                            fontSize = 11.sp,
-                            color = palette.textMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 }
             }
@@ -474,307 +257,201 @@ fun ViewOnceMediaScreen(
 }
 
 @Composable
-internal fun IosSegmentItem(
+private fun MediaFilterTab(
     label: String,
     selected: Boolean,
-    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val palette = LocalNyxPalette.current
+    val c = LocalNyxPalette.current
+    val bg by animateColorAsState(
+        targetValue = if (selected) c.surfaceElevated else Color.Transparent,
+        animationSpec = tween(360),
+        label = "media_tab_bg"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) c.textPrimary else c.textMuted,
+        animationSpec = tween(360),
+        label = "media_tab_fg"
+    )
     Box(
-        modifier = modifier
-            .clip(CircleShape)
-            .background(if (selected) palette.accent else palette.surface)
-            .border(
-                width = 1.dp,
-                color = if (selected) palette.accent else palette.divider.copy(alpha = 0.7f),
-                shape = CircleShape
-            )
-            .bouncyClickable(scaleDown = 0.95f, onClick = onClick)
-            .defaultMinSize(minHeight = 44.dp).padding(vertical = 10.dp),
+        modifier = Modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
+            color = fg,
             fontSize = 13.5.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) Color.White else palette.textSecondary
+            fontWeight = FontWeight.Medium
         )
     }
 }
 
+/**
+ * Clean 3-Stage Media Lightbox (Top Bar + Rounded Media Stage + Bottom Bar)
+ */
 @Composable
 fun MediaPreviewOverlay(
     msg: WaMessage,
     onClose: () -> Unit,
-    onDelete: (() -> Unit)? = null
+    onDelete: () -> Unit
 ) {
-    val palette = LocalNyxPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var isSaved by remember(msg.id) { mutableStateOf(NyxEngineClient.isMediaSaved(context, msg.id)) }
-    var showDeleteConfirm by remember(msg.id) { mutableStateOf(false) }
+    var saved by remember(msg.id) { mutableStateOf(false) }
 
-    if (showDeleteConfirm && onDelete != null) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            containerColor = palette.surfaceElevated,
-            title = {
-                Text(
-                    text = if (isSaved) "Hapus dari Nyx?" else "Media Belum Diunduh",
-                    color = palette.textPrimary,
-                    fontWeight = FontWeight.SemiBold
-                )
-            },
-            text = {
-                Text(
-                    text = if (isSaved) {
-                        "Media ini sudah tersimpan di Galeri. Hapus riwayatnya dari Nyx?"
-                    } else {
-                        "Kamu belum menekan tombol Unduh ke Galeri untuk media ini. Tetap hapus permanen?"
-                    },
-                    color = palette.textSecondary
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showDeleteConfirm = false
-                    onDelete()
-                }) {
-                    Text("Hapus", color = palette.danger, fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("Batal", color = palette.accent)
-                }
-            }
-        )
-    }
-
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.96f))
+            .background(Color(0xFF0A0A0B))
+            .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
-        if (msg.mediaType == "audio") {
-            Column(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(
-                    imageVector = NyxIcons.AudioWave,
-                    contentDescription = null,
-                    tint = palette.accent,
-                    modifier = Modifier.size(64.dp)
-                )
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = "Voice Note Terdekripsi",
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 18.sp
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Ketuk Unduh untuk menyimpan ke Music/NYX",
-                    color = Color.White.copy(alpha = 0.7f),
-                    fontSize = 13.sp
-                )
-            }
-        } else if (msg.mediaType == "video" && File(msg.mediaPath).exists()) {
-            val videoFile = File(msg.mediaPath)
-            var isPlaying by remember(msg.id) { mutableStateOf(true) }
-            var progress by remember(msg.id) { mutableStateOf(0f) }
-            var videoViewRef by remember(msg.id) { mutableStateOf<VideoView?>(null) }
-
-            LaunchedEffect(msg.id, isPlaying) {
-                while (isPlaying) {
-                    val vv = videoViewRef
-                    if (vv != null && vv.duration > 0) {
-                        progress = (vv.currentPosition.toFloat() / vv.duration.toFloat()).coerceIn(0f, 1f)
-                    }
-                    delay(120)
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable {
-                        val vv = videoViewRef
-                        if (vv != null) {
-                            if (vv.isPlaying) {
-                                vv.pause()
-                                isPlaying = false
-                            } else {
-                                vv.start()
-                                isPlaying = true
-                            }
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                AndroidView(
-                    factory = { ctx ->
-                        VideoView(ctx).apply {
-                            setVideoURI(Uri.fromFile(videoFile))
-                            setOnPreparedListener { mp ->
-                                mp.isLooping = true
-                                start()
-                                isPlaying = true
-                            }
-                            videoViewRef = this
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                if (!isPlaying) {
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.58f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = NyxIcons.Play,
-                            contentDescription = "Putar",
-                            tint = Color.White,
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(start = 20.dp, end = 20.dp, bottom = 86.dp)
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.25f))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(progress)
-                            .height(3.dp)
-                            .clip(CircleShape)
-                            .background(Color.White)
-                    )
-                }
-            }
-        } else {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(File(msg.mediaPath))
-                    .crossfade(true)
-                    .build(),
-                contentDescription = "Preview media",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-
+        // Top bar
         Row(
             modifier = Modifier
-                .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .height(58.dp)
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = msg.senderName.ifBlank { msg.chatName },
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 16.sp,
+                    color = Color(0xFFEDEDED),
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${NyxFormatters.mediaBadgeLabel(msg.mediaType, msg.isViewOnce)} • ${NyxFormatters.formatFullDateTime(msg.timestamp)}",
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = 12.sp
+                    text = buildString {
+                        if (msg.isViewOnce) append("1× Sekali Lihat · ")
+                        append(formatChatTime(msg.timestamp))
+                    },
+                    color = Color(0xFFA1A1A6),
+                    fontFamily = NyxMonoFontFamily,
+                    fontSize = 11.5.sp
                 )
             }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF19191B))
+                    .border(1.dp, Color(0x24EDEDED), RoundedCornerShape(10.dp))
+                    .bouncyClickable { onClose() },
+                contentAlignment = Alignment.Center
             ) {
-                if (onDelete != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(palette.danger.copy(alpha = 0.24f))
-                            .bouncyClickable { showDeleteConfirm = true },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = NyxIcons.DeletedRadar,
-                            contentDescription = "Hapus",
-                            tint = Color(0xFFFF6961),
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
+                Icon(
+                    imageVector = NyxIcons.Close,
+                    contentDescription = "Tutup",
+                    tint = Color(0xFFEDEDED),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        // Media stage
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFF111113))
+                .border(1.dp, Color(0x14EDEDED), RoundedCornerShape(16.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            val file = remember(msg.mediaPath) {
+                if (msg.mediaPath.isNotBlank()) File(msg.mediaPath) else null
+            }
+            when {
+                file != null && file.exists() && msg.mediaType == "image" -> {
+                    AsyncImage(
+                        model = file,
+                        contentDescription = "Media",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.16f))
-                        .bouncyClickable(onClick = onClose),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = NyxIcons.Close,
-                        contentDescription = "Tutup",
-                        tint = Color.White,
-                        modifier = Modifier.size(21.dp)
+                file != null && file.exists() && msg.mediaType == "video" -> {
+                    AndroidView(
+                        factory = { ctx ->
+                            VideoView(ctx).apply {
+                                setVideoURI(Uri.fromFile(file))
+                                val mc = MediaController(ctx)
+                                mc.setAnchorView(this)
+                                setMediaController(mc)
+                                setOnPreparedListener { it.isLooping = true; start() }
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                else -> {
+                    Text(
+                        text = "Media tidak tersedia di perangkat",
+                        color = Color(0xFF85858B),
+                        fontSize = 13.5.sp
                     )
                 }
             }
         }
 
-        Column(
+        // Bottom bar
+        Row(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))
-                    )
-                )
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            if (msg.text.isNotBlank()) {
-                Text(
-                    text = msg.text,
-                    color = Color.White,
-                    fontSize = 14.5.sp,
-                    modifier = Modifier.padding(bottom = 14.dp)
-                )
+            Box(
+                modifier = Modifier
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(Color(0xFF19191B))
+                    .border(1.dp, Color(0x24EDEDED), RoundedCornerShape(11.dp))
+                    .bouncyClickable { onDelete() }
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = NyxIcons.DeletedRadar,
+                        contentDescription = null,
+                        tint = Color(0xFFE5484D),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text("Hapus", color = Color(0xFFE5484D), fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                }
             }
 
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (isSaved) palette.success else palette.accent)
+                    .weight(1f)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(if (saved) Color(0xFF1F2D25) else Color(0xFFEDEDED))
+                    .border(1.dp, if (saved) Color(0xFF4CC38A) else Color.Transparent, RoundedCornerShape(11.dp))
                     .bouncyClickable {
+                        if (msg.mediaPath.isBlank()) return@bouncyClickable
                         scope.launch {
-                            val res = NyxEngineClient.saveMediaToGallery(context, msg)
-                            res.onSuccess { savedPath ->
-                                isSaved = true
-                                Toast.makeText(context, "Tersimpan di $savedPath", Toast.LENGTH_LONG).show()
+                            val res = withContext(Dispatchers.IO) {
+                                saveStatusToGallery(context, msg.mediaPath, msg.mediaType.ifBlank { "image" })
+                            }
+                            res.onSuccess {
+                                saved = true
+                                Toast.makeText(context, "Tersimpan di Galeri (NYX)", Toast.LENGTH_SHORT).show()
                             }.onFailure { err ->
                                 Toast.makeText(context, err.message ?: "Gagal menyimpan", Toast.LENGTH_SHORT).show()
                             }
@@ -782,19 +459,21 @@ fun MediaPreviewOverlay(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Icon(
-                        imageVector = NyxIcons.Download,
+                        imageVector = if (saved) NyxIcons.Check else NyxIcons.Download,
                         contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(19.dp)
+                        tint = if (saved) Color(0xFF4CC38A) else Color(0xFF0F0F10),
+                        modifier = Modifier.size(16.dp)
                     )
-                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (isSaved) "Tersimpan di Galeri ✓" else "Unduh ke Galeri",
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 16.sp
+                        text = if (saved) "Tersimpan di Galeri" else "Simpan ke Galeri",
+                        color = if (saved) Color(0xFF4CC38A) else Color(0xFF0F0F10),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }

@@ -792,7 +792,11 @@ func (e *Engine) handleChats(w http.ResponseWriter, r *http.Request) {
 	rows, err := e.db.Query(`
 		SELECT
 			m.chat_jid,
-			COALESCE((SELECT chat_name FROM messages WHERE chat_jid = m.chat_jid AND chat_name != '' ORDER BY timestamp DESC LIMIT 1), m.chat_jid),
+			COALESCE(
+				(SELECT chat_name FROM messages WHERE chat_jid = m.chat_jid AND chat_name != '' AND chat_name NOT LIKE '+%' AND chat_name NOT LIKE '%@%' ORDER BY timestamp DESC LIMIT 1),
+				(SELECT chat_name FROM messages WHERE chat_jid = m.chat_jid AND chat_name != '' ORDER BY timestamp DESC LIMIT 1),
+				m.chat_jid
+			),
 			COALESCE((SELECT text FROM messages WHERE chat_jid = m.chat_jid ORDER BY timestamp DESC LIMIT 1), ''),
 			COALESCE((SELECT media_type FROM messages WHERE chat_jid = m.chat_jid ORDER BY timestamp DESC LIMIT 1), ''),
 			MAX(m.timestamp) AS last_ts,
@@ -993,12 +997,21 @@ func (e *Engine) handleSend(w http.ResponseWriter, r *http.Request) {
 	if cli.Store != nil && cli.Store.ID != nil {
 		selfJID = cli.Store.ID.ToNonAD().String()
 	}
-	chatName := e.resolveChatName(targetJID.ToNonAD(), targetJID.ToNonAD(), "", true)
+	nonAD := targetJID.ToNonAD()
+	chatName := ""
+	_ = e.db.QueryRow(`
+		SELECT chat_name FROM messages
+		WHERE chat_jid = ? AND chat_name != '' AND chat_name NOT LIKE '+%' AND chat_name NOT LIKE '%@%'
+		ORDER BY timestamp DESC LIMIT 1
+	`, nonAD.String()).Scan(&chatName)
+	if strings.TrimSpace(chatName) == "" {
+		chatName = e.resolveChatName(nonAD, nonAD, "", true)
+	}
 	_, _ = e.db.Exec(`
 		INSERT OR IGNORE INTO messages
 		(id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp)
 		VALUES (?, ?, ?, ?, 'Saya', 1, ?, '', '', '', 0, 0, 0, ?)
-	`, resp.ID, targetJID.ToNonAD().String(), chatName, selfJID, msgText, nowMs)
+	`, resp.ID, nonAD.String(), chatName, selfJID, msgText, nowMs)
 
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": resp.ID})
 }

@@ -57,39 +57,39 @@ import kotlin.math.sin
  */
 object AppleMotion {
     /** Effects spring (alpha/color/scrim) — critically damped, never bounces opacity. */
-    val Smooth: SpringSpec<Float> = spring(dampingRatio = 1.0f, stiffness = 210f)
+    val Smooth: SpringSpec<Float> = spring(dampingRatio = 0.96f, stiffness = 135f)
 
     /** Page push / pop — slow, smooth, with subtle organic follow-through (bounce 0.15). */
-    val PagePush: SpringSpec<Float> = spring(dampingRatio = 0.85f, stiffness = 175f)
+    val PagePush: SpringSpec<Float> = spring(dampingRatio = 0.88f, stiffness = 130f)
 
     /** Family Wallet Dynamic Inset Tray — alive elastic settle without wild wobble. */
-    val SheetOpen: SpringSpec<Float> = spring(dampingRatio = 0.78f, stiffness = 155f)
+    val SheetOpen: SpringSpec<Float> = spring(dampingRatio = 0.84f, stiffness = 125f)
 
     /** Inline Glass Action Pill / origin-aware pop-up — crisp single rebound. */
-    val PopupOpen: SpringSpec<Float> = spring(dampingRatio = 0.75f, stiffness = 320f)
+    val PopupOpen: SpringSpec<Float> = spring(dampingRatio = 0.82f, stiffness = 175f)
 
     /** Tactile button release — responsive rebound after compression. */
-    val ButtonRelease: SpringSpec<Float> = spring(dampingRatio = 0.68f, stiffness = 320f)
+    val ButtonRelease: SpringSpec<Float> = spring(dampingRatio = 0.76f, stiffness = 190f)
 
     /** Swipe & pull-to-reveal settle — WWDC18 momentum follow-through. */
-    val SwipeSettle: SpringSpec<Float> = spring(dampingRatio = 0.80f, stiffness = 245f)
+    val SwipeSettle: SpringSpec<Float> = spring(dampingRatio = 0.85f, stiffness = 165f)
 
     /** SwiftUI `.snappy` — subtle physical snap for tabs, menus, and pills. */
-    val Snappy: SpringSpec<Float> = spring(dampingRatio = 0.82f, stiffness = 260f)
+    val Snappy: SpringSpec<Float> = spring(dampingRatio = 0.86f, stiffness = 180f)
 
     /** SwiftUI `.bouncy` — lively tactile bounce for floating orbs, typing bubble, and send pop. */
-    val Bouncy: SpringSpec<Float> = spring(dampingRatio = 0.70f, stiffness = 240f)
+    val Bouncy: SpringSpec<Float> = spring(dampingRatio = 0.74f, stiffness = 170f)
 
     /** SwiftUI `.interactiveSpring` — immediate interruptible gesture tracking. */
-    val Interactive: SpringSpec<Float> = spring(dampingRatio = 0.80f, stiffness = 280f)
+    val Interactive: SpringSpec<Float> = spring(dampingRatio = 0.84f, stiffness = 200f)
 
-    fun <T> smooth(): SpringSpec<T> = spring(dampingRatio = 1.0f, stiffness = 210f)
-    fun <T> pagePush(): SpringSpec<T> = spring(dampingRatio = 0.85f, stiffness = 175f)
-    fun <T> sheetOpen(): SpringSpec<T> = spring(dampingRatio = 0.78f, stiffness = 155f)
-    fun <T> popupOpen(): SpringSpec<T> = spring(dampingRatio = 0.75f, stiffness = 320f)
-    fun <T> swipeSettle(): SpringSpec<T> = spring(dampingRatio = 0.80f, stiffness = 245f)
-    fun <T> snappy(): SpringSpec<T> = spring(dampingRatio = 0.82f, stiffness = 260f)
-    fun <T> bouncy(): SpringSpec<T> = spring(dampingRatio = 0.70f, stiffness = 240f)
+    fun <T> smooth(): SpringSpec<T> = spring(dampingRatio = 0.96f, stiffness = 135f)
+    fun <T> pagePush(): SpringSpec<T> = spring(dampingRatio = 0.88f, stiffness = 130f)
+    fun <T> sheetOpen(): SpringSpec<T> = spring(dampingRatio = 0.84f, stiffness = 125f)
+    fun <T> popupOpen(): SpringSpec<T> = spring(dampingRatio = 0.82f, stiffness = 175f)
+    fun <T> swipeSettle(): SpringSpec<T> = spring(dampingRatio = 0.85f, stiffness = 165f)
+    fun <T> snappy(): SpringSpec<T> = spring(dampingRatio = 0.86f, stiffness = 180f)
+    fun <T> bouncy(): SpringSpec<T> = spring(dampingRatio = 0.74f, stiffness = 170f)
 
     /**
      * WWDC18 "Designing Fluid Interfaces" Rubber-Banding equation:

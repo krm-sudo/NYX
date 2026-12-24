@@ -228,6 +228,9 @@ private fun NyxRoot(
             deletedMessages = client.getDeletedMessages()
             mediaMessages = client.getViewOnceMedia()
             activeChat?.let { open ->
+                chats.firstOrNull { it.chatJid == open.chatJid }?.let { fresh ->
+                    if (fresh != open) activeChat = fresh
+                }
                 activeChatMessages = client.getMessages(open.chatJid)
             }
         } else {
@@ -352,8 +355,8 @@ private fun NyxRoot(
                 AnimatedContent(
                     targetState = selectedTab,
                     transitionSpec = {
-                        (fadeIn(tween(260)) + scaleIn(initialScale = 0.975f, animationSpec = AppleMotion.PagePush))
-                            .togetherWith(fadeOut(tween(220)))
+                        (fadeIn(tween(400)) + scaleIn(initialScale = 0.97f, animationSpec = AppleMotion.PagePush))
+                            .togetherWith(fadeOut(tween(320)))
                     },
                     label = "main_tab_motion"
                 ) { currentTab ->
@@ -551,8 +554,8 @@ private fun NyxRoot(
             // Telegram iOS Liquid Glass Chat Detail Overlay
             AnimatedVisibility(
                 visible = activeChat != null,
-                enter = slideInHorizontally(animationSpec = AppleMotion.pagePush(), initialOffsetX = { it }) + fadeIn(tween(260)),
-                exit = slideOutHorizontally(animationSpec = AppleMotion.pagePush(), targetOffsetX = { it }) + fadeOut(tween(220))
+                enter = slideInHorizontally(animationSpec = AppleMotion.pagePush(), initialOffsetX = { it }) + fadeIn(tween(380)),
+                exit = slideOutHorizontally(animationSpec = AppleMotion.pagePush(), targetOffsetX = { it }) + fadeOut(tween(320))
             ) {
                 activeChat?.let { chat ->
                     val wpSpec = remember(chat.chatJid, wallpaperVersion) { prefs.getWallpaperSpec(chat.chatJid) }
@@ -603,7 +606,11 @@ private fun NyxRoot(
                             val res = client.sendMessage(chat.chatJid, text)
                             if (res.isSuccess) {
                                 activeChatMessages = client.getMessages(chat.chatJid)
-                                chats = client.getChats()
+                                val updated = client.getChats()
+                                chats = updated
+                                updated.firstOrNull { it.chatJid == chat.chatJid }?.let { fresh ->
+                                    if (activeChat?.chatJid == fresh.chatJid) activeChat = fresh
+                                }
                             }
                             res
                         }

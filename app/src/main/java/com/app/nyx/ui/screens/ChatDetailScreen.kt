@@ -1,41 +1,37 @@
 package com.app.nyx.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -53,14 +49,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,104 +65,108 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
-import com.app.nyx.data.NyxEngineClient
 import com.app.nyx.data.TypingState
 import com.app.nyx.data.WaChatSummary
 import com.app.nyx.data.WaMessage
+import com.app.nyx.data.saveStatusToGallery
 import com.app.nyx.ui.components.AppleMotion
 import com.app.nyx.ui.components.IosTypingDots
-import com.app.nyx.ui.components.NyxFormatters
 import com.app.nyx.ui.components.NyxIcons
-import com.app.nyx.ui.components.TelegramTypingBubble
 import com.app.nyx.ui.components.bouncyClickable
+import com.app.nyx.ui.components.formatChatTime
+import com.app.nyx.ui.components.formatDayHeader
 import com.app.nyx.ui.components.formatTypingLabel
-import com.app.nyx.ui.components.telegramLiquidGlass
 import com.app.nyx.ui.theme.LocalNyxPalette
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.app.nyx.ui.theme.NyxMonoFontFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
 
 private data class WallpaperPreset(
     val id: String,
     val label: String,
     val darkColors: List<Color>,
-    val lightColors: List<Color>
+    val lightColors: List<Color>,
+    val hasPattern: Boolean = false
 )
 
 private val WALLPAPER_PRESETS = listOf(
     WallpaperPreset(
-        "none",
-        "Nyx",
-        listOf(Color(0xFF141415), Color(0xFF111113), Color(0xFF0E0E10)),
-        listOf(Color(0xFFFAFAFA), Color(0xFFF5F5F7), Color(0xFFEFEFF2))
+        id = "nyx",
+        label = "Nyx",
+        darkColors = listOf(Color(0xFF15141A), Color(0xFF111114), Color(0xFF16131D)),
+        lightColors = listOf(Color(0xFFF3F1F8), Color(0xFFF7F7FA), Color(0xFFEEEBF6)),
+        hasPattern = true
     ),
     WallpaperPreset(
-        "solid",
-        "Polos",
-        listOf(Color(0xFF000000), Color(0xFF000000)),
-        listOf(Color(0xFFF2F2F7), Color(0xFFF2F2F7))
+        id = "solid",
+        label = "Polos",
+        darkColors = listOf(Color(0xFF141415), Color(0xFF141415)),
+        lightColors = listOf(Color(0xFFFAFAFA), Color(0xFFFAFAFA)),
+        hasPattern = false
     ),
     WallpaperPreset(
-        "preset_midnight",
-        "Midnight",
-        listOf(Color(0xFF0A1228), Color(0xFF060812)),
-        listOf(Color(0xFFBFD4F2), Color(0xFFD6E2F5))
+        id = "midnight",
+        label = "Midnight",
+        darkColors = listOf(Color(0xFF111626), Color(0xFF0D101B)),
+        lightColors = listOf(Color(0xFFE8EEF8), Color(0xFFF4F7FC)),
+        hasPattern = true
     ),
     WallpaperPreset(
-        "preset_aurora",
-        "Aurora",
-        listOf(Color(0xFF0D2832), Color(0xFF14183A), Color(0xFF090B14)),
-        listOf(Color(0xFFC4EAE6), Color(0xFFD5DCF5), Color(0xFFE6DCF2))
+        id = "aurora",
+        label = "Aurora",
+        darkColors = listOf(Color(0xFF1B162C), Color(0xFF111A22)),
+        lightColors = listOf(Color(0xFFEDE7FA), Color(0xFFE6F4F1)),
+        hasPattern = true
     ),
     WallpaperPreset(
-        "preset_ocean",
-        "Ocean",
-        listOf(Color(0xFF0A2444), Color(0xFF0F3B5E), Color(0xFF061322)),
-        listOf(Color(0xFFB8DCF5), Color(0xFFD3ECFA), Color(0xFFE1F2FC))
+        id = "ocean",
+        label = "Ocean",
+        darkColors = listOf(Color(0xFF0E212D), Color(0xFF0D141B)),
+        lightColors = listOf(Color(0xFFE2F1F8), Color(0xFFF0F7FA)),
+        hasPattern = true
     ),
     WallpaperPreset(
-        "preset_obsidian",
-        "Obsidian",
-        listOf(Color(0xFF1E1E24), Color(0xFF0C0C10)),
-        listOf(Color(0xFFE5E5EA), Color(0xFFD1D1D6))
-    ),
-    WallpaperPreset(
-        "preset_dusk",
-        "Dusk",
-        listOf(Color(0xFF2B182E), Color(0xFF141024), Color(0xFF0A0A12)),
-        listOf(Color(0xFFEDD6F0), Color(0xFFDFDAF5), Color(0xFFEBE4F5))
+        id = "obsidian",
+        label = "Obsidian",
+        darkColors = listOf(Color(0xFF0B0B0D), Color(0xFF131316)),
+        lightColors = listOf(Color(0xFFECECEF), Color(0xFFF5F5F7)),
+        hasPattern = false
     )
 )
 
 /**
- * 1:1 Telegram iOS Liquid Glass Chat Detail Screen + Screen-3 Full Profile & Wallpaper Overlay:
- * - Real Liquid Glass (`telegramLiquidGlass`) refraction on floating top bar & bottom composer
- * - Real-time WhatsApp Typing Indicator in header capsule + animated incoming typing bubble
- * - Slow & smooth Apple motion graphic transitions (parallax depth scale, bouncy bubble entry)
- * - Strictly preserves "1× Sekali Lihat" and "Dihapus" badges inside grouped bubbles
- * - Full-Screen Telegram iOS Screen-3 Profile Hero + 4 circular glass action orbs + Media strip + Wallpaper presets
+ * Total Rebuild — Unslopped Beeper Nocturnal Instrument Chat Room:
+ * - PART 1: Zero Liquid Glass in chat header/composer/bubbles
+ * - PART 3: True Column + imePadding() + LazyColumn(weight 1f) + IME auto-scroll (bubbles NEVER covered!)
+ * - PART 4: BackHandler(enabled = showFullProfile) + completely redesigned Beeper Contact Profile
+ * - PART 6: Optimistic UI instant send (text clears & bubble appears in <16ms, syncs in background)
+ * - PART 8: Vector Canvas patterned default "Nyx" wallpaper (like WA/Telegram) + calm organic bubbles
+ * - PART 11: Connected focused bubble long-press overlay (selected bubble + attached vertical menu)
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -189,537 +186,345 @@ fun ChatDetailScreen(
     onToggleArchive: () -> Unit,
     onDeleteChat: () -> Unit,
     onSaveWallpaper: (spec: String, dim: Float, applyAll: Boolean) -> Unit,
-    onSendMessage: suspend (String) -> Result<Unit>,
-    modifier: Modifier = Modifier
+    onSendMessage: suspend (String) -> Result<Unit>
 ) {
-    val palette = LocalNyxPalette.current
+    val c = LocalNyxPalette.current
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
+    val density = LocalDensity.current
 
-    var draft by remember { mutableStateOf("") }
-    var sending by remember { mutableStateOf(false) }
-    var selectedMenuMsg by remember { mutableStateOf<WaMessage?>(null) }
-    var infoDialogMsg by remember { mutableStateOf<WaMessage?>(null) }
     var showFullProfile by remember { mutableStateOf(false) }
-    var confirmDeleteChat by remember { mutableStateOf(false) }
+    var selectedMessage by remember { mutableStateOf<WaMessage?>(null) }
+    var infoMessage by remember { mutableStateOf<WaMessage?>(null) }
+    var draftText by remember { mutableStateOf("") }
+    var pendingLocalMessages by remember(chat.chatJid) { mutableStateOf<List<WaMessage>>(emptyList()) }
 
-    val isGroup = chat.chatJid.endsWith("@g.us")
-    val hasAvatar = chat.avatarPath.isNotBlank() && File(chat.avatarPath).exists()
-
-    val chatBackdrop = rememberLayerBackdrop {
-        drawRect(palette.background)
-        drawContent()
+    // PART 4 FIX: System Back inside Profile returns to Chat Room, NOT Chat List!
+    BackHandler(enabled = showFullProfile) {
+        showFullProfile = false
     }
 
-    // Parallax depth scale when Screen-3 Profile opens over Screen-2 Chat
-    val chatDepthScale by animateFloatAsState(
-        targetValue = if (showFullProfile) 0.94f else 1f,
-        animationSpec = AppleMotion.Smooth,
-        label = "chat_profile_depth_scale"
-    )
-    val chatDepthAlpha by animateFloatAsState(
-        targetValue = if (showFullProfile) 0.68f else 1f,
-        animationSpec = AppleMotion.Smooth,
-        label = "chat_profile_depth_alpha"
-    )
+    // Merge real messages with any in-flight optimistic messages not yet echoed by DB
+    val combinedMessages = remember(messages, pendingLocalMessages) {
+        if (pendingLocalMessages.isEmpty()) {
+            messages
+        } else {
+            val remaining = pendingLocalMessages.filter { pending ->
+                messages.none { real ->
+                    real.isFromMe && real.text == pending.text && kotlin.math.abs(real.timestamp - pending.timestamp) < 60_000L
+                }
+            }
+            messages + remaining
+        }
+    }
 
-    val galleryPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            scope.launch {
-                val savedPath = copyWallpaperToInternal(context, uri)
-                if (savedPath != null) {
-                    onSaveWallpaper("file:$savedPath", wallpaperDim, false)
-                    Toast.makeText(context, "Wallpaper dipasang untuk chat ini", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(context, "Gagal memuat gambar galeri", Toast.LENGTH_SHORT).show()
+    // Auto-prune pending list once server confirms
+    LaunchedEffect(messages) {
+        if (pendingLocalMessages.isNotEmpty()) {
+            pendingLocalMessages = pendingLocalMessages.filter { pending ->
+                messages.none { real ->
+                    real.isFromMe && real.text == pending.text && kotlin.math.abs(real.timestamp - pending.timestamp) < 60_000L
                 }
             }
         }
     }
 
-    LaunchedEffect(messages.size, typingState != null) {
-        val targetIdx = (messages.size + if (typingState != null) 0 else -1).coerceAtLeast(0)
-        if (messages.isNotEmpty() || typingState != null) {
-            listState.animateScrollToItem(targetIdx)
+    val listState = rememberLazyListState()
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+
+    // Auto-scroll to bottom when new message arrives OR keyboard rises (PART 3 FIX)
+    LaunchedEffect(combinedMessages.size, imeBottomPx > 0) {
+        if (combinedMessages.isNotEmpty()) {
+            listState.animateScrollToItem(combinedMessages.lastIndex)
         }
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(palette.background)
-    ) {
-        // Screen 2: Chat Wallpaper + Messages + Floating Liquid Glass Chrome
-        Box(
+    val isGroup = chat.chatJid.endsWith("@g.us")
+    val displayName = chat.chatName.ifBlank { chat.chatJid.substringBefore("@") }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // MAIN CHAT ROOM: True Column + imePadding() so composer & keyboard NEVER cover bubbles
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = chatDepthScale
-                    scaleY = chatDepthScale
-                    alpha = chatDepthAlpha
-                }
+                .background(c.background)
+                .imePadding()
         ) {
-            // Layer captured by Liquid Glass top bar & bottom composer
+            // 1. CLEAN 60DP SOLID BEEPER TOP BAR (NO floating Liquid Glass pills)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(c.background)
+                    .statusBarsPadding()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(60.dp)
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(c.surface)
+                            .border(1.dp, c.divider, RoundedCornerShape(10.dp))
+                            .bouncyClickable { onBack() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = NyxIcons.Back,
+                            contentDescription = "Kembali",
+                            tint = c.textPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showFullProfile = true }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ChatAvatarCircle(chat = chat, sizeDp = 36)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = displayName,
+                                color = c.textPrimary,
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (typingState != null) {
+                                    IosTypingDots(color = c.accent, dotSize = 4.5.dp, spacing = 2.dp)
+                                    Text(
+                                        text = formatTypingLabel(typingState, isGroup, short = false),
+                                        color = c.accent,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(c.accent)
+                                    )
+                                    Text(
+                                        text = "Nyx Mode",
+                                        color = c.textMuted,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(c.surface)
+                            .border(1.dp, c.divider, RoundedCornerShape(10.dp))
+                            .bouncyClickable { showFullProfile = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = NyxIcons.Info,
+                            contentDescription = "Info Kontak",
+                            tint = c.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                HorizontalDivider(color = c.divider, thickness = 1.dp)
+            }
+
+            // 2. MESSAGE STREAM OVER PATTERNED WALLPAPER (weight 1f — always stays above composer!)
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .layerBackdrop(chatBackdrop)
+                    .weight(1f)
+                    .fillMaxWidth()
             ) {
-                // 1. Custom Chat Wallpaper Background Layer
                 ChatWallpaperLayer(
                     spec = wallpaperSpec,
                     dim = wallpaperDim,
-                    isDark = palette.isDark,
-                    fallbackColor = palette.background
+                    isDark = c.isDark,
+                    fallbackColor = c.background
                 )
 
-                // 2. Message List + Animated Typing Bubble (imePadding here keeps wallpaper locked!)
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .imePadding(),
-                    contentPadding = PaddingValues(
-                        start = 12.dp,
-                        end = 12.dp,
-                        top = 104.dp,
-                        bottom = 92.dp
-                    )
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    itemsIndexed(messages, key = { _, m -> m.id }) { idx, msg ->
-                        val prev = messages.getOrNull(idx - 1)
-                        val next = messages.getOrNull(idx + 1)
+                    itemsIndexed(combinedMessages, key = { _, m -> m.id }) { idx, msg ->
+                        val prev = combinedMessages.getOrNull(idx - 1)
+                        val curDay = formatDayHeader(msg.timestamp)
+                        val prevDay = prev?.let { formatDayHeader(it.timestamp) }
 
-                        val showDateHeader = prev == null || !isSameDay(prev.timestamp, msg.timestamp)
-                        val sameAsPrev = prev != null &&
-                            !showDateHeader &&
-                            prev.isFromMe == msg.isFromMe &&
-                            prev.senderJid == msg.senderJid &&
-                            (msg.timestamp - prev.timestamp) < 180_000L
-                        val sameAsNext = next != null &&
-                            isSameDay(msg.timestamp, next.timestamp) &&
-                            next.isFromMe == msg.isFromMe &&
-                            next.senderJid == msg.senderJid &&
-                            (next.timestamp - msg.timestamp) < 180_000L
-
-                        Column(
-                            modifier = Modifier.animateItem(
-                                fadeInSpec = tween(380),
-                                placementSpec = spring(dampingRatio = 0.88f, stiffness = 220f),
-                                fadeOutSpec = tween(260)
-                            )
-                        ) {
-                            if (showDateHeader) {
-                                DateSeparatorPill(timestamp = msg.timestamp)
-                            }
-                            Spacer(Modifier.height(if (sameAsPrev) 2.5.dp else 9.dp))
-                            TelegramChatBubble(
-                                msg = msg,
-                                isGroup = isGroup,
-                                showSenderName = !msg.isFromMe && isGroup && !sameAsPrev,
-                                connectedTop = sameAsPrev,
-                                connectedBottom = sameAsNext,
-                                onPreviewMedia = onPreviewMedia,
-                                onLongPress = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    selectedMenuMsg = msg
-                                }
-                            )
-                        }
-                    }
-
-                    // Animated Telegram iOS Incoming Typing Bubble
-                    item(key = "typing_indicator_bubble") {
-                        AnimatedVisibility(
-                            visible = typingState != null,
-                            enter = scaleIn(
-                                initialScale = 0.84f,
-                                animationSpec = AppleMotion.Bouncy
-                            ) + slideInVertically(
-                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 220f),
-                                initialOffsetY = { it / 2 }
-                            ) + fadeIn(tween(420)),
-                            exit = scaleOut(
-                                targetScale = 0.86f,
-                                animationSpec = tween(280)
-                            ) + fadeOut(tween(260))
-                        ) {
-                            typingState?.let { activeTyping ->
-                                TelegramTypingBubble(
-                                    typing = activeTyping,
-                                    isGroup = isGroup
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3. Floating 1:1 Telegram iOS Liquid Glass Top Bar
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                // Left: 44dp circular Liquid Glass Back button (Apple HIG)
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .bouncyClickable(scaleDown = 0.90f, onClick = onBack)
-                        .telegramLiquidGlass(
-                            backdrop = chatBackdrop,
-                            shape = CircleShape,
-                            isDark = palette.isDark
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = NyxIcons.Back,
-                        contentDescription = "Kembali",
-                        tint = palette.textPrimary,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-
-                // Center: Floating Liquid Glass Name + Live Typing / Mode Hantu capsule
-                Column(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .padding(horizontal = 10.dp)
-                        .bouncyClickable(scaleDown = 0.94f) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            showFullProfile = true
-                        }
-                        .telegramLiquidGlass(
-                            backdrop = chatBackdrop,
-                            shape = RoundedCornerShape(24.dp),
-                            isDark = palette.isDark
-                        )
-                        .padding(horizontal = 18.dp, vertical = 7.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = chat.chatName,
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    AnimatedContent(
-                        targetState = typingState,
-                        transitionSpec = {
-                            (fadeIn(tween(380)) + slideInVertically(tween(380)) { it / 2 })
-                                .togetherWith(fadeOut(tween(260)) + slideOutVertically(tween(260)) { -it / 2 })
-                        },
-                        label = "header_typing_subtitle"
-                    ) { activeTyping ->
-                        if (activeTyping != null) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        if (curDay != prevDay) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center
                             ) {
-                                IosTypingDots(
-                                    color = palette.accent,
-                                    dotSize = 4.dp,
-                                    spacing = 2.5.dp,
-                                    bounceHeightPx = 3f
-                                )
                                 Text(
-                                    text = formatTypingLabel(activeTyping, isGroup, short = false),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = palette.accent,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = curDay,
+                                    color = c.textMuted,
+                                    fontFamily = NyxMonoFontFamily,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(c.surface.copy(alpha = 0.86f))
+                                        .border(1.dp, c.divider, RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
-                        } else {
-                            Text(
-                                text = "Nyx Mode",
-                                fontSize = 11.5.sp,
-                                color = palette.accent
-                            )
                         }
-                    }
-                }
 
-                // Right: 44dp circular Avatar orb with Liquid Glass rim
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .bouncyClickable(scaleDown = 0.90f) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            showFullProfile = true
-                        }
-                        .telegramLiquidGlass(
-                            backdrop = chatBackdrop,
-                            shape = CircleShape,
-                            isDark = palette.isDark
-                        )
-                        .padding(2.dp)
-                        .clip(CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (hasAvatar) {
-                        AsyncImage(
-                            model = File(chat.avatarPath),
-                            contentDescription = chat.chatName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Text(
-                            text = NyxFormatters.initialsFor(chat.chatName),
-                            color = palette.accent,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp
+                        val isPending = msg.id.startsWith("local_")
+                        BeeperMessageBubble(
+                            msg = msg,
+                            isGroup = isGroup,
+                            isPending = isPending,
+                            onPreviewMedia = { onPreviewMedia(msg) },
+                            onLongPress = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                selectedMessage = msg
+                            }
                         )
                     }
                 }
             }
 
-            // 4. Floating 1:1 Telegram iOS Liquid Glass Composer Pill + Detached 44dp Send Orb
-            Row(
+            // 3. CLEAN BEEPER COMPOSER BAR (Solid surface, 1dp top hairline, off-white CTA send button)
+            Column(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .background(c.background)
             ) {
-                Box(
+                HorizontalDivider(color = c.divider, thickness = 1.dp)
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 44.dp)
-                        .telegramLiquidGlass(
-                            backdrop = chatBackdrop,
-                            shape = RoundedCornerShape(24.dp),
-                            isDark = palette.isDark
-                        )
-                        .padding(horizontal = 16.dp, vertical = 11.dp),
-                    contentAlignment = Alignment.CenterStart
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (draft.isEmpty()) {
-                        Text(
-                            text = "Pesan...",
-                            color = palette.textMuted,
-                            fontSize = 15.5.sp
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(c.surface)
+                            .border(1.dp, c.hairlineStrong, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (draftText.isEmpty()) {
+                            Text(
+                                text = "Pesan...",
+                                color = c.textMuted,
+                                fontSize = 14.5.sp
+                            )
+                        }
+                        BasicTextField(
+                            value = draftText,
+                            onValueChange = { draftText = it },
+                            maxLines = 4,
+                            textStyle = TextStyle(
+                                color = c.textPrimary,
+                                fontSize = 14.5.sp
+                            ),
+                            cursorBrush = SolidColor(c.accent),
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    BasicTextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        textStyle = TextStyle(
-                            color = palette.textPrimary,
-                            fontSize = 15.5.sp,
-                            lineHeight = 20.sp
-                        ),
-                        cursorBrush = SolidColor(palette.accent),
-                        maxLines = 5,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
 
-                val canSend = draft.isNotBlank() && !sending
-                val sendScale by animateFloatAsState(
-                    targetValue = if (canSend) 1f else 0.90f,
-                    animationSpec = AppleMotion.Bouncy,
-                    label = "send_orb_scale"
-                )
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .graphicsLayer {
-                            scaleX = sendScale
-                            scaleY = sendScale
-                        }
-                        .clip(CircleShape)
-                        .background(
-                            if (canSend) palette.accent
-                            else palette.surfaceElevated.copy(alpha = 0.82f)
-                        )
-                        .bouncyClickable(scaleDown = 0.88f) {
-                            val textToSend = draft.trim()
-                            if (textToSend.isEmpty() || sending) return@bouncyClickable
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            sending = true
-                            scope.launch {
-                                val res = onSendMessage(textToSend)
-                                sending = false
-                                res.onSuccess {
-                                    draft = ""
-                                }.onFailure { err ->
-                                    Toast.makeText(
-                                        context,
-                                        err.message ?: "Gagal mengirim pesan",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                    val canSend = draftText.trim().isNotEmpty()
+                    val sendAlpha by animateFloatAsState(
+                        targetValue = if (canSend) 1f else 0.42f,
+                        animationSpec = tween(260),
+                        label = "send_btn_alpha"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(c.ctaBg.copy(alpha = sendAlpha))
+                            .bouncyClickable(scaleDown = 0.92f) {
+                                val textToSend = draftText.trim()
+                                if (textToSend.isEmpty()) return@bouncyClickable
+                                // PART 6 FIX: Instant Optimistic UI!
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                draftText = ""
+                                val optimistic = WaMessage(
+                                    id = "local_${System.currentTimeMillis()}",
+                                    chatJid = chat.chatJid,
+                                    chatName = displayName,
+                                    senderJid = "me",
+                                    senderName = "Saya",
+                                    isFromMe = true,
+                                    text = textToSend,
+                                    mediaType = "",
+                                    mimeType = "",
+                                    mediaPath = "",
+                                    isViewOnce = false,
+                                    isDeleted = false,
+                                    deletedAt = 0L,
+                                    timestamp = System.currentTimeMillis()
+                                )
+                                pendingLocalMessages = pendingLocalMessages + optimistic
+                                scope.launch {
+                                    val res = onSendMessage(textToSend)
+                                    res.onFailure { err ->
+                                        pendingLocalMessages = pendingLocalMessages.filterNot { it.id == optimistic.id }
+                                        Toast.makeText(
+                                            context,
+                                            err.message ?: "Gagal mengirim pesan",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                 }
-                            }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (sending) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = Color.White
-                        )
-                    } else {
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
                             imageVector = NyxIcons.ArrowUp,
                             contentDescription = "Kirim",
-                            tint = if (canSend) Color.White else palette.textMuted,
-                            modifier = Modifier.size(20.dp)
+                            tint = c.ctaText,
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
             }
         }
 
-        // 5. Redesigned 250dp Apple HIG / Telegram Long-Press Action Menu Overlay (slow & smooth)
-        AnimatedVisibility(
-            visible = selectedMenuMsg != null,
-            enter = fadeIn(animationSpec = tween(320)),
-            exit = fadeOut(animationSpec = tween(260)),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            val menuMsg = selectedMenuMsg
-            if (menuMsg != null) {
-                val hasMedia = menuMsg.mediaPath.isNotBlank() && File(menuMsg.mediaPath).exists()
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = if (palette.isDark) 0.18f else 0.10f))
-                        .clickable { selectedMenuMsg = null }
-                ) {
-                    // Compact Floating Frosted Glass Action Pill (Origin-Aware, No Full-Screen Blackout)
-                    AnimatedVisibility(
-                        visible = true,
-                        enter = scaleIn(
-                            initialScale = 0.84f,
-                            animationSpec = AppleMotion.PopupOpen
-                        ) + slideInVertically(
-                            animationSpec = AppleMotion.popupOpen(),
-                            initialOffsetY = { it / 2 }
-                        ) + fadeIn(tween(180)),
-                        exit = scaleOut(targetScale = 0.88f) + fadeOut(tween(150)),
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 78.dp)
-                    ) {
-                        val pillShape = RoundedCornerShape(percent = 50)
-                        Row(
-                            modifier = Modifier
-                                .clip(pillShape)
-                                .background(
-                                    if (palette.isDark) Color(0xE61C1C22) else Color(0xF0FFFFFF)
-                                )
-                                .border(
-                                    0.7.dp,
-                                    if (palette.isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.08f),
-                                    pillShape
-                                )
-                                .clickable(enabled = false) {}
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            if (menuMsg.text.isNotBlank()) {
-                                CompactGlassPillAction(
-                                    label = "Salin",
-                                    icon = NyxIcons.Copy,
-                                    tint = palette.textPrimary,
-                                    onClick = {
-                                        NyxFormatters.copyToClipboard(context, "Pesan Nyx", menuMsg.text, "Pesan disalin")
-                                        selectedMenuMsg = null
-                                    }
-                                )
-                            }
-                            if (hasMedia) {
-                                CompactGlassPillAction(
-                                    label = if (menuMsg.mediaType == "video") "Putar" else "Lihat",
-                                    icon = if (menuMsg.mediaType == "video") NyxIcons.Play else NyxIcons.ViewOnceEye,
-                                    tint = palette.accent,
-                                    onClick = {
-                                        val target = menuMsg
-                                        selectedMenuMsg = null
-                                        onPreviewMedia(target)
-                                    }
-                                )
-                                CompactGlassPillAction(
-                                    label = "Simpan",
-                                    icon = NyxIcons.Download,
-                                    tint = palette.textPrimary,
-                                    onClick = {
-                                        val target = menuMsg
-                                        selectedMenuMsg = null
-                                        scope.launch {
-                                            val ok = NyxEngineClient.saveMediaToGallery(context, target).isSuccess
-                                            Toast.makeText(
-                                                context,
-                                                if (ok) "Tersimpan ke Galeri" else "Gagal menyimpan",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                    }
-                                )
-                            }
-                            CompactGlassPillAction(
-                                label = "Info",
-                                icon = NyxIcons.ShieldCheck,
-                                tint = palette.textPrimary,
-                                onClick = {
-                                    val target = menuMsg
-                                    selectedMenuMsg = null
-                                    infoDialogMsg = target
-                                }
-                            )
-                            CompactGlassPillAction(
-                                label = "Hapus",
-                                icon = NyxIcons.DeletedRadar,
-                                tint = palette.danger,
-                                onClick = {
-                                    val target = menuMsg
-                                    selectedMenuMsg = null
-                                    onDeleteMessage(target)
-                                    Toast.makeText(context, "Pesan dihapus dari Nyx", Toast.LENGTH_SHORT).show()
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 6. Screen 3: Full-Screen 1:1 Telegram iOS Profile & Wallpaper View (slow motion-graphic push)
+        // PART 4: COMPLETELY REDESIGNED BEEPER CONTACT PROFILE OVERLAY
         AnimatedVisibility(
             visible = showFullProfile,
-            enter = slideInHorizontally(
-                animationSpec = AppleMotion.pagePush(),
-                initialOffsetX = { it }
-            ) + fadeIn(tween(260)),
-            exit = slideOutHorizontally(
-                animationSpec = AppleMotion.pagePush(),
-                targetOffsetX = { it }
-            ) + fadeOut(tween(220)),
-            modifier = Modifier.fillMaxSize()
+            enter = slideInHorizontally(animationSpec = AppleMotion.pagePush(), initialOffsetX = { it }) + fadeIn(tween(340)),
+            exit = slideOutHorizontally(animationSpec = AppleMotion.pagePush(), targetOffsetX = { it }) + fadeOut(tween(260))
         ) {
-            TelegramFullProfileOverlay(
+            BeeperContactProfileScreen(
                 chat = chat,
-                messages = messages,
+                messages = combinedMessages,
                 isPinned = isPinned,
                 isArchived = isArchived,
                 currentSpec = wallpaperSpec,
@@ -729,198 +534,422 @@ fun ChatDetailScreen(
                     showFullProfile = false
                     onOpenSearch()
                 },
-                onPreviewMedia = {
+                onPreviewMedia = onPreviewMedia,
+                onTogglePin = onTogglePin,
+                onToggleArchive = onToggleArchive,
+                onDeleteChat = {
                     showFullProfile = false
-                    onPreviewMedia(it)
+                    onDeleteChat()
                 },
-                onTogglePin = {
-                    onTogglePin()
-                    Toast.makeText(context, if (isPinned) "Sematan dilepas" else "Chat disematkan", Toast.LENGTH_SHORT).show()
-                },
-                onToggleArchive = {
-                    onToggleArchive()
-                    Toast.makeText(context, if (isArchived) "Dikeluarkan dari Arsip" else "Chat diarsipkan", Toast.LENGTH_SHORT).show()
-                },
-                onPickGallery = { galleryPicker.launch("image/*") },
-                onApplyWallpaper = { spec, dim, all ->
-                    onSaveWallpaper(spec, dim, all)
-                    Toast.makeText(
-                        context,
-                        if (all) "Wallpaper dipasang untuk semua chat" else "Wallpaper dipasang untuk chat ini",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                },
-                onRequestDeleteChat = {
-                    showFullProfile = false
-                    confirmDeleteChat = true
-                }
+                onSaveWallpaper = onSaveWallpaper
             )
         }
+    }
 
-        // Family Wallet Dynamic Inset Tray for Info Pesan
-        AnimatedVisibility(
-            visible = infoDialogMsg != null,
-            enter = fadeIn(tween(200)),
-            exit = fadeOut(tween(160)),
-            modifier = Modifier.fillMaxSize()
+    // PART 11 FIX: Connected Focused Bubble Long-Press Overlay (Bubble + attached vertical menu!)
+    selectedMessage?.let { msg ->
+        Dialog(
+            onDismissRequest = { selectedMessage = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = if (palette.isDark) 0.36f else 0.20f))
-                    .clickable { infoDialogMsg = null }
-            )
-        }
-        AnimatedVisibility(
-            visible = infoDialogMsg != null,
-            enter = slideInVertically(animationSpec = AppleMotion.sheetOpen(), initialOffsetY = { it }) +
-                scaleIn(initialScale = 0.94f, animationSpec = AppleMotion.SheetOpen) + fadeIn(tween(180)),
-            exit = slideOutVertically(animationSpec = AppleMotion.swipeSettle(), targetOffsetY = { it }) + fadeOut(tween(160)),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 14.dp)
-        ) {
-            val infoMsg = infoDialogMsg
-            if (infoMsg != null) {
-                val trayShape = RoundedCornerShape(28.dp)
-                val statusTag = buildString {
-                    if (infoMsg.isViewOnce) append("1× Sekali Lihat • ")
-                    if (infoMsg.isDeleted) append("Dihapus pengirim • ")
-                    append(if (infoMsg.isFromMe) "Terkirim" else "Diterima")
-                }
+                    .background(Color.Black.copy(alpha = 0.68f))
+                    .clickable { selectedMessage = null }
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.Center
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(trayShape)
-                        .background(palette.surfaceElevated)
-                        .border(0.6.dp, palette.divider.copy(alpha = 0.6f), trayShape)
-                        .clickable(enabled = false) {}
-                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                        .clickable(enabled = false) {},
+                    horizontalAlignment = if (msg.isFromMe) Alignment.End else Alignment.Start
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .width(38.dp)
-                            .height(4.dp)
-                            .clip(CircleShape)
-                            .background(palette.textMuted.copy(alpha = 0.35f))
+                    // Highlighted selected bubble in focus
+                    BeeperMessageBubble(
+                        msg = msg,
+                        isGroup = isGroup,
+                        isPending = false,
+                        onPreviewMedia = {},
+                        onLongPress = {}
                     )
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        text = "Info Pesan",
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.textPrimary
-                    )
+
                     Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = "Pengirim: ${infoMsg.senderName.ifBlank { infoMsg.chatName }}\nWaktu: ${NyxFormatters.formatFullDateTime(infoMsg.timestamp)}\nStatus: $statusTag",
-                        color = palette.textSecondary,
-                        fontSize = 14.sp,
-                        lineHeight = 21.sp
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Box(
+
+                    // Directly attached vertical Beeper action menu
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(palette.accent.copy(alpha = 0.14f))
-                            .bouncyClickable(scaleDown = 0.96f) { infoDialogMsg = null },
-                        contentAlignment = Alignment.Center
+                            .width(228.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(c.surface)
+                            .border(1.dp, c.hairlineStrong, RoundedCornerShape(14.dp))
+                            .padding(vertical = 4.dp)
                     ) {
-                        Text(
-                            text = "Tutup",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.accent
-                        )
+                        if (msg.text.isNotBlank()) {
+                            BubbleMenuRow(
+                                label = "Salin Pesan",
+                                icon = NyxIcons.Copy,
+                                tint = c.textPrimary
+                            ) {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("Pesan", msg.text))
+                                Toast.makeText(context, "Pesan disalin", Toast.LENGTH_SHORT).show()
+                                selectedMessage = null
+                            }
+                            HorizontalDivider(color = c.divider, thickness = 1.dp)
+                        }
+                        if (msg.mediaPath.isNotBlank()) {
+                            BubbleMenuRow(
+                                label = "Simpan ke Galeri",
+                                icon = NyxIcons.Download,
+                                tint = c.accent
+                            ) {
+                                val target = msg
+                                selectedMessage = null
+                                scope.launch {
+                                    val res = withContext(Dispatchers.IO) {
+                                        saveStatusToGallery(context, target.mediaPath, target.mediaType.ifBlank { "image" })
+                                    }
+                                    res.onSuccess {
+                                        Toast.makeText(context, "Tersimpan di Galeri (NYX)", Toast.LENGTH_SHORT).show()
+                                    }.onFailure { err ->
+                                        Toast.makeText(context, err.message ?: "Gagal menyimpan", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                            HorizontalDivider(color = c.divider, thickness = 1.dp)
+                        }
+                        BubbleMenuRow(
+                            label = "Info Pesan",
+                            icon = NyxIcons.Info,
+                            tint = c.textPrimary
+                        ) {
+                            infoMessage = msg
+                            selectedMessage = null
+                        }
+                        HorizontalDivider(color = c.divider, thickness = 1.dp)
+                        BubbleMenuRow(
+                            label = "Hapus Lokal",
+                            icon = NyxIcons.DeletedRadar,
+                            tint = c.danger
+                        ) {
+                            selectedMessage = null
+                            onDeleteMessage(msg)
+                        }
                     }
                 }
             }
         }
+    }
 
-        if (confirmDeleteChat) {
-            AlertDialog(
-                onDismissRequest = { confirmDeleteChat = false },
-                containerColor = palette.surfaceElevated,
-                title = {
-                    Text(
-                        text = "Hapus Chat dari Nyx?",
-                        color = palette.textPrimary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                },
-                text = {
-                    Text(
-                        text = "Semua riwayat pesan & media dari \"${chat.chatName}\" di Nyx akan dihapus permanen.",
-                        color = palette.textSecondary
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        confirmDeleteChat = false
-                        onDeleteChat()
-                    }) {
-                        Text("Hapus", color = palette.danger, fontWeight = FontWeight.SemiBold)
+    // Message Info Dialog
+    infoMessage?.let { msg ->
+        Dialog(
+            onDismissRequest = { infoMessage = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 26.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(c.surface)
+                    .border(1.dp, c.hairlineStrong, RoundedCornerShape(16.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Info Pesan", color = c.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                HorizontalDivider(color = c.divider, thickness = 1.dp)
+                InfoDetailLine("Pengirim", msg.senderName.ifBlank { if (msg.isFromMe) "Saya" else displayName })
+                InfoDetailLine("Waktu", "${formatDayHeader(msg.timestamp)} · ${formatChatTime(msg.timestamp)}")
+                InfoDetailLine(
+                    "Status",
+                    when {
+                        msg.isDeleted -> "Dihapus pengirim (Terselamatkan)"
+                        msg.isViewOnce -> "Media 1× Sekali Lihat"
+                        msg.isFromMe -> "Terkirim"
+                        else -> "Diterima · Nyx Mode"
                     }
-                },
-                dismissButton = {
-                    TextButton(onClick = { confirmDeleteChat = false }) {
-                        Text("Batal", color = palette.textMuted)
-                    }
+                )
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(c.surfaceElevated)
+                        .bouncyClickable { infoMessage = null },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Tutup", color = c.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
                 }
-            )
+            }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChatWallpaperLayer(
-    spec: String,
-    dim: Float,
-    isDark: Boolean,
-    fallbackColor: Color
+private fun BeeperMessageBubble(
+    msg: WaMessage,
+    isGroup: Boolean,
+    isPending: Boolean,
+    onPreviewMedia: () -> Unit,
+    onLongPress: () -> Unit
 ) {
-    when {
-        spec == "solid" -> {
-            Box(modifier = Modifier.fillMaxSize().background(fallbackColor))
-        }
-        spec.startsWith("file:") -> {
-            val file = File(spec.removePrefix("file:"))
-            if (file.exists()) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    AsyncImage(
-                        model = file,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = dim.coerceIn(0f, 0.85f)))
-                    )
-                }
-            } else {
-                Box(modifier = Modifier.fillMaxSize().background(fallbackColor))
+    val c = LocalNyxPalette.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (msg.isFromMe) Arrangement.End else Arrangement.Start
+    ) {
+        Column(
+            modifier = Modifier.widthIn(max = 290.dp),
+            horizontalAlignment = if (msg.isFromMe) Alignment.End else Alignment.Start
+        ) {
+            if (isGroup && !msg.isFromMe && msg.senderName.isNotBlank()) {
+                Text(
+                    text = msg.senderName,
+                    color = c.accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(start = 4.dp, bottom = 3.dp)
+                )
             }
-        }
-        else -> {
-            val preset = WALLPAPER_PRESETS.firstOrNull { it.id == spec } ?: WALLPAPER_PRESETS.first()
-            val gradColors = if (isDark) preset.darkColors else preset.lightColors
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Brush.verticalGradient(gradColors))
-            ) {
-                if (dim > 0.01f) {
-                    Box(
+
+            when {
+                // 1. Forensic Deleted Intercept Card (3dp crimson left bar, mono header)
+                msg.isDeleted -> {
+                    val shape = RoundedCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomEnd = 14.dp, bottomStart = 4.dp)
+                    val crimson = c.danger
+                    Column(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = (dim * 0.55f).coerceIn(0f, 0.65f)))
-                    )
+                            .clip(shape)
+                            .background(c.surface)
+                            .border(1.dp, c.divider, shape)
+                            .drawBehind {
+                                drawRect(
+                                    color = crimson,
+                                    topLeft = Offset.Zero,
+                                    size = Size(3.dp.toPx(), size.height)
+                                )
+                            }
+                            .combinedClickable(
+                                onClick = { if (msg.mediaPath.isNotBlank()) onPreviewMedia() },
+                                onLongClick = onLongPress
+                            )
+                            .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 10.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Dihapus",
+                                color = c.danger,
+                                fontFamily = NyxMonoFontFamily,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = formatChatTime(msg.timestamp),
+                                color = c.textMuted,
+                                fontFamily = NyxMonoFontFamily,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = msg.text.ifBlank { "Media dihapus" },
+                            color = c.textPrimary,
+                            fontSize = 14.5.sp,
+                            lineHeight = 20.sp
+                        )
+                    }
+                }
+
+                // 2. Media / 1x Captured Media Card (Nested radius 16dp outer -> 12dp inner)
+                msg.mediaPath.isNotBlank() || msg.isViewOnce -> {
+                    val shape = if (msg.isFromMe) {
+                        RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 4.dp, bottomStart = 16.dp)
+                    } else {
+                        RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 4.dp)
+                    }
+                    Column(
+                        modifier = Modifier
+                            .width(236.dp)
+                            .clip(shape)
+                            .background(c.surface)
+                            .border(1.dp, c.divider, shape)
+                            .combinedClickable(
+                                onClick = onPreviewMedia,
+                                onLongClick = onLongPress
+                            )
+                            .padding(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(176.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        if (c.isDark) listOf(Color(0xFF241D35), Color(0xFF151519))
+                                        else listOf(Color(0xFFECE7F7), Color(0xFFF3F3F7))
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val file = remember(msg.mediaPath) {
+                                if (msg.mediaPath.isNotBlank()) File(msg.mediaPath) else null
+                            }
+                            if (file != null && file.exists() && msg.mediaType == "image") {
+                                AsyncImage(
+                                    model = file,
+                                    contentDescription = "Media",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(
+                                        imageVector = if (msg.mediaType == "video") NyxIcons.Play else NyxIcons.Wallpaper,
+                                        contentDescription = null,
+                                        tint = c.textSecondary,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = if (msg.isViewOnce) "Media 1× Terdekripsi" else msg.mediaType.ifBlank { "Media" },
+                                        color = c.textMuted,
+                                        fontFamily = NyxMonoFontFamily,
+                                        fontSize = 11.5.sp
+                                    )
+                                }
+                            }
+                        }
+
+                        if (msg.text.isNotBlank()) {
+                            Text(
+                                text = msg.text,
+                                color = c.textPrimary,
+                                fontSize = 14.sp,
+                                lineHeight = 19.sp,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                if (msg.isViewOnce) {
+                                    Text(
+                                        text = "1×",
+                                        color = c.accent,
+                                        fontFamily = NyxMonoFontFamily,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "·",
+                                        color = c.textMuted,
+                                        fontFamily = NyxMonoFontFamily,
+                                        fontSize = 11.5.sp
+                                    )
+                                }
+                                Text(
+                                    text = formatChatTime(msg.timestamp),
+                                    color = c.textMuted,
+                                    fontFamily = NyxMonoFontFamily,
+                                    fontSize = 11.5.sp
+                                )
+                            }
+
+                            if (msg.mediaPath.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(c.surfaceElevated)
+                                        .border(1.dp, c.divider, RoundedCornerShape(8.dp))
+                                        .bouncyClickable {
+                                            scope.launch {
+                                                val res = withContext(Dispatchers.IO) {
+                                                    saveStatusToGallery(context, msg.mediaPath, msg.mediaType.ifBlank { "image" })
+                                                }
+                                                res.onSuccess {
+                                                    Toast.makeText(context, "Tersimpan di Galeri (NYX)", Toast.LENGTH_SHORT).show()
+                                                }.onFailure { err ->
+                                                    Toast.makeText(context, err.message ?: "Gagal menyimpan", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = NyxIcons.Download,
+                                        contentDescription = "Simpan",
+                                        tint = c.textPrimary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. Calm Organic Text Bubble (Incoming or Outgoing)
+                else -> {
+                    val shape = if (msg.isFromMe) {
+                        RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 4.dp, bottomStart = 16.dp)
+                    } else {
+                        RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 4.dp)
+                    }
+                    val bg = if (msg.isFromMe) c.bubbleOutgoing else c.bubbleIncoming
+                    val stroke = if (msg.isFromMe) c.accentBorder else c.divider
+
+                    Column(
+                        modifier = Modifier
+                            .clip(shape)
+                            .background(bg)
+                            .border(1.dp, stroke, shape)
+                            .combinedClickable(
+                                onClick = {},
+                                onLongClick = onLongPress
+                            )
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = msg.text.ifBlank { msg.mediaType.ifBlank { "Pesan" } },
+                            color = c.textPrimary,
+                            fontSize = 14.5.sp,
+                            lineHeight = 20.5.sp
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.align(Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = if (isPending) "Mengirim..." else formatChatTime(msg.timestamp),
+                                color = c.textMuted,
+                                fontFamily = NyxMonoFontFamily,
+                                fontSize = 10.5.sp
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -928,14 +957,155 @@ private fun ChatWallpaperLayer(
 }
 
 /**
- * 1:1 Telegram iOS Screen-3 Full-Screen Profile & Wallpaper View:
- * - Edge-to-edge 320dp Hero Avatar photo with smooth bottom scrim
- * - Floating Liquid Glass Back orb (top-left) + Galeri pill (top-right)
- * - Name + Phone overlaid at bottom-left + 4 circular frosted glass action buttons
- * - Grouped iOS rounded cards below: Contact Info, Chat Media Strip, and Wallpaper Presets + Dim Slider
+ * PART 8: Default Vector-Patterned Chat Wallpaper (like WhatsApp / Telegram) + Custom Gallery Photo Support
  */
 @Composable
-private fun TelegramFullProfileOverlay(
+fun ChatWallpaperLayer(
+    spec: String,
+    dim: Float,
+    isDark: Boolean,
+    fallbackColor: Color
+) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (spec.startsWith("uri:")) {
+            val uriStr = spec.removePrefix("uri:")
+            AsyncImage(
+                model = Uri.parse(uriStr),
+                contentDescription = "Wallpaper",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = dim.coerceIn(0f, 0.85f)))
+            )
+        } else {
+            val normalizedId = when (spec.lowercase()) {
+                "", "telegram", "default", "nyx" -> "nyx"
+                else -> spec.lowercase()
+            }
+            val preset = WALLPAPER_PRESETS.firstOrNull { it.id == normalizedId } ?: WALLPAPER_PRESETS.first()
+            val gradColors = if (isDark) preset.darkColors else preset.lightColors
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(gradColors))
+            )
+
+            if (preset.hasPattern) {
+                val patternTint = if (isDark) Color(0xFFEDEDED).copy(alpha = 0.055f) else Color(0xFF171717).copy(alpha = 0.06f)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cell = 68.dp.toPx()
+                    val cols = (size.width / cell).toInt() + 2
+                    val rows = (size.height / cell).toInt() + 2
+                    val stroke = Stroke(width = 1.25.dp.toPx())
+
+                    for (r in 0..rows) {
+                        val offsetX = if (r % 2 == 0) 0f else cell * 0.5f
+                        for (col in 0..cols) {
+                            val cx = col * cell + offsetX
+                            val cy = r * cell
+                            when ((r * 3 + col) % 5) {
+                                // 0: Minimalist Chat Bubble
+                                0 -> {
+                                    drawRoundRect(
+                                        color = patternTint,
+                                        topLeft = Offset(cx - 9.dp.toPx(), cy - 7.dp.toPx()),
+                                        size = Size(18.dp.toPx(), 13.dp.toPx()),
+                                        cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
+                                        style = stroke
+                                    )
+                                }
+                                // 1: Crescent / Nocturnal Arc
+                                1 -> {
+                                    drawCircle(
+                                        color = patternTint,
+                                        radius = 6.5.dp.toPx(),
+                                        center = Offset(cx, cy),
+                                        style = stroke
+                                    )
+                                    drawCircle(
+                                        color = patternTint,
+                                        radius = 2.dp.toPx(),
+                                        center = Offset(cx + 10.dp.toPx(), cy - 6.dp.toPx())
+                                    )
+                                }
+                                // 2: Diamond Sparkle
+                                2 -> {
+                                    val s = 6.5.dp.toPx()
+                                    val path = Path().apply {
+                                        moveTo(cx, cy - s)
+                                        lineTo(cx + s * 0.72f, cy)
+                                        lineTo(cx, cy + s)
+                                        lineTo(cx - s * 0.72f, cy)
+                                        close()
+                                    }
+                                    drawPath(path, color = patternTint, style = stroke)
+                                }
+                                // 3: Privacy Lock Silhouette
+                                3 -> {
+                                    drawRoundRect(
+                                        color = patternTint,
+                                        topLeft = Offset(cx - 6.dp.toPx(), cy - 2.dp.toPx()),
+                                        size = Size(12.dp.toPx(), 9.dp.toPx()),
+                                        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                                        style = stroke
+                                    )
+                                    drawArc(
+                                        color = patternTint,
+                                        startAngle = 180f,
+                                        sweepAngle = 180f,
+                                        useCenter = false,
+                                        topLeft = Offset(cx - 4.dp.toPx(), cy - 7.dp.toPx()),
+                                        size = Size(8.dp.toPx(), 8.dp.toPx()),
+                                        style = stroke
+                                    )
+                                }
+                                // 4: Minimalist Eye / Nyx Mode glyph
+                                else -> {
+                                    val w = 16.dp.toPx()
+                                    val h = 9.dp.toPx()
+                                    drawOval(
+                                        color = patternTint,
+                                        topLeft = Offset(cx - w / 2f, cy - h / 2f),
+                                        size = Size(w, h),
+                                        style = stroke
+                                    )
+                                    drawCircle(
+                                        color = patternTint,
+                                        radius = 2.4.dp.toPx(),
+                                        center = Offset(cx, cy),
+                                        style = stroke
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (dim > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            if (isDark) Color.Black.copy(alpha = (dim * 0.55f).coerceIn(0f, 0.65f))
+                            else Color.Black.copy(alpha = (dim * 0.16f).coerceIn(0f, 0.25f))
+                        )
+                )
+            }
+        }
+    }
+}
+
+/**
+ * PART 4: Completely Redesigned Beeper Nocturnal Instrument Contact Profile Screen
+ * (Zero old Telegram red full-bleed hero cover!)
+ */
+@Composable
+private fun BeeperContactProfileScreen(
     chat: WaChatSummary,
     messages: List<WaMessage>,
     isPinned: Boolean,
@@ -947,338 +1117,256 @@ private fun TelegramFullProfileOverlay(
     onPreviewMedia: (WaMessage) -> Unit,
     onTogglePin: () -> Unit,
     onToggleArchive: () -> Unit,
-    onPickGallery: () -> Unit,
-    onApplyWallpaper: (spec: String, dim: Float, applyAll: Boolean) -> Unit,
-    onRequestDeleteChat: () -> Unit
+    onDeleteChat: () -> Unit,
+    onSaveWallpaper: (spec: String, dim: Float, applyAll: Boolean) -> Unit
 ) {
-    val palette = LocalNyxPalette.current
+    val c = LocalNyxPalette.current
     val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
-    var selectedSpec by remember(currentSpec) { mutableStateOf(currentSpec) }
-    var dimValue by remember(currentDim) { mutableFloatStateOf(currentDim) }
 
-    val hasAvatar = chat.avatarPath.isNotBlank() && File(chat.avatarPath).exists()
-    val isGroup = chat.chatJid.endsWith("@g.us")
-    val isLid = chat.chatJid.endsWith("@lid")
-    val rawDigits = remember(chat.chatJid) {
-        chat.chatJid.substringBefore("@").filter { it.isDigit() }
+    var draftSpec by remember(currentSpec) {
+        mutableStateOf(if (currentSpec.isBlank() || currentSpec == "telegram") "nyx" else currentSpec)
     }
-    val hasRealPhone = !isGroup && !isLid && rawDigits.length in 8..14
-    val phoneSub = remember(chat.chatJid, hasRealPhone, rawDigits, isGroup) {
-        when {
-            isGroup -> "Grup WhatsApp"
-            hasRealPhone -> "+$rawDigits"
-            else -> "Kontak WhatsApp"
+    var draftDim by remember(currentDim) { mutableFloatStateOf(currentDim) }
+    val smoothDim by animateFloatAsState(
+        targetValue = draftDim,
+        animationSpec = AppleMotion.Smooth,
+        label = "wp_dim_smooth"
+    )
+
+    val galleryPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            draftSpec = "uri:$uri"
         }
     }
-    val chatMedia = remember(messages) {
-        messages.filter {
-            it.mediaPath.isNotBlank() &&
-                (it.mediaType == "image" || it.mediaType == "video" || it.mediaType == "sticker") &&
-                File(it.mediaPath).exists()
-        }.reversed()
-    }
 
-    val heroBackdrop = rememberLayerBackdrop {
-        drawRect(palette.background)
-        drawContent()
+    val displayName = chat.chatName.ifBlank { chat.chatJid.substringBefore("@") }
+    val phoneLabel = remember(chat.chatJid) {
+        val raw = chat.chatJid.substringBefore("@")
+        if (chat.chatJid.endsWith("@g.us")) "Grup WhatsApp"
+        else if (raw.all { it.isDigit() }) "+$raw"
+        else raw
     }
+    val mediaItems = remember(messages) {
+        messages.filter { it.mediaPath.isNotBlank() || it.isViewOnce }.reversed()
+    }
+    val viewOnceCount = remember(messages) { messages.count { it.isViewOnce } }
+    val deletedCount = remember(messages) { messages.count { it.isDeleted } }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background)
+            .background(c.background)
+            .statusBarsPadding()
     ) {
+        // 1. Clean 56dp Top Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(c.surface)
+                    .border(1.dp, c.divider, RoundedCornerShape(10.dp))
+                    .bouncyClickable { onBack() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = NyxIcons.Back,
+                    contentDescription = "Kembali",
+                    tint = c.textPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = "Info Kontak",
+                color = c.textPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Box(
+                modifier = Modifier
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(c.surface)
+                    .border(1.dp, c.divider, RoundedCornerShape(10.dp))
+                    .bouncyClickable { galleryPicker.launch(arrayOf("image/*")) }
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Galeri",
+                    color = c.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+        HorizontalDivider(color = c.divider, thickness = 1.dp)
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(bottom = 28.dp)
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. Full-Bleed Telegram iOS Hero Photo Header (330dp)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(330.dp)
-            ) {
-                // Hero visual captured into heroBackdrop for floating buttons
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .layerBackdrop(heroBackdrop),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (hasAvatar) {
-                        AsyncImage(
-                            model = File(chat.avatarPath),
-                            contentDescription = chat.chatName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(
-                                            Color(0xFF1A3A5C),
-                                            Color(0xFF0F2038),
-                                            Color(0xFF0A1220)
-                                        )
-                                    )
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = NyxFormatters.initialsFor(chat.chatName),
-                                fontSize = 72.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White.copy(alpha = 0.85f)
-                            )
-                        }
-                    }
-
-                    // Bottom gradient scrim for crisp white text & action orbs
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0.0f to Color.Black.copy(alpha = 0.25f),
-                                    0.42f to Color.Transparent,
-                                    0.72f to Color.Black.copy(alpha = 0.55f),
-                                    1.0f to Color.Black.copy(alpha = 0.88f)
-                                )
-                            )
-                    )
-                }
-
-                // Floating Top Row: Back Orb (Left) + Galeri Pill (Right)
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .bouncyClickable(scaleDown = 0.90f, onClick = onBack)
-                            .telegramLiquidGlass(
-                                backdrop = heroBackdrop,
-                                shape = CircleShape,
-                                isDark = true,
-                                tintAlpha = 0.36f
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = NyxIcons.Back,
-                            contentDescription = "Kembali",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .height(38.dp)
-                            .bouncyClickable(scaleDown = 0.92f, onClick = onPickGallery)
-                            .telegramLiquidGlass(
-                                backdrop = heroBackdrop,
-                                shape = RoundedCornerShape(19.dp),
-                                isDark = true,
-                                tintAlpha = 0.36f
-                            )
-                            .padding(horizontal = 14.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Galeri",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White
-                        )
-                    }
-                }
-
-                // Bottom Overlay: Contact Name + Subtitle + 4 Circular Frosted Action Orbs
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 16.dp)
-                ) {
-                    Text(
-                        text = chat.chatName,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.4).sp,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Nyx Mode · $phoneSub",
-                        fontSize = 13.5.sp,
-                        color = Color.White.copy(alpha = 0.78f)
-                    )
-
-                    Spacer(Modifier.height(16.dp))
-
-                    // 4 Telegram iOS Circular Glass Action Orbs (Cari, Wallpaper, Buka WA/Salin, Hapus)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        TelegramHeroActionOrb(
-                            icon = NyxIcons.Search,
-                            label = "Cari",
-                            onClick = onOpenSearch
-                        )
-                        TelegramHeroActionOrb(
-                            icon = NyxIcons.Wallpaper,
-                            label = "Wallpaper",
-                            onClick = onPickGallery
-                        )
-                        TelegramHeroActionOrb(
-                            icon = if (hasRealPhone) NyxIcons.Share else NyxIcons.Copy,
-                            label = if (hasRealPhone) "Buka WA" else "Salin",
-                            onClick = {
-                                if (hasRealPhone) {
-                                    runCatching {
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$rawDigits"))
-                                        context.startActivity(intent)
-                                    }.onFailure {
-                                        NyxFormatters.copyToClipboard(context, "Nomor", phoneSub, "Disalin: $phoneSub")
-                                    }
-                                } else {
-                                    NyxFormatters.copyToClipboard(context, "Nama", chat.chatName, "Nama kontak disalin")
-                                }
-                            }
-                        )
-                        TelegramHeroActionOrb(
-                            icon = NyxIcons.DeletedRadar,
-                            label = "Hapus",
-                            danger = true,
-                            onClick = onRequestDeleteChat
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            // 2. Grouped iOS Info Card (Real Phone / Group + Vault Stats — hides raw @lid IDs)
+            // 2. Clean Identity Card + 4 Squared 12dp Action Tiles
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(palette.surface)
-                    .border(0.8.dp, palette.divider, RoundedCornerShape(16.dp))
+                    .background(c.surface)
+                    .border(1.dp, c.divider, RoundedCornerShape(16.dp))
+                    .padding(18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (hasRealPhone || isGroup) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                NyxFormatters.copyToClipboard(context, "Kontak", phoneSub, "Disalin: $phoneSub")
-                            }
-                            .padding(horizontal = 16.dp, vertical = 13.dp)
-                    ) {
-                        Text(
-                            text = if (isGroup) "grup" else "ponsel",
-                            fontSize = 12.sp,
-                            color = palette.textMuted
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = phoneSub,
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.accent
-                        )
-                    }
-
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 16.dp),
-                        thickness = 0.5.dp,
-                        color = palette.divider
-                    )
-                }
-
+                ChatAvatarCircle(chat = chat, sizeDp = 80)
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = displayName,
+                    color = c.textPrimary,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "$phoneLabel · Nyx Mode",
+                    color = c.textSecondary,
+                    fontFamily = NyxMonoFontFamily,
+                    fontSize = 12.sp
+                )
+                Spacer(Modifier.height(16.dp))
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 13.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ProfileStatItem(label = "Total Pesan", value = "${chat.totalCount}")
-                    ProfileStatItem(label = "Sekali Lihat", value = "${chat.viewOnceCount}", accent = palette.accent)
-                    ProfileStatItem(label = "Dihapus", value = "${chat.deletedCount}", accent = palette.danger)
+                    ProfileTileAction(
+                        icon = NyxIcons.Search,
+                        label = "Cari",
+                        active = false,
+                        danger = false,
+                        modifier = Modifier.weight(1f),
+                        onClick = onOpenSearch
+                    )
+                    ProfileTileAction(
+                        icon = NyxIcons.Pin,
+                        label = if (isPinned) "Lepas" else "Semat",
+                        active = isPinned,
+                        danger = false,
+                        modifier = Modifier.weight(1f),
+                        onClick = onTogglePin
+                    )
+                    ProfileTileAction(
+                        icon = NyxIcons.Archive,
+                        label = if (isArchived) "Batal" else "Arsip",
+                        active = isArchived,
+                        danger = false,
+                        modifier = Modifier.weight(1f),
+                        onClick = onToggleArchive
+                    )
+                    ProfileTileAction(
+                        icon = NyxIcons.DeletedRadar,
+                        label = "Hapus",
+                        active = false,
+                        danger = true,
+                        modifier = Modifier.weight(1f),
+                        onClick = onDeleteChat
+                    )
                 }
             }
 
-            // 3. Chat Media & Sekali Lihat Preview Strip (if media exists)
-            if (chatMedia.isNotEmpty()) {
-                Spacer(Modifier.height(14.dp))
+            // 3. Clean 3-Column Mono Stats Card
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(c.surface)
+                    .border(1.dp, c.divider, RoundedCornerShape(16.dp))
+                    .padding(vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                ProfileStatColumn("Total Pesan", messages.size.toString(), c.textPrimary)
+                ProfileStatColumn("Sekali Lihat", viewOnceCount.toString(), c.accent)
+                ProfileStatColumn("Dihapus", deletedCount.toString(), c.danger)
+            }
+
+            // 4. Nested-Radius Media Strip
+            if (mediaItems.isNotEmpty()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(palette.surface)
-                        .padding(vertical = 14.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(c.surface)
+                        .border(1.dp, c.divider, RoundedCornerShape(16.dp))
+                        .padding(14.dp)
                 ) {
                     Text(
-                        text = "Media & Sekali Lihat (${chatMedia.size})",
+                        text = "Media & Sekali Lihat (${mediaItems.size})",
+                        color = c.textSecondary,
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.textSecondary,
-                        modifier = Modifier.padding(horizontal = 16.dp)
+                        fontWeight = FontWeight.Medium
                     )
                     Spacer(Modifier.height(10.dp))
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(chatMedia.take(16), key = { "prof_m_${it.id}" }) { mediaMsg ->
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(mediaItems.take(12), key = { it.id }) { m ->
                             Box(
                                 modifier = Modifier
-                                    .size(74.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color.Black.copy(alpha = 0.35f))
-                                    .bouncyClickable(scaleDown = 0.92f) { onPreviewMedia(mediaMsg) }
+                                    .size(72.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(c.surfaceElevated)
+                                    .border(1.dp, c.divider, RoundedCornerShape(10.dp))
+                                    .bouncyClickable { onPreviewMedia(m) },
+                                contentAlignment = Alignment.Center
                             ) {
-                                AsyncImage(
-                                    model = File(mediaMsg.mediaPath),
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                if (mediaMsg.isViewOnce) {
-                                    Box(
+                                val f = remember(m.mediaPath) {
+                                    if (m.mediaPath.isNotBlank()) File(m.mediaPath) else null
+                                }
+                                if (f != null && f.exists() && m.mediaType == "image") {
+                                    AsyncImage(
+                                        model = f,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = NyxIcons.Wallpaper,
+                                        contentDescription = null,
+                                        tint = c.textMuted,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                if (m.isViewOnce) {
+                                    Text(
+                                        text = "1×",
+                                        color = Color.White,
+                                        fontFamily = NyxMonoFontFamily,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
                                             .padding(4.dp)
-                                            .clip(CircleShape)
-                                            .background(palette.accent)
-                                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                                    ) {
-                                        Text(
-                                            text = "1×",
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White
-                                        )
-                                    }
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(c.accent)
+                                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                                    )
                                 }
                             }
                         }
@@ -1286,106 +1374,93 @@ private fun TelegramFullProfileOverlay(
                 }
             }
 
-            // 4. Wallpaper Presets + Dim Slider Card (edge-to-edge LazyRow, zero right-edge clipping!)
-            Spacer(Modifier.height(14.dp))
+            // 5. Wallpaper Chat Card (Live preview + Pattern Presets + Smooth Dim Slider + Off-white Selesai)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(palette.surface)
-                    .padding(vertical = 16.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(c.surface)
+                    .border(1.dp, c.divider, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
                     text = "Wallpaper Chat",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.textSecondary,
-                    modifier = Modifier.padding(horizontal = 16.dp)
+                    color = c.textPrimary,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Medium
                 )
-                Spacer(Modifier.height(10.dp))
 
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(WALLPAPER_PRESETS, key = { it.id }) { preset ->
-                        val isSel = selectedSpec == preset.id || (selectedSpec.isBlank() && preset.id == "none")
-                        val swatchColors = if (palette.isDark) preset.darkColors else preset.lightColors
+                        val selected = draftSpec == preset.id
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
-                                .width(68.dp)
-                                .bouncyClickable(scaleDown = 0.92f) {
-                                    selectedSpec = preset.id
-                                    onApplyWallpaper(preset.id, dimValue, false)
-                                }
+                                .width(58.dp)
+                                .bouncyClickable { draftSpec = preset.id }
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(58.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Brush.verticalGradient(swatchColors))
+                                    .size(52.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            if (c.isDark) preset.darkColors else preset.lightColors
+                                        )
+                                    )
                                     .border(
-                                        width = if (isSel) 2.dp else 0.8.dp,
-                                        color = if (isSel) palette.accent else palette.divider,
-                                        shape = RoundedCornerShape(14.dp)
+                                        width = if (selected) 2.dp else 1.dp,
+                                        color = if (selected) c.accent else c.hairlineStrong,
+                                        shape = RoundedCornerShape(12.dp)
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (isSel) {
+                                if (selected) {
                                     Icon(
                                         imageVector = NyxIcons.Check,
                                         contentDescription = null,
-                                        tint = if (palette.isDark) Color.White else palette.accent,
-                                        modifier = Modifier.size(20.dp)
+                                        tint = c.accent,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
                             Spacer(Modifier.height(5.dp))
                             Text(
                                 text = preset.label,
+                                color = if (selected) c.textPrimary else c.textMuted,
                                 fontSize = 11.5.sp,
                                 maxLines = 1,
-                                color = if (isSel) palette.accent else palette.textSecondary
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
-
-                Spacer(Modifier.height(14.dp))
-                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Text("Redupkan Latar", color = c.textSecondary, fontSize = 13.5.sp)
                     Text(
-                        text = "Redupkan Latar",
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.textPrimary
-                    )
-                    Text(
-                        text = "${(dimValue * 100).toInt()}%",
-                        fontSize = 13.sp,
-                        color = palette.textSecondary
+                        text = "${(smoothDim * 100).toInt()}%",
+                        color = c.textMuted,
+                        fontFamily = NyxMonoFontFamily,
+                        fontSize = 12.sp
                     )
                 }
+
                 Slider(
-                    value = dimValue,
-                    onValueChange = { dimValue = it },
-                    onValueChangeFinished = { onApplyWallpaper(selectedSpec, dimValue, false) },
+                    value = draftDim,
+                    onValueChange = { draftDim = it },
                     valueRange = 0f..0.85f,
                     colors = SliderDefaults.colors(
-                        thumbColor = palette.accent,
-                        activeTrackColor = palette.accent
+                        thumbColor = c.ctaBg,
+                        activeTrackColor = c.accent,
+                        inactiveTrackColor = c.surfaceElevated
                     )
                 )
-
-                Spacer(Modifier.height(6.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1394,501 +1469,109 @@ private fun TelegramFullProfileOverlay(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(palette.surfaceElevated)
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(c.surfaceElevated)
+                            .border(1.dp, c.divider, RoundedCornerShape(10.dp))
                             .bouncyClickable {
-                                onApplyWallpaper(selectedSpec, dimValue, true)
+                                onSaveWallpaper(draftSpec, draftDim, true)
+                                Toast.makeText(context, "Wallpaper diterapkan ke semua chat", Toast.LENGTH_SHORT).show()
                                 onBack()
-                            }
-                            .padding(vertical = 12.dp),
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Terapkan Semua Chat",
+                            text = "Semua Chat",
+                            color = c.textPrimary,
                             fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.textPrimary
+                            fontWeight = FontWeight.Medium
                         )
                     }
+
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (palette.isDark) Color(0xFFEDEDED) else Color(0xFF171717))
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(c.ctaBg)
                             .bouncyClickable {
-                                onApplyWallpaper(selectedSpec, dimValue, false)
+                                onSaveWallpaper(draftSpec, draftDim, false)
+                                Toast.makeText(context, "Wallpaper disimpan", Toast.LENGTH_SHORT).show()
                                 onBack()
-                            }
-                            .padding(vertical = 12.dp),
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "Selesai",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (palette.isDark) Color(0xFF0F0F10) else Color(0xFFFAFAFA)
+                            color = c.ctaText,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
-                }
             }
         }
     }
 }
 
 @Composable
-private fun TelegramHeroActionOrb(
+private fun ProfileTileAction(
     icon: ImageVector,
     label: String,
-    active: Boolean = false,
-    danger: Boolean = false,
+    active: Boolean,
+    danger: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val palette = LocalNyxPalette.current
+    val c = LocalNyxPalette.current
     val bg = when {
-        danger -> palette.danger.copy(alpha = 0.34f)
-        active -> palette.accent.copy(alpha = 0.85f)
-        else -> Color.White.copy(alpha = 0.20f)
+        danger -> c.dangerSoft
+        active -> c.accentSoft
+        else -> c.surfaceElevated
     }
-    val iconTint = if (danger) Color(0xFFFF6961) else Color.White
-
+    val fg = when {
+        danger -> c.danger
+        active -> c.accent
+        else -> c.textPrimary
+    }
     Column(
+        modifier = modifier
+            .height(60.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .border(1.dp, if (active) c.accentBorder else c.divider, RoundedCornerShape(12.dp))
+            .bouncyClickable(scaleDown = 0.94f, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .width(70.dp)
-            .bouncyClickable(scaleDown = 0.90f, onClick = onClick)
+        verticalArrangement = Arrangement.Center
     ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .background(bg)
-                .border(0.75.dp, Color.White.copy(alpha = 0.28f), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = iconTint,
-                modifier = Modifier.size(21.dp)
-            )
-        }
-        Spacer(Modifier.height(5.dp))
-        Text(
-            text = label,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Medium,
-            color = Color.White.copy(alpha = 0.92f),
-            maxLines = 1
-        )
+        Icon(imageVector = icon, contentDescription = label, tint = fg, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.height(4.dp))
+        Text(text = label, color = fg, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
     }
 }
 
 @Composable
-private fun ProfileStatItem(
-    label: String,
-    value: String,
-    accent: Color = Color.Unspecified
-) {
-    val palette = LocalNyxPalette.current
+private fun ProfileStatColumn(label: String, value: String, valueColor: Color) {
+    val c = LocalNyxPalette.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = value,
+            color = valueColor,
+            fontFamily = NyxMonoFontFamily,
             fontSize = 17.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (accent != Color.Unspecified) accent else palette.textPrimary
+            fontWeight = FontWeight.SemiBold
         )
+        Spacer(Modifier.height(2.dp))
         Text(
             text = label,
-            fontSize = 11.5.sp,
-            color = palette.textMuted
+            color = c.textMuted,
+            fontSize = 11.5.sp
         )
     }
 }
 
 @Composable
-private fun IosContextActionRow(
-    label: String,
-    icon: ImageVector,
-    tint: Color = Color.Unspecified,
-    onClick: () -> Unit
-) {
-    val palette = LocalNyxPalette.current
-    val effectiveTint = if (tint == Color.Unspecified) palette.textPrimary else tint
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(46.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            fontSize = 15.5.sp,
-            fontWeight = FontWeight.Normal,
-            color = effectiveTint
-        )
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = effectiveTint,
-            modifier = Modifier.size(19.dp)
-        )
-    }
-}
-
-@Composable
-private fun DateSeparatorPill(timestamp: Long) {
-    val palette = LocalNyxPalette.current
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 10.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .background(
-                    if (palette.isDark) Color(0x991C1C1E) else Color(0xB8FFFFFF)
-                )
-                .padding(horizontal = 11.dp, vertical = 4.dp)
-        ) {
-            Text(
-                text = formatDayLabel(timestamp),
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = palette.textSecondary
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun TelegramChatBubble(
-    msg: WaMessage,
-    isGroup: Boolean,
-    showSenderName: Boolean,
-    connectedTop: Boolean,
-    connectedBottom: Boolean,
-    onPreviewMedia: (WaMessage) -> Unit,
-    onLongPress: () -> Unit
-) {
-    val palette = LocalNyxPalette.current
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
-    val isMe = msg.isFromMe
-    val bubbleBg = when {
-        msg.isDeleted -> palette.bubbleDeletedBg
-        isMe -> palette.bubbleOutgoing
-        else -> palette.bubbleIncoming
-    }
-    val textColor = palette.textPrimary
-    val timeColor = palette.textMuted
-
-    val bubbleShape = if (isMe) {
-        RoundedCornerShape(
-            topStart = 20.dp,
-            topEnd = if (connectedTop) 6.dp else 20.dp,
-            bottomStart = 20.dp,
-            bottomEnd = if (connectedBottom) 6.dp else 20.dp
-        )
-    } else {
-        RoundedCornerShape(
-            topStart = if (connectedTop) 6.dp else 20.dp,
-            topEnd = 20.dp,
-            bottomStart = if (connectedBottom) 6.dp else 20.dp,
-            bottomEnd = 20.dp
-        )
-    }
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = if (isMe) Alignment.End else Alignment.Start
-    ) {
-        if (showSenderName && isGroup) {
-            Text(
-                text = msg.senderName,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = palette.accent,
-                modifier = Modifier.padding(start = 12.dp, bottom = 3.dp)
-            )
-        }
-
-        Column(
-            modifier = Modifier
-                .widthIn(max = 292.dp)
-                .clip(bubbleShape)
-                .background(bubbleBg)
-                .then(
-                    when {
-                        msg.isDeleted -> Modifier.border(1.dp, palette.danger.copy(alpha = 0.65f), bubbleShape)
-                        isMe -> Modifier.border(0.8.dp, palette.accent.copy(alpha = 0.30f), bubbleShape)
-                        else -> Modifier.border(0.8.dp, palette.divider, bubbleShape)
-                    }
-                )
-                .combinedClickable(
-                    onClick = {
-                        if (msg.mediaPath.isNotBlank() && File(msg.mediaPath).exists()) {
-                            onPreviewMedia(msg)
-                        }
-                    },
-                    onLongClick = onLongPress
-                )
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-        ) {
-            // Strictly keep 1× Sekali Lihat & Dihapus badges clearly visible!
-            if (msg.isViewOnce || msg.isDeleted) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(bottom = 6.dp)
-                ) {
-                    if (msg.isViewOnce) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (isMe) Color.White.copy(alpha = 0.22f) else palette.accent.copy(alpha = 0.18f))
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                text = "1× Sekali Lihat",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isMe) Color.White else palette.accent
-                            )
-                        }
-                    }
-                    if (msg.isDeleted) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(palette.danger.copy(alpha = 0.22f))
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                text = "Dihapus",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.danger
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Media / Video / Voice Note block
-            val mediaFile = remember(msg.mediaPath) {
-                if (msg.mediaPath.isNotBlank()) File(msg.mediaPath) else null
-            }
-            val hasFile = mediaFile != null && mediaFile.exists()
-
-            if (hasFile && mediaFile != null) {
-                when (msg.mediaType) {
-                    "image", "sticker", "video" -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 150.dp, max = 240.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color.Black.copy(alpha = 0.35f))
-                                .clickable { onPreviewMedia(msg) }
-                        ) {
-                            AsyncImage(
-                                model = mediaFile,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            if (msg.mediaType == "video") {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.58f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = NyxIcons.Play,
-                                        contentDescription = "Putar",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
-                            // 40dp comfortable quick-download button
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(8.dp)
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.60f))
-                                    .bouncyClickable {
-                                        scope.launch {
-                                            val ok = NyxEngineClient.saveMediaToGallery(context, msg).isSuccess
-                                            Toast.makeText(
-                                                context,
-                                                if (ok) "Tersimpan ke Galeri" else "Gagal menyimpan",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = NyxIcons.Download,
-                                    contentDescription = "Unduh",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        }
-                        if (msg.text.isNotBlank()) Spacer(Modifier.height(6.dp))
-                    }
-                    "audio", "ptt" -> {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (isMe) Color.White.copy(alpha = 0.16f) else palette.surfaceElevated
-                                )
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = NyxIcons.AudioWave,
-                                contentDescription = null,
-                                tint = if (isMe) Color.White else palette.accent,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Text(
-                                text = "Voice Note",
-                                color = textColor,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isMe) Color.White.copy(alpha = 0.24f) else palette.accent)
-                                    .bouncyClickable {
-                                        scope.launch {
-                                            val ok = NyxEngineClient.saveMediaToGallery(context, msg).isSuccess
-                                            Toast.makeText(
-                                                context,
-                                                if (ok) "Voice Note tersimpan" else "Gagal menyimpan",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = NyxIcons.Download,
-                                    contentDescription = "Unduh",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                        if (msg.text.isNotBlank()) Spacer(Modifier.height(6.dp))
-                    }
-                }
-            }
-
-            // Inline compact timestamp on short text bubbles (Telegram iOS density)
-            val bodyText = when {
-                msg.text.isNotBlank() -> msg.text
-                !hasFile -> NyxFormatters.mediaBadgeLabel(msg.mediaType, msg.isViewOnce)
-                else -> ""
-            }
-            val timeStr = NyxFormatters.formatTimestamp(msg.timestamp)
-
-            if (bodyText.isNotBlank() && bodyText.length <= 26 && !bodyText.contains('\n')) {
-                Row(
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = bodyText,
-                        color = textColor,
-                        fontSize = 15.5.sp,
-                        lineHeight = 20.5.sp
-                    )
-                    Text(
-                        text = timeStr,
-                        fontSize = 10.5.sp,
-                        color = timeColor,
-                        modifier = Modifier.padding(bottom = 1.dp)
-                    )
-                }
-            } else {
-                if (bodyText.isNotBlank()) {
-                    Text(
-                        text = bodyText,
-                        color = textColor,
-                        fontSize = 15.5.sp,
-                        lineHeight = 20.5.sp
-                    )
-                }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = timeStr,
-                    fontSize = 10.5.sp,
-                    color = timeColor,
-                    modifier = Modifier.align(Alignment.End)
-                )
-            }
-        }
-    }
-}
-
-private suspend fun copyWallpaperToInternal(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
-    runCatching {
-        val dir = File(context.filesDir, "wallpapers").apply { mkdirs() }
-        val outFile = File(dir, "wp_${System.currentTimeMillis()}.jpg")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            outFile.outputStream().use { output ->
-                input.copyTo(output)
-            }
-        }
-        if (outFile.exists() && outFile.length() > 0L) outFile.absolutePath else null
-    }.getOrNull()
-}
-
-private fun isSameDay(ts1: Long, ts2: Long): Boolean {
-    val c1 = Calendar.getInstance().apply { timeInMillis = ts1 }
-    val c2 = Calendar.getInstance().apply { timeInMillis = ts2 }
-    return c1.get(Calendar.YEAR) == c2.get(Calendar.YEAR) &&
-        c1.get(Calendar.DAY_OF_YEAR) == c2.get(Calendar.DAY_OF_YEAR)
-}
-
-private fun formatDayLabel(ts: Long): String {
-    val now = Calendar.getInstance()
-    val target = Calendar.getInstance().apply { timeInMillis = ts }
-    if (now.get(Calendar.YEAR) == target.get(Calendar.YEAR) &&
-        now.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR)
-    ) return "Hari Ini"
-    now.add(Calendar.DAY_OF_YEAR, -1)
-    if (now.get(Calendar.YEAR) == target.get(Calendar.YEAR) &&
-        now.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR)
-    ) return "Kemarin"
-    return SimpleDateFormat("d MMM yyyy", Locale("id", "ID")).format(Date(ts))
-}
-
-
-@Composable
-private fun CompactGlassPillAction(
+private fun BubbleMenuRow(
     label: String,
     icon: ImageVector,
     tint: Color,
@@ -1896,24 +1579,31 @@ private fun CompactGlassPillAction(
 ) {
     Row(
         modifier = Modifier
-            .clip(CircleShape)
-            .bouncyClickable(scaleDown = 0.90f, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .fillMaxWidth()
+            .height(46.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = tint,
-            modifier = Modifier.size(16.dp)
-        )
+        Text(text = label, color = tint, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(17.dp))
+    }
+}
+
+@Composable
+private fun InfoDetailLine(label: String, value: String) {
+    val c = LocalNyxPalette.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, color = c.textMuted, fontSize = 13.sp)
         Text(
-            text = label,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = tint,
-            maxLines = 1
+            text = value,
+            color = c.textPrimary,
+            fontFamily = NyxMonoFontFamily,
+            fontSize = 12.5.sp
         )
     }
 }
