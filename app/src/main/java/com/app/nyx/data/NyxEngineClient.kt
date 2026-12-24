@@ -9,7 +9,14 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
+import java.io.IOException
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -31,6 +38,40 @@ class NyxEngineClient(private val token: String) {
         .build()
 
     private val baseUrl = "http://127.0.0.1:$ENGINE_PORT"
+
+    private val longPollHttp = http.newBuilder()
+        .readTimeout(35, TimeUnit.SECONDS)
+        .build()
+
+    suspend fun waitForUpdate(since: Long): Long? = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$baseUrl/wait-update?since=$since")
+                .header("X-Nyx-Token", token)
+                .get()
+                .build()
+            val call = longPollHttp.newCall(req)
+            val resp = suspendCancellableCoroutine<Response> { cont ->
+                cont.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (cont.isActive) cont.resumeWithException(e)
+                    }
+                    override fun onResponse(call: Call, response: Response) {
+                        if (cont.isActive) cont.resume(response) else response.close()
+                    }
+                })
+            }
+            resp.use { r ->
+                if (!r.isSuccessful) return@withContext null
+                val body = r.body?.string().orEmpty()
+                JSONObject(body).optLong("seq", since)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
 
     suspend fun getStatus(): EngineStatus = withContext(Dispatchers.IO) {
         try {
@@ -243,11 +284,23 @@ class NyxEngineClient(private val token: String) {
                 .post(multipartBuilder.build())
                 .build()
 
-            uploadClient.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
+            val call = uploadClient.newCall(req)
+            val resp = suspendCancellableCoroutine<Response> { cont ->
+                cont.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (cont.isActive) cont.resumeWithException(e)
+                    }
+                    override fun onResponse(call: Call, response: Response) {
+                        if (cont.isActive) cont.resume(response) else response.close()
+                    }
+                })
+            }
+            resp.use { r ->
+                val raw = r.body?.string().orEmpty()
+                if (!r.isSuccessful) {
                     val err = runCatching { JSONObject(raw).optString("error") }.getOrNull()
-                    error(if (!err.isNullOrBlank()) err else "Gagal memposting status HD (HTTP ${resp.code})")
+                    error(if (!err.isNullOrBlank()) err else "Gagal memposting status HD (HTTP ${r.code})")
                 }
             }
         }

@@ -63,7 +63,9 @@ import com.app.nyx.ui.components.NyxIcons
 import com.app.nyx.ui.components.bouncyClickable
 import com.app.nyx.ui.theme.LocalNyxPalette
 import com.app.nyx.ui.theme.NyxMonoFontFamily
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -98,10 +100,28 @@ fun HdStatusScreen(
     var caption by remember { mutableStateOf("") }
     var isInspecting by remember { mutableStateOf(false) }
     var isPosting by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var uploadJob by remember { mutableStateOf<Job?>(null) }
 
-    // Guarantee any temporary files in cacheDir/nyx_hd_tmp are always wiped on exit
+    fun cancelUploadOrClear() {
+        if (isPosting) {
+            uploadJob?.cancel()
+            uploadJob = null
+            isPosting = false
+            cleanupHdStatusTmp(context)
+            Toast.makeText(context, "Unggahan dibatalkan", Toast.LENGTH_SHORT).show()
+        } else {
+            selection = null
+            caption = ""
+            errorMessage = null
+            cleanupHdStatusTmp(context)
+        }
+    }
+
+    // Guarantee any active upload is cancelled and temporary files are wiped on exit
     DisposableEffect(Unit) {
         onDispose {
+            uploadJob?.cancel()
             cleanupHdStatusTmp(context)
         }
     }
@@ -116,6 +136,7 @@ fun HdStatusScreen(
                 Toast.makeText(context, "Gagal membaca file media", Toast.LENGTH_SHORT).show()
             } else {
                 selection = info
+                errorMessage = null
             }
         }
     }
@@ -155,7 +176,7 @@ fun HdStatusScreen(
                         .clip(RoundedCornerShape(10.dp))
                         .background(c.surface)
                         .border(1.dp, c.divider, RoundedCornerShape(10.dp))
-                        .bouncyClickable { if (!isPosting) onBack() },
+                        .bouncyClickable { if (isPosting) cancelUploadOrClear(); onBack() },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -413,6 +434,94 @@ fun HdStatusScreen(
                                 softWrap = false
                             )
                         }
+
+                        // Quick actions: swap video/photo or cancel selection
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(c.surfaceElevated)
+                                    .border(1.dp, c.divider, RoundedCornerShape(9.dp))
+                                    .bouncyClickable(scaleDown = 0.96f) {
+                                        if (!isPosting) {
+                                            if (sel.mediaType == "video") {
+                                                pickVideoLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                                )
+                                            } else {
+                                                pickPhotoLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            }
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (sel.mediaType == "video") "Ganti Video" else "Ganti Foto",
+                                    color = c.textPrimary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(c.surfaceElevated)
+                                    .border(1.dp, c.divider, RoundedCornerShape(9.dp))
+                                    .bouncyClickable(scaleDown = 0.96f) {
+                                        if (!isPosting) {
+                                            if (sel.mediaType == "video") {
+                                                pickPhotoLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            } else {
+                                                pickVideoLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                                )
+                                            }
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (sel.mediaType == "video") "Pilih Foto" else "Pilih Video",
+                                    color = c.textSecondary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(c.surfaceElevated)
+                                    .border(1.dp, c.danger.copy(alpha = 0.45f), RoundedCornerShape(9.dp))
+                                    .bouncyClickable(scaleDown = 0.96f) {
+                                        if (!isPosting) cancelUploadOrClear()
+                                    }
+                                    .padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Batal",
+                                    color = c.danger,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
                     }
 
                     // Gentle warning if large or > 60s
@@ -483,6 +592,24 @@ fun HdStatusScreen(
                 }
             }
 
+            errorMessage?.let { err ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(c.surfaceElevated)
+                        .border(1.dp, c.danger.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = err,
+                        color = c.danger,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+            }
+
             Text(
                 text = "Privasi penerima otomatis mengikuti pengaturan Status di WhatsApp kamu.",
                 color = c.textMuted,
@@ -491,60 +618,25 @@ fun HdStatusScreen(
             )
         }
 
-        // 3. Bottom Action Bar
+        // 3. Bottom Action Bar (with instant Batal during upload)
         HorizontalDivider(color = c.divider, thickness = 1.dp)
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp)
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            val canPost = selection != null && !isPosting && !isInspecting && status.loggedIn && status.connected
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (canPost) c.ctaBg else c.surfaceElevated)
-                    .bouncyClickable(scaleDown = 0.98f) {
-                        if (!canPost) {
-                            if (!status.loggedIn || !status.connected) {
-                                Toast.makeText(context, "WhatsApp belum terhubung", Toast.LENGTH_SHORT).show()
-                            }
-                            return@bouncyClickable
-                        }
-                        val sel = selection ?: return@bouncyClickable
-                        scope.launch {
-                            isPosting = true
-                            val result = try {
-                                client.postHdStatus(
-                                    context = context,
-                                    uri = sel.uri,
-                                    mediaType = sel.mediaType,
-                                    caption = caption.trim(),
-                                    width = sel.width,
-                                    height = sel.height,
-                                    seconds = sel.durationSeconds,
-                                    thumbBytes = sel.thumbJpegBytes
-                                )
-                            } finally {
-                                cleanupHdStatusTmp(context)
-                                isPosting = false
-                            }
-                            result.onSuccess {
-                                Toast.makeText(context, "Status HD berhasil diposting!", Toast.LENGTH_SHORT).show()
-                                onPosted()
-                            }.onFailure { err ->
-                                Toast.makeText(
-                                    context,
-                                    err.message ?: "Gagal memposting Status HD",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                if (isPosting) {
+            if (isPosting) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(c.surfaceElevated)
+                        .border(1.dp, c.divider, RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -555,13 +647,81 @@ fun HdStatusScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Mengunggah tanpa kompresi...",
+                            text = "Mengunggah HD...",
                             color = c.textPrimary,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium
                         )
                     }
-                } else {
+                }
+
+                Box(
+                    modifier = Modifier
+                        .height(50.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(c.surface)
+                        .border(1.dp, c.danger.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                        .bouncyClickable(scaleDown = 0.96f) { cancelUploadOrClear() }
+                        .padding(horizontal = 20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Batal",
+                        color = c.danger,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            } else {
+                val canPost = selection != null && !isInspecting && status.loggedIn && status.connected
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (canPost) c.ctaBg else c.surfaceElevated)
+                        .bouncyClickable(scaleDown = 0.98f) {
+                            if (!canPost) {
+                                if (!status.loggedIn || !status.connected) {
+                                    Toast.makeText(context, "WhatsApp belum terhubung", Toast.LENGTH_SHORT).show()
+                                }
+                                return@bouncyClickable
+                            }
+                            val sel = selection ?: return@bouncyClickable
+                            errorMessage = null
+                            uploadJob = scope.launch {
+                                isPosting = true
+                                val result = try {
+                                    client.postHdStatus(
+                                        context = context,
+                                        uri = sel.uri,
+                                        mediaType = sel.mediaType,
+                                        caption = caption.trim(),
+                                        width = sel.width,
+                                        height = sel.height,
+                                        seconds = sel.durationSeconds,
+                                        thumbBytes = sel.thumbJpegBytes
+                                    )
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } finally {
+                                    cleanupHdStatusTmp(context)
+                                    isPosting = false
+                                    uploadJob = null
+                                }
+                                result.onSuccess {
+                                    errorMessage = null
+                                    Toast.makeText(context, "Status HD berhasil diposting!", Toast.LENGTH_SHORT).show()
+                                    onPosted()
+                                }.onFailure { err ->
+                                    val msg = err.message ?: "Gagal memposting Status HD"
+                                    errorMessage = msg
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
                     Text(
                         text = if (!status.connected) "Menunggu koneksi WhatsApp..." else "Posting Status HD",
                         color = if (canPost) c.ctaText else c.textMuted,

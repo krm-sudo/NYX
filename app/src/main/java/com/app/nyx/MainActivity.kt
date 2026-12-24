@@ -324,6 +324,23 @@ private fun NyxRoot(
                     delay(500L)
                 }
             }
+            // Instant real-time update listener (<50ms when a new WhatsApp message arrives, 0% idle CPU)
+            launch {
+                var lastSeq = 0L
+                while (isActive) {
+                    if (prefs.shieldEnabled) {
+                        val nextSeq = client.waitForUpdate(lastSeq)
+                        if (nextSeq != null && nextSeq != lastSeq) {
+                            lastSeq = nextSeq
+                            refreshAll()
+                        } else if (nextSeq == null) {
+                            delay(1_200L)
+                        }
+                    } else {
+                        delay(1_500L)
+                    }
+                }
+            }
             while (isActive) {
                 refreshAll()
                 if (!initialLoaded) initialLoaded = true
@@ -331,7 +348,7 @@ private fun NyxRoot(
                     NyxAutoVault.autoSyncToExternal(context)
                 }
                 tick++
-                delay(2_500L)
+                delay(3_000L)
             }
         }
     }

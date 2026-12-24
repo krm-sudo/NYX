@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.mau.fi/whatsmeow"
@@ -50,7 +51,31 @@ type Engine struct {
 	container   *sqlstore.Container
 	client      *whatsmeow.Client
 	pairingCode string
-	lastError   string
+	lastError    string
+	statusMu     sync.Mutex
+	statusPnOnly atomic.Bool
+	updateSeq    atomic.Int64
+	updateMu     sync.Mutex
+	updateCh     chan struct{}
+}
+
+type statusAwareContactStore struct {
+	store.ContactStore
+	pnOnly *atomic.Bool
+}
+
+func (s *statusAwareContactStore) GetAllContacts(ctx context.Context) (map[types.JID]types.ContactInfo, error) {
+	all, err := s.ContactStore.GetAllContacts(ctx)
+	if err != nil || s.pnOnly == nil || !s.pnOnly.Load() {
+		return all, err
+	}
+	out := make(map[types.JID]types.ContactInfo, len(all))
+	for jid, info := range all {
+		if jid.Server == types.DefaultUserServer {
+			out[jid] = info
+		}
+	}
+	return out, nil
 }
 
 type MsgRow struct {
@@ -188,6 +213,7 @@ func main() {
 		avatarChecked: make(map[string]time.Time),
 		typingMap:          make(map[string]TypingInfo),
 		presenceSubscribed: make(map[string]time.Time),
+		updateCh:           make(chan struct{}),
 	}
 
 	if err := eng.initVaultDB(); err != nil {
@@ -215,6 +241,7 @@ func main() {
 	mux.HandleFunc("/statuses", eng.auth(eng.handleStatuses))
 	mux.HandleFunc("/mark-read", eng.auth(eng.handleMarkRead))
 	mux.HandleFunc("/post-status", eng.auth(eng.handlePostStatus))
+	mux.HandleFunc("/wait-update", eng.auth(eng.handleWaitUpdate))
 
 	addr := fmt.Sprintf("127.0.0.1:%d", *port)
 	srv := &http.Server{
@@ -347,6 +374,12 @@ func (e *Engine) initWhatsApp() error {
 	if err != nil {
 		return err
 	}
+	if deviceStore.Contacts != nil {
+		deviceStore.Contacts = &statusAwareContactStore{
+			ContactStore: deviceStore.Contacts,
+			pnOnly:       &e.statusPnOnly,
+		}
+	}
 	// Use ANDROID ClientPayload when already paired; WEB when unpaired for 8-digit PairPhone
 	setClientPlatform(deviceStore.ID != nil)
 
@@ -378,6 +411,7 @@ func (e *Engine) onEvent(rawEvt any) {
 			e.pairingCode = ""
 		}
 		e.mu.Unlock()
+		e.notifyUpdate()
 
 	case *events.PairSuccess:
 		setClientPlatform(true)
@@ -385,12 +419,14 @@ func (e *Engine) onEvent(rawEvt any) {
 		e.pairingCode = ""
 		e.lastError = ""
 		e.mu.Unlock()
+		e.notifyUpdate()
 
 	case *events.LoggedOut:
 		e.mu.Lock()
 		e.pairingCode = ""
 		e.lastError = "Sesi WhatsApp terputus. Silakan pairing ulang."
 		e.mu.Unlock()
+		e.notifyUpdate()
 
 	case *events.Message:
 		e.handleIncomingMessage(evt)
@@ -529,6 +565,7 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 					`UPDATE messages SET is_deleted = 1, deleted_at = CASE WHEN deleted_at = 0 THEN ? ELSE deleted_at END WHERE id = ?`,
 					nowMs, targetID,
 				)
+				e.notifyUpdate()
 			}
 			return
 		}
@@ -717,6 +754,7 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 			last_timestamp = MAX(saved_chats.last_timestamp, excluded.last_timestamp)
 	`, chatJID, chatName, tsMs)
 
+	e.notifyUpdate()
 	go e.ensureAvatarAsync(chatJID)
 
 	// Pre-decrypt & save media IMMEDIATELY in background (RVO Vault + Anti-Wipe Shield)
@@ -876,6 +914,7 @@ func (e *Engine) preDecryptAndSave(msgID, mediaType, mimeType string, isViewOnce
 	}
 	// Anti-Wipe Shield: only populate media_path if still empty (never overwrite an already-saved file)
 	_, _ = e.db.Exec(`UPDATE messages SET media_path = ? WHERE id = ? AND (media_path = '' OR media_path IS NULL OR media_path LIKE '%_thumb.jpg')`, outPath, msgID)
+	e.notifyUpdate()
 }
 
 func guessExt(mediaType, mimeType string) string {
@@ -2001,7 +2040,7 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 180*time.Second)
 	defer cancel()
 
 	// Upload raw original bytes directly (E2EE, zero re-encoding / zero compression)
@@ -2080,8 +2119,12 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 		waMsg = &waE2E.Message{ImageMessage: m}
 	}
 
-	// Send to StatusBroadcastJID — whatsmeow automatically honors WhatsApp Status Privacy (GetStatusPrivacy)
+	// Send to StatusBroadcastJID with PN-only contacts guard to prevent whatsmeow#1293 (mixed PN/LID 400 error)
+	e.statusMu.Lock()
+	e.statusPnOnly.Store(true)
 	resp, err := cli.SendMessage(ctx, types.StatusBroadcastJID, waMsg)
+	e.statusPnOnly.Store(false)
+	e.statusMu.Unlock()
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal memposting status HD: " + err.Error()})
@@ -2092,4 +2135,41 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 		"ok": true,
 		"id": resp.ID,
 	})
+}
+func (e *Engine) notifyUpdate() {
+	e.updateSeq.Add(1)
+	e.updateMu.Lock()
+	if e.updateCh != nil {
+		close(e.updateCh)
+		e.updateCh = make(chan struct{})
+	}
+	e.updateMu.Unlock()
+}
+
+func (e *Engine) handleWaitUpdate(w http.ResponseWriter, r *http.Request) {
+	since, _ := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("since")), 10, 64)
+	cur := e.updateSeq.Load()
+	if cur != since {
+		_ = json.NewEncoder(w).Encode(map[string]int64{"seq": cur})
+		return
+	}
+
+	e.updateMu.Lock()
+	ch := e.updateCh
+	e.updateMu.Unlock()
+
+	// Re-check after grabbing channel to avoid missing a concurrent notify
+	if cur = e.updateSeq.Load(); cur != since {
+		_ = json.NewEncoder(w).Encode(map[string]int64{"seq": cur})
+		return
+	}
+
+	select {
+	case <-ch:
+		_ = json.NewEncoder(w).Encode(map[string]int64{"seq": e.updateSeq.Load()})
+	case <-time.After(25 * time.Second):
+		_ = json.NewEncoder(w).Encode(map[string]int64{"seq": e.updateSeq.Load()})
+	case <-r.Context().Done():
+		return
+	}
 }

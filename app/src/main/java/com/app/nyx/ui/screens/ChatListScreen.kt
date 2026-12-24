@@ -17,6 +17,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -246,6 +248,12 @@ fun ChatListScreen(
     }
 
     val displayedChats = if (showArchivedView) archivedChats else activeChats
+    val topChatKey = displayedChats.firstOrNull()?.chatJid
+    LaunchedEffect(topChatKey, showArchivedView, selectedFilter) {
+        if (topChatKey != null && listState.firstVisibleItemIndex <= 1) {
+            listState.scrollToItem(0)
+        }
+    }
     val isLive = shieldEnabled && status.loggedIn
 
     Column(
@@ -394,7 +402,7 @@ fun ChatListScreen(
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
-                            .width(58.dp)
+                            .width(64.dp)
                             .bouncyClickable(scaleDown = 0.94f) { onOpenHdStatus() }
                     ) {
                         Box(
@@ -407,20 +415,37 @@ fun ChatListScreen(
                                 .background(c.surfaceElevated),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = "+",
-                                color = c.accent,
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.Light
-                            )
+                            val plusColor = c.accent
+                            Canvas(modifier = Modifier.size(18.dp)) {
+                                val stroke = 1.9.dp.toPx()
+                                val cx = size.width / 2f
+                                val cy = size.height / 2f
+                                val arm = size.minDimension * 0.42f
+                                drawLine(
+                                    color = plusColor,
+                                    start = Offset(cx - arm, cy),
+                                    end = Offset(cx + arm, cy),
+                                    strokeWidth = stroke,
+                                    cap = StrokeCap.Round
+                                )
+                                drawLine(
+                                    color = plusColor,
+                                    start = Offset(cx, cy - arm),
+                                    end = Offset(cx, cy + arm),
+                                    strokeWidth = stroke,
+                                    cap = StrokeCap.Round
+                                )
+                            }
                         }
                         Spacer(Modifier.height(5.dp))
                         Text(
                             text = "Status HD",
                             color = c.textPrimary,
-                            fontSize = 11.5.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
+                            letterSpacing = (-0.2).sp,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
