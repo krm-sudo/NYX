@@ -52,8 +52,11 @@ type Engine struct {
 	client      *whatsmeow.Client
 	pairingCode string
 	lastError    string
-	statusMu     sync.Mutex
-	updateSeq    atomic.Int64
+	statusMu      sync.Mutex
+	statusProgMu  sync.RWMutex
+	statusStage   string
+	statusPercent int
+	updateSeq     atomic.Int64
 	updateMu     sync.Mutex
 	updateCh     chan struct{}
 }
@@ -222,6 +225,7 @@ func main() {
 	mux.HandleFunc("/statuses", eng.auth(eng.handleStatuses))
 	mux.HandleFunc("/mark-read", eng.auth(eng.handleMarkRead))
 	mux.HandleFunc("/post-status", eng.auth(eng.handlePostStatus))
+	mux.HandleFunc("/post-status-progress", eng.auth(eng.handlePostStatusProgress))
 	mux.HandleFunc("/wait-update", eng.auth(eng.handleWaitUpdate))
 
 	addr := fmt.Sprintf("127.0.0.1:%d", *port)
@@ -1931,11 +1935,31 @@ func (e *Engine) handleStatuses(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewEncoder(w).Encode(out)
 }
+func (e *Engine) setStatusProgress(stage string, percent int) {
+	e.statusProgMu.Lock()
+	e.statusStage = stage
+	e.statusPercent = percent
+	e.statusProgMu.Unlock()
+}
+
+func (e *Engine) handlePostStatusProgress(w http.ResponseWriter, r *http.Request) {
+	e.statusProgMu.RLock()
+	stage := e.statusStage
+	percent := e.statusPercent
+	e.statusProgMu.RUnlock()
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"stage":   stage,
+		"percent": percent,
+	})
+}
+
 func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
+	e.setStatusProgress("Menyiapkan media HD...", 22)
+	defer e.setStatusProgress("", 0)
 	// Keep small memory threshold (4 MB) so large HD videos spill to temp file and are guaranteed wiped on return
 	if err := r.ParseMultipartForm(4 << 20); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
@@ -2019,6 +2043,7 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	// Upload raw original bytes directly (E2EE, zero re-encoding / zero compression)
+	e.setStatusProgress("Mengunggah ke server WhatsApp...", 35)
 	uploaded, err := cli.Upload(ctx, data, uploadType)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -2095,6 +2120,7 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Send to StatusBroadcastJID (whatsmeow patched for LID-only status broadcast routing + privacy)
+	e.setStatusProgress("Memposting ke Status WhatsApp...", 82)
 	e.statusMu.Lock()
 	resp, err := cli.SendMessage(ctx, types.StatusBroadcastJID, waMsg)
 	e.statusMu.Unlock()
@@ -2104,6 +2130,7 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	e.setStatusProgress("Selesai!", 100)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok": true,
 		"id": resp.ID,

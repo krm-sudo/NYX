@@ -195,6 +195,25 @@ class NyxEngineClient(private val token: String) {
         }
     }
 
+    suspend fun getPostStatusProgress(): Pair<String, Int>? = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$baseUrl/post-status-progress")
+                .header("X-Nyx-Token", token)
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val obj = JSONObject(resp.body?.string().orEmpty())
+                val stage = obj.optString("stage", "")
+                val pct = obj.optInt("percent", 0).coerceIn(0, 100)
+                stage to pct
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     suspend fun postHdStatus(
         context: Context,
         uri: Uri,
@@ -203,7 +222,8 @@ class NyxEngineClient(private val token: String) {
         width: Int,
         height: Int,
         seconds: Int,
-        thumbBytes: ByteArray
+        thumbBytes: ByteArray,
+        onLocalProgress: (Int) -> Unit = {}
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val resolver = context.contentResolver
@@ -246,10 +266,20 @@ class NyxEngineClient(private val token: String) {
                         ?: throw IllegalStateException("Gagal membuka file media")
                     input.use { stream ->
                         val buf = ByteArray(64 * 1024)
+                        var sentBytes = 0L
+                        var lastPct = 0
                         while (true) {
                             val read = stream.read(buf)
                             if (read <= 0) break
                             sink.write(buf, 0, read)
+                            sentBytes += read
+                            if (fileSize > 0L) {
+                                val pct = ((sentBytes * 20L) / fileSize).toInt().coerceIn(1, 20)
+                                if (pct > lastPct) {
+                                    lastPct = pct
+                                    onLocalProgress(pct)
+                                }
+                            }
                         }
                     }
                 }

@@ -33,12 +33,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +70,7 @@ import com.app.nyx.ui.theme.NyxMonoFontFamily
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -100,14 +105,37 @@ fun HdStatusScreen(
     var caption by remember { mutableStateOf("") }
     var isInspecting by remember { mutableStateOf(false) }
     var isPosting by remember { mutableStateOf(false) }
+    var uploadStage by remember { mutableStateOf("Mengirim media ke engine...") }
+    var uploadPercent by remember { mutableStateOf(0) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var uploadJob by remember { mutableStateOf<Job?>(null) }
+
+    LaunchedEffect(isPosting) {
+        if (!isPosting) return@LaunchedEffect
+        while (isPosting) {
+            val prog = client.getPostStatusProgress()
+            if (prog != null) {
+                val (stage, pct) = prog
+                if (stage.isNotBlank()) uploadStage = stage
+                if (pct > uploadPercent) {
+                    uploadPercent = pct
+                } else if (pct in 35..79 && uploadPercent < 78) {
+                    uploadPercent = (uploadPercent + 1).coerceAtMost(78)
+                } else if (pct in 82..97 && uploadPercent < 96) {
+                    uploadPercent = (uploadPercent + 1).coerceAtMost(96)
+                }
+            }
+            delay(350L)
+        }
+    }
 
     fun cancelUploadOrClear() {
         if (isPosting) {
             uploadJob?.cancel()
             uploadJob = null
             isPosting = false
+            uploadPercent = 0
+            uploadStage = "Mengirim media ke engine..."
             cleanupHdStatusTmp(context)
             Toast.makeText(context, "Unggahan dibatalkan", Toast.LENGTH_SHORT).show()
         } else {
@@ -628,36 +656,60 @@ fun HdStatusScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (isPosting) {
-                Box(
+                val animatedProgress by animateFloatAsState(
+                    targetValue = (uploadPercent.coerceIn(0, 100) / 100f),
+                    animationSpec = tween(durationMillis = 240),
+                    label = "hdStatusUploadProgress"
+                )
+                Column(
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp)
+                        .height(54.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(c.surfaceElevated)
-                        .border(1.dp, c.divider, RoundedCornerShape(14.dp)),
-                    contentAlignment = Alignment.Center
+                        .border(1.dp, c.divider, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        CircularProgressIndicator(
-                            color = c.accent,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp)
-                        )
                         Text(
-                            text = "Mengunggah HD...",
+                            text = uploadStage,
                             color = c.textPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "${uploadPercent.coerceIn(0, 100)}%",
+                            color = c.accent,
+                            fontFamily = NyxMonoFontFamily,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
+                    LinearProgressIndicator(
+                        progress = { animatedProgress },
+                        color = c.accent,
+                        trackColor = c.divider,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                    )
                 }
 
                 Box(
                     modifier = Modifier
-                        .height(50.dp)
+                        .height(54.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(c.surface)
                         .border(1.dp, c.danger.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
@@ -690,6 +742,8 @@ fun HdStatusScreen(
                             val sel = selection ?: return@bouncyClickable
                             errorMessage = null
                             uploadJob = scope.launch {
+                                uploadPercent = 1
+                                uploadStage = "Mengirim media ke engine..."
                                 isPosting = true
                                 val result = try {
                                     client.postHdStatus(
@@ -700,13 +754,21 @@ fun HdStatusScreen(
                                         width = sel.width,
                                         height = sel.height,
                                         seconds = sel.durationSeconds,
-                                        thumbBytes = sel.thumbJpegBytes
+                                        thumbBytes = sel.thumbJpegBytes,
+                                        onLocalProgress = { pct ->
+                                            if (pct > uploadPercent) {
+                                                uploadPercent = pct
+                                                uploadStage = "Mengirim media ke engine..."
+                                            }
+                                        }
                                     )
                                 } catch (ce: CancellationException) {
                                     throw ce
                                 } finally {
                                     cleanupHdStatusTmp(context)
                                     isPosting = false
+                                    uploadPercent = 0
+                                    uploadStage = "Mengirim media ke engine..."
                                     uploadJob = null
                                 }
                                 result.onSuccess {
