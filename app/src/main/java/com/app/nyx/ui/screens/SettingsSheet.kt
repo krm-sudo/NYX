@@ -85,6 +85,8 @@ fun SettingsScreen(
     onChangeLockMode: (NyxLockMode, String?) -> Unit,
     onOpenPairing: () -> Unit,
     onLogoutWa: () -> Unit,
+    tempCacheSizeLabel: String = "0 MB",
+    onClearTempCache: () -> Unit = {},
     onClearHistory: () -> Unit,
     onStorageGranted: () -> Unit,
     modifier: Modifier = Modifier
@@ -317,6 +319,31 @@ fun SettingsScreen(
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Medium
                     )
+                }
+            )
+            BeeperRowDivider()
+            BeeperSettingRow(
+                icon = NyxIcons.DeletedRadar,
+                title = "Cache Sementara (80 MB · 3h)",
+                onClick = { onClearTempCache() },
+                trailing = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = tempCacheSizeLabel,
+                            color = c.textMuted,
+                            fontFamily = NyxMonoFontFamily,
+                            fontSize = 12.sp
+                        )
+                        Text(
+                            text = "Bersihkan",
+                            color = c.accent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
             )
             BeeperRowDivider()

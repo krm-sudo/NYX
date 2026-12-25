@@ -384,6 +384,40 @@ class NyxEngineClient(private val token: String) {
         }
     }
 
+    suspend fun getTempCacheBytes(): Long = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$baseUrl/temp-cache-stats")
+                .header("X-Nyx-Token", token)
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext -1L
+                val o = JSONObject(resp.body?.string().orEmpty())
+                o.optLong("bytes", 0L)
+            }
+        } catch (_: Exception) {
+            -1L
+        }
+    }
+
+    suspend fun clearTempCache(): Pair<Int, Long>? = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$baseUrl/clear-temp-cache")
+                .header("X-Nyx-Token", token)
+                .post("{}".toRequestBody(JSON_MEDIA))
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                val o = JSONObject(resp.body?.string().orEmpty())
+                o.optInt("deleted_count", 0) to o.optLong("freed_bytes", 0L)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun getChats(): List<WaChatSummary> = withContext(Dispatchers.IO) {
         try {
             val req = Request.Builder()

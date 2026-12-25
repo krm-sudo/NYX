@@ -69,13 +69,14 @@ internal fun ios26GlassHighlight(isDark: Boolean): Highlight = Highlight(
 )
 
 fun Modifier.bouncyClickable(
+    enabled: Boolean = true,
     scaleDown: Float = 0.94f,
     onClick: () -> Unit
 ): Modifier = composed {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) scaleDown else 1f,
+        targetValue = if (pressed && enabled) scaleDown else 1f,
         animationSpec = AppleMotion.ButtonRelease,
         label = "bouncy_scale"
     )
@@ -85,6 +86,7 @@ fun Modifier.bouncyClickable(
             scaleY = scale
         }
         .clickable(
+            enabled = enabled,
             interactionSource = interactionSource,
             indication = null,
             onClick = onClick

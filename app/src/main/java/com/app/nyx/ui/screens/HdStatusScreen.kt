@@ -771,15 +771,10 @@ fun HdStatusScreen(
                                     uploadStage = "Mengirim media ke engine..."
                                     uploadJob = null
                                 }
-                                result.onSuccess { diag ->
-                                    if (diag.contains("WARN:")) {
-                                        errorMessage = "Terkirim dengan peringatan: $diag"
-                                        Toast.makeText(context, "Status terkirim dengan peringatan", Toast.LENGTH_LONG).show()
-                                    } else {
-                                        errorMessage = null
-                                        Toast.makeText(context, "Status HD berhasil diposting!", Toast.LENGTH_SHORT).show()
-                                        onPosted()
-                                    }
+                                result.onSuccess {
+                                    errorMessage = null
+                                    Toast.makeText(context, "Status HD berhasil diposting!", Toast.LENGTH_SHORT).show()
+                                    onPosted()
                                 }.onFailure { err ->
                                     val msg = err.message ?: "Gagal memposting Status HD"
                                     errorMessage = msg

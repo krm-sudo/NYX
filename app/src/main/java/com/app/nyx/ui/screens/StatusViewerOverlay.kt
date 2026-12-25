@@ -10,7 +10,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,7 +41,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -69,11 +70,12 @@ private const val PHOTO_STATUS_DURATION_MS = 5000L
 
 /**
  * Clean 3-Stage Status Viewer (Nyx Mode):
- * 1. Dedicated top bar (live animated progress bars + avatar + sender + close) — never overlaps media.
- * 2. Dedicated center rounded 16dp media stage (weight 1f, ContentScale.Fit):
+ * 1. Dedicated top bar (live animated progress bars + avatar + sender + close).
+ * 2. Dedicated center rounded 16dp media stage:
  *    - Auto-advancing 5s duration timer for Foto & Teks; synced live progress for Video.
  *    - Tap left 35% -> previous status, tap right 65% -> next status, press & hold -> pause timer & video.
- * 3. Dedicated bottom bar (optional caption + proportional Download / Tersimpan button).
+ *    - Bottom gradient scrim caption overlay so photo/video captions stay crisp and readable.
+ * 3. Dedicated bottom action bar (index counter + proportional Download / Tersimpan button).
  */
 @Composable
 fun StatusViewerOverlay(
@@ -185,7 +187,7 @@ fun StatusViewerOverlay(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // 1. DEDICATED TOP BAR (Never overlaps the status image/video!)
+        // 1. DEDICATED TOP BAR
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -306,7 +308,7 @@ fun StatusViewerOverlay(
             }
         }
 
-        // 2. DEDICATED CENTER STAGE (Media + Topmost Tap Left/Right & Hold-to-Pause Overlay)
+        // 2. DEDICATED CENTER STAGE (Media + Bottom Caption Scrim + Topmost 35% Left / 65% Right Tap Overlay)
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -340,6 +342,7 @@ fun StatusViewerOverlay(
                             VideoView(ctx).apply {
                                 isClickable = false
                                 isFocusable = false
+                                setOnTouchListener { _, _ -> false }
                                 videoViewRef = this
                                 setVideoURI(Uri.fromFile(File(item.mediaPath)))
                                 setOnPreparedListener { mp ->
@@ -397,24 +400,77 @@ fun StatusViewerOverlay(
                 }
             }
 
-            // Topmost transparent touch layer so VideoView / AsyncImage never steals tap or hold gestures
+            // Bottom gradient scrim caption overlay for photo & video statuses
+            if (item.mediaType != "text" && item.text.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color(0xB8000000),
+                                    Color(0xE6000000)
+                                )
+                            )
+                        )
+                        .padding(start = 18.dp, end = 18.dp, top = 34.dp, bottom = 16.dp)
+                ) {
+                    Text(
+                        text = item.text,
+                        color = Color(0xFFFAFAFC),
+                        fontSize = 14.5.sp,
+                        lineHeight = 21.sp,
+                        fontWeight = FontWeight.Normal,
+                        maxLines = 6,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            // Topmost transparent touch layer: 35% left -> previous, 65% right -> next, hold -> pause
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(Unit) {
+                        val maxTapSlopPx = viewConfiguration.touchSlop * 2.2f
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
+                            val downPos = down.position
                             val downTime = down.uptimeMillis
                             isPaused = true
-                            val up = try {
-                                waitForUpOrCancellation()
+                            var upPos = downPos
+                            var upTime = downTime
+                            var completedTap = false
+
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                        ?: event.changes.firstOrNull()
+                                        ?: break
+                                    if (change.changedToUpIgnoreConsumed() || !change.pressed) {
+                                        upPos = change.position
+                                        upTime = change.uptimeMillis
+                                        completedTap = true
+                                        change.consume()
+                                        break
+                                    }
+                                }
                             } finally {
                                 isPaused = false
                             }
-                            if (up != null) {
-                                val pressDuration = up.uptimeMillis - downTime
-                                if (pressDuration < 280L) {
-                                    if (up.position.x < size.width * 0.38f) {
+
+                            if (completedTap) {
+                                val pressDuration = upTime - downTime
+                                val dx = upPos.x - downPos.x
+                                val dy = upPos.y - downPos.y
+                                val movedSq = dx * dx + dy * dy
+                                if (pressDuration < 360L && movedSq <= maxTapSlopPx * maxTapSlopPx) {
+                                    if (upPos.x < size.width * 0.35f) {
                                         latestGoPrev()
                                     } else {
                                         latestGoNext()
@@ -426,107 +482,80 @@ fun StatusViewerOverlay(
             )
         }
 
-        // 3. DEDICATED BOTTOM BAR (Caption + sleek proportional action button)
-        Column(
+        // 3. DEDICATED BOTTOM ACTION BAR
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            if (item.mediaType != "text" && item.text.isNotBlank()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xCC16161B))
-                        .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 14.dp, vertical = 9.dp)
-                ) {
-                    Text(
-                        text = item.text,
-                        color = Color(0xFFF4F4F6),
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth(),
-                        textAlign = TextAlign.Center
+            Text(
+                text = "${safeIndex + 1} / ${items.size}",
+                color = Color(0xFF85858B),
+                fontFamily = NyxMonoFontFamily,
+                fontSize = 12.sp
+            )
+
+            val isMedia = item.mediaType == "image" || item.mediaType == "video"
+            Box(
+                modifier = Modifier
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(if (isSaved) Color(0xFF1F2D25) else Color(0xFFEDEDED))
+                    .border(
+                        1.dp,
+                        if (isSaved) Color(0xFF4CC38A) else Color.Transparent,
+                        RoundedCornerShape(11.dp)
                     )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "${safeIndex + 1} / ${items.size}",
-                    color = Color(0xFF85858B),
-                    fontFamily = NyxMonoFontFamily,
-                    fontSize = 12.sp
-                )
-
-                val isMedia = item.mediaType == "image" || item.mediaType == "video"
-                Box(
-                    modifier = Modifier
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(if (isSaved) Color(0xFF1F2D25) else Color(0xFFEDEDED))
-                        .border(
-                            1.dp,
-                            if (isSaved) Color(0xFF4CC38A) else Color.Transparent,
-                            RoundedCornerShape(11.dp)
-                        )
-                        .bouncyClickable(scaleDown = 0.96f) {
-                            if (isMedia) {
-                                if (item.mediaPath.isBlank()) {
-                                    Toast.makeText(context, "File media belum tersedia", Toast.LENGTH_SHORT).show()
-                                    return@bouncyClickable
-                                }
-                                scope.launch {
-                                    val res = withContext(Dispatchers.IO) {
-                                        saveStatusToGallery(context, item.mediaPath, item.mediaType)
-                                    }
-                                    res.onSuccess {
-                                        savedIds = savedIds + item.id
-                                        Toast.makeText(context, "Tersimpan di Galeri (NYX)", Toast.LENGTH_SHORT).show()
-                                    }.onFailure { err ->
-                                        Toast.makeText(context, err.message ?: "Gagal menyimpan", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            } else {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("Status Teks", item.text))
-                                savedIds = savedIds + item.id
-                                Toast.makeText(context, "Teks status disalin", Toast.LENGTH_SHORT).show()
+                    .bouncyClickable(scaleDown = 0.96f) {
+                        if (isMedia) {
+                            if (item.mediaPath.isBlank()) {
+                                Toast.makeText(context, "File media belum tersedia", Toast.LENGTH_SHORT).show()
+                                return@bouncyClickable
                             }
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    saveStatusToGallery(context, item.mediaPath, item.mediaType)
+                                }
+                                res.onSuccess {
+                                    savedIds = savedIds + item.id
+                                    Toast.makeText(context, "Tersimpan di Galeri (NYX)", Toast.LENGTH_SHORT).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(context, err.message ?: "Gagal menyimpan", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        } else {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("Status Teks", item.text))
+                            savedIds = savedIds + item.id
+                            Toast.makeText(context, "Teks status disalin", Toast.LENGTH_SHORT).show()
                         }
-                        .padding(horizontal = 16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isSaved) NyxIcons.Check else if (isMedia) NyxIcons.Download else NyxIcons.Copy,
-                            contentDescription = null,
-                            tint = if (isSaved) Color(0xFF4CC38A) else Color(0xFF0F0F10),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = when {
-                                isSaved && isMedia -> "Tersimpan"
-                                isSaved -> "Disalin"
-                                isMedia -> "Simpan $mediaTypeLabel"
-                                else -> "Salin Teks"
-                            },
-                            color = if (isSaved) Color(0xFF4CC38A) else Color(0xFF0F0F10),
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
                     }
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isSaved) NyxIcons.Check else if (isMedia) NyxIcons.Download else NyxIcons.Copy,
+                        contentDescription = null,
+                        tint = if (isSaved) Color(0xFF4CC38A) else Color(0xFF0F0F10),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = when {
+                            isSaved && isMedia -> "Tersimpan"
+                            isSaved -> "Disalin"
+                            isMedia -> "Simpan $mediaTypeLabel"
+                            else -> "Salin Teks"
+                        },
+                        color = if (isSaved) Color(0xFF4CC38A) else Color(0xFF0F0F10),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }

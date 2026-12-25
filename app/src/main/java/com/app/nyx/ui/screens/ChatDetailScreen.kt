@@ -198,7 +198,9 @@ fun ChatDetailScreen(
     onBack: () -> Unit,
     onOpenSearch: () -> Unit,
     onPreviewMedia: (WaMessage) -> Unit,
+    downloadedIds: Set<String> = emptySet(),
     onDeleteMessage: (WaMessage) -> Unit,
+    onDeleteMessages: (List<WaMessage>) -> Unit = { list -> list.forEach(onDeleteMessage) },
     onTogglePin: () -> Unit,
     onToggleArchive: () -> Unit,
     onDeleteChat: () -> Unit,
@@ -213,6 +215,7 @@ fun ChatDetailScreen(
     val density = LocalDensity.current
 
     var showFullProfile by remember { mutableStateOf(false) }
+    var showAllMedia by remember { mutableStateOf(false) }
     var selectedMessage by remember { mutableStateOf<WaMessage?>(null) }
     var infoMessage by remember { mutableStateOf<WaMessage?>(null) }
     var draftText by remember { mutableStateOf("") }
@@ -274,7 +277,7 @@ fun ChatDetailScreen(
     }
 
     // PART 4 FIX: System Back inside Profile returns to Chat Room, NOT Chat List!
-    BackHandler(enabled = showFullProfile) {
+    BackHandler(enabled = showFullProfile && !showAllMedia) {
         showFullProfile = false
     }
     BackHandler(enabled = selectedMessage != null && !showFullProfile) {
@@ -890,6 +893,7 @@ fun ChatDetailScreen(
                     onOpenSearch()
                 },
                 onPreviewMedia = onPreviewMedia,
+                onOpenAllMedia = { showAllMedia = true },
                 onTogglePin = onTogglePin,
                 onToggleArchive = onToggleArchive,
                 onDeleteChat = {
@@ -897,6 +901,21 @@ fun ChatDetailScreen(
                     onDeleteChat()
                 },
                 onSaveWallpaper = onSaveWallpaper
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showAllMedia,
+            enter = slideInHorizontally(animationSpec = AppleMotion.pagePush(), initialOffsetX = { it }) + fadeIn(tween(260)),
+            exit = slideOutHorizontally(animationSpec = AppleMotion.pagePush(), targetOffsetX = { it }) + fadeOut(tween(220))
+        ) {
+            ChatAllMediaOverlay(
+                chatTitle = displayName,
+                messages = combinedMessages,
+                downloadedIds = downloadedIds,
+                onBack = { showAllMedia = false },
+                onPreviewMedia = onPreviewMedia,
+                onDeleteMessages = onDeleteMessages
             )
         }
     }
@@ -1860,6 +1879,7 @@ private fun BeeperContactProfileScreen(
     onBack: () -> Unit,
     onOpenSearch: () -> Unit,
     onPreviewMedia: (WaMessage) -> Unit,
+    onOpenAllMedia: () -> Unit = {},
     onTogglePin: () -> Unit,
     onToggleArchive: () -> Unit,
     onDeleteChat: () -> Unit,
@@ -2064,12 +2084,33 @@ private fun BeeperContactProfileScreen(
                         .border(1.dp, c.divider, RoundedCornerShape(16.dp))
                         .padding(14.dp)
                 ) {
-                    Text(
-                        text = "Media & Sekali Lihat (${mediaItems.size})",
-                        color = c.textSecondary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Media & Sekali Lihat (${mediaItems.size})",
+                            color = c.textSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(c.accent.copy(alpha = 0.14f))
+                                .border(1.dp, c.accent.copy(alpha = 0.32f), RoundedCornerShape(8.dp))
+                                .bouncyClickable { onOpenAllMedia() }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = "Semua Media",
+                                color = c.accent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(10.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(mediaItems.take(12), key = { it.id }) { m ->

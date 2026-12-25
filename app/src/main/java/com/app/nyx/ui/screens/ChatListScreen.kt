@@ -88,7 +88,9 @@ import com.app.nyx.ui.components.AppleMotion
 import com.app.nyx.ui.components.IosTypingDots
 import com.app.nyx.ui.components.NyxGhostPeekIcon
 import com.app.nyx.ui.components.NyxIcons
+import androidx.activity.compose.BackHandler
 import com.app.nyx.ui.components.bouncyClickable
+import com.app.nyx.ui.components.nyxHoldable
 import com.app.nyx.ui.components.formatChatTime
 import com.app.nyx.ui.components.formatTypingLabel
 import com.app.nyx.ui.theme.LocalNyxPalette
@@ -137,6 +139,8 @@ fun ChatListScreen(
     onTogglePin: (String) -> Unit,
     onToggleArchive: (String) -> Unit,
     onDeleteChat: (WaChatSummary) -> Unit,
+    onArchiveChats: (List<String>) -> Unit = { jids -> jids.forEach(onToggleArchive) },
+    onDeleteChats: (List<WaChatSummary>) -> Unit = { list -> list.forEach(onDeleteChat) },
     modifier: Modifier = Modifier
 ) {
     val c = LocalNyxPalette.current
@@ -146,6 +150,9 @@ fun ChatListScreen(
     var showArchivedView by remember { mutableStateOf(false) }
     var archiveRowRevealed by remember { mutableStateOf(false) }
     var contextMenuChat by remember { mutableStateOf<WaChatSummary?>(null) }
+    var selectionActive by remember { mutableStateOf(false) }
+    var selectedJids by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showBatchDeleteConfirm by remember { mutableStateOf(false) }
 
     val archivedChats = remember(chats, archivedJids) {
         chats.filter { it.chatJid in archivedJids }
@@ -248,6 +255,17 @@ fun ChatListScreen(
     }
 
     val displayedChats = if (showArchivedView) archivedChats else activeChats
+    val validSelectedJids = remember(selectedJids, displayedChats) {
+        val visibleSet = displayedChats.map { it.chatJid }.toSet()
+        selectedJids.intersect(visibleSet)
+    }
+    fun exitSelection() {
+        selectionActive = false
+        selectedJids = emptySet()
+    }
+    BackHandler(enabled = selectionActive) {
+        exitSelection()
+    }
     val topChatKey = displayedChats.firstOrNull()?.chatJid
     LaunchedEffect(topChatKey, showArchivedView, selectedFilter) {
         if (topChatKey != null && listState.firstVisibleItemIndex <= 1) {
@@ -263,8 +281,89 @@ fun ChatListScreen(
             .statusBarsPadding()
             .nestedScroll(archiveNestedScroll)
     ) {
-        // 1. QUIET 56DP BEEPER HEADER
-        Row(
+        // 1. QUIET 56DP BEEPER HEADER (Normal vs Multi-Select Bar)
+        if (selectionActive) {
+            val allSelected = displayedChats.isNotEmpty() && validSelectedJids.size == displayedChats.size
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(c.surfaceElevated)
+                            .border(1.dp, c.divider, RoundedCornerShape(10.dp))
+                            .bouncyClickable { exitSelection() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = NyxIcons.Close,
+                            contentDescription = "Batal pilih",
+                            tint = c.textPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Text(
+                        text = "${validSelectedJids.size} dipilih",
+                        color = c.textPrimary,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = if (allSelected) "Batal" else "Semua",
+                        color = c.textSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .bouncyClickable {
+                                selectedJids = if (allSelected) emptySet() else displayedChats.map { it.chatJid }.toSet()
+                            }
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                    )
+                    val hasSelection = validSelectedJids.isNotEmpty()
+                    Text(
+                        text = if (showArchivedView) "Keluarkan" else "Arsip",
+                        color = if (hasSelection) c.accent else c.textMuted,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .bouncyClickable(enabled = hasSelection) {
+                                onArchiveChats(validSelectedJids.toList())
+                                exitSelection()
+                            }
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                    )
+                    Text(
+                        text = "Hapus",
+                        color = if (hasSelection) c.danger else c.textMuted,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .bouncyClickable(enabled = hasSelection) {
+                                showBatchDeleteConfirm = true
+                            }
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        } else Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp)
@@ -746,9 +845,11 @@ fun ChatListScreen(
                 itemsIndexed(displayedChats, key = { _, chat -> chat.chatJid }) { idx, chat ->
                     val isPinned = chat.chatJid in pinnedJids
                     val isArchived = chat.chatJid in archivedJids
+                    val isSelected = chat.chatJid in validSelectedJids
                     SwipeableBeeperChatRow(
                         isPinned = isPinned,
                         isArchived = isArchived,
+                        swipeEnabled = !selectionActive,
                         onSwipePin = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onTogglePin(chat.chatJid)
@@ -762,16 +863,44 @@ fun ChatListScreen(
                             chat = chat,
                             typing = typingStates[chat.chatJid],
                             isPinned = isPinned,
+                            isSelected = isSelected,
+                            selectionMode = selectionActive,
                             showDivider = idx < displayedChats.lastIndex,
-                            onClick = { onOpenChat(chat) },
+                            onClick = {
+                                if (selectionActive) {
+                                    selectedJids = if (isSelected) selectedJids - chat.chatJid else selectedJids + chat.chatJid
+                                } else {
+                                    onOpenChat(chat)
+                                }
+                            },
                             onLongClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                contextMenuChat = chat
+                                selectionActive = true
+                                selectedJids = if (isSelected) selectedJids else selectedJids + chat.chatJid
                             }
                         )
                     }
                 }
             }
+        }
+    }
+
+    if (showBatchDeleteConfirm && validSelectedJids.isNotEmpty()) {
+        val chosenChats = displayedChats.filter { it.chatJid in validSelectedJids }
+        Dialog(
+            onDismissRequest = { showBatchDeleteConfirm = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            UnsavedMediaConfirmDialog(
+                title = "Hapus ${chosenChats.size} Obrolan?",
+                message = "Riwayat pesan dari ${chosenChats.size} obrolan yang dipilih akan dihapus dari Nyx.",
+                confirmLabel = "Hapus",
+                onDismiss = { showBatchDeleteConfirm = false },
+                onConfirm = {
+                    showBatchDeleteConfirm = false
+                    onDeleteChats(chosenChats)
+                    exitSelection()
+                }
+            )
         }
     }
 
@@ -870,6 +999,7 @@ fun ChatListScreen(
 private fun SwipeableBeeperChatRow(
     isPinned: Boolean,
     isArchived: Boolean,
+    swipeEnabled: Boolean = true,
     onSwipePin: () -> Unit,
     onSwipeArchive: () -> Unit,
     content: @Composable () -> Unit
@@ -972,7 +1102,8 @@ private fun SwipeableBeeperChatRow(
                 .fillMaxWidth()
                 .graphicsLayer { translationX = offsetX.value }
                 .background(c.background)
-                .pointerInput(isPinned, isArchived) {
+                .pointerInput(isPinned, isArchived, swipeEnabled) {
+                    if (!swipeEnabled) return@pointerInput
                     detectHorizontalDragGestures(
                         onDragEnd = {
                             val current = offsetX.value
@@ -1014,6 +1145,8 @@ private fun BeeperChatRow(
     chat: WaChatSummary,
     typing: TypingState?,
     isPinned: Boolean,
+    isSelected: Boolean = false,
+    selectionMode: Boolean = false,
     showDivider: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit
@@ -1026,9 +1159,12 @@ private fun BeeperChatRow(
         modifier = Modifier
             .fillMaxWidth()
             .height(72.dp)
-            .combinedClickable(
+            .background(if (isSelected) c.accent.copy(alpha = 0.11f) else Color.Transparent)
+            .nyxHoldable(
+                holdDurationMs = 380L,
+                scaleDown = 0.99f,
                 onClick = onClick,
-                onLongClick = onLongClick
+                onLongPress = onLongClick
             )
     ) {
         Row(
@@ -1038,7 +1174,33 @@ private fun BeeperChatRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            ChatAvatarCircle(chat = chat, sizeDp = 44)
+            Box(modifier = Modifier.size(44.dp)) {
+                ChatAvatarCircle(chat = chat, sizeDp = 44)
+                if (selectionMode) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(19.dp)
+                            .clip(CircleShape)
+                            .background(if (isSelected) c.accent else c.surfaceElevated)
+                            .border(
+                                1.5.dp,
+                                if (isSelected) c.background else c.textMuted,
+                                CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = NyxIcons.Check,
+                                contentDescription = "Dipilih",
+                                tint = Color.White,
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
+                    }
+                }
+            }
 
             Column(modifier = Modifier.weight(1f)) {
                 Row(

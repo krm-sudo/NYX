@@ -73,6 +73,7 @@ import com.app.nyx.data.WaStatusItem
 import com.app.nyx.service.NyxEngineService
 import com.app.nyx.service.NyxNotificationListener
 import com.app.nyx.ui.components.NyxLiquidDock
+import com.app.nyx.ui.components.NyxSplashOverlay
 import com.app.nyx.ui.screens.ChatDetailScreen
 import com.app.nyx.ui.screens.ChatListScreen
 import com.app.nyx.ui.screens.DeletedRadarScreen
@@ -208,6 +209,8 @@ private fun NyxRoot(
     var downloadedVoIds by remember { mutableStateOf(prefs.getDownloadedViewOnceIds()) }
     var showPairing by remember { mutableStateOf(false) }
     var showHdStatus by remember { mutableStateOf(false) }
+    var showSplash by remember { mutableStateOf(true) }
+    var tempCacheBytes by remember { mutableStateOf(0L) }
 
     var initialLoaded by remember { mutableStateOf(false) }
     var engineStatus by remember { mutableStateOf(EngineStatus()) }
@@ -232,6 +235,11 @@ private fun NyxRoot(
         val cycle = refreshCycle
         refreshCycle = cycle + 1
         val fullSync = forceFull || cycle == 0 || (cycle % 4 == 0)
+
+        // Auto-sync device Contacts if permission was just granted mid-session
+        if (NyxContactResolver.isEmpty() && NyxContactResolver.hasPermission(context)) {
+            NyxContactResolver.syncFromDevice(context)
+        }
 
         // Keep Shield state synced if disabled directly from the Notification action button
         val prefShield = prefs.shieldEnabled
@@ -274,6 +282,12 @@ private fun NyxRoot(
                 if (fullSync || selectedTab == NyxTab.VIEW_ONCE) {
                     val freshMedia = NyxContactResolver.resolveMessages(client.getViewOnceMedia())
                     if (freshMedia != mediaMessages) mediaMessages = freshMedia
+                }
+                if (fullSync || selectedTab == NyxTab.SETTINGS) {
+                    val engBytes = client.getTempCacheBytes()
+                    val coilDir = java.io.File(context.cacheDir, "nyx_img_cache")
+                    val coilBytes = coilDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                    tempCacheBytes = (if (engBytes >= 0L) engBytes else 0L) + coilBytes
                 }
             }
         } else {
@@ -544,16 +558,44 @@ private fun NyxRoot(
                                 NyxVaultFallback.deleteChat(context, chat.chatJid)
                                 refreshAll()
                             }
+                        },
+                        onArchiveChats = { jids ->
+                            jids.forEach { jid ->
+                                archivedJids = prefs.toggleArchiveChat(jid)
+                            }
+                            pinnedJids = prefs.getPinnedChats()
+                        },
+                        onDeleteChats = { chosen ->
+                            val dropJids = chosen.map { it.chatJid }.toSet()
+                            chats = chats.filterNot { it.chatJid in dropJids }
+                            dropJids.forEach { prefs.removeChatMetadata(it) }
+                            pinnedJids = prefs.getPinnedChats()
+                            archivedJids = prefs.getArchivedChats()
+                            scope.launch {
+                                dropJids.forEach { jid ->
+                                    NyxVaultFallback.deleteChat(context, jid)
+                                }
+                                refreshAll()
+                            }
                         }
                     )
 
                     NyxTab.DELETED -> DeletedRadarScreen(
                         deletedMessages = deletedMessages,
+                        downloadedIds = downloadedVoIds,
                         onPreviewMedia = { previewMedia = it },
                         onDeleteItem = { msg ->
                             deletedMessages = deletedMessages.filterNot { it.id == msg.id }
                             scope.launch {
                                 NyxVaultFallback.deleteMessage(context, msg.id, msg.mediaPath)
+                                refreshAll()
+                            }
+                        },
+                        onDeleteItems = { items ->
+                            val dropIds = items.map { it.id }.toSet()
+                            deletedMessages = deletedMessages.filterNot { it.id in dropIds }
+                            scope.launch {
+                                NyxVaultFallback.deleteMessagesByIds(context, items.map { it.id to it.mediaPath })
                                 refreshAll()
                             }
                         },
@@ -636,6 +678,20 @@ private fun NyxRoot(
                                 Toast.makeText(context, "Tautan WhatsApp diputuskan", Toast.LENGTH_SHORT).show()
                             }
                         },
+                        tempCacheSizeLabel = if (tempCacheBytes < 1024L * 1024L) {
+                            "${(tempCacheBytes / 1024L).coerceAtLeast(0L)} KB"
+                        } else {
+                            String.format(java.util.Locale.US, "%.1f MB", tempCacheBytes / (1024.0 * 1024.0))
+                        },
+                        onClearTempCache = {
+                            scope.launch {
+                                client.clearTempCache()
+                                runCatching { java.io.File(context.cacheDir, "nyx_img_cache").deleteRecursively() }
+                                tempCacheBytes = 0L
+                                Toast.makeText(context, "Cache sementara dibersihkan (Sekali Lihat & Dihapus tetap aman)", Toast.LENGTH_SHORT).show()
+                                refreshAll()
+                            }
+                        },
                         onClearHistory = {
                             scope.launch {
                                 client.clearHistory()
@@ -703,6 +759,17 @@ private fun NyxRoot(
                         onBack = { activeChat = null },
                         onOpenSearch = { showSearch = true },
                         onPreviewMedia = { previewMedia = it },
+                        downloadedIds = downloadedVoIds,
+                        onDeleteMessages = { items ->
+                            val dropIds = items.map { it.id }.toSet()
+                            activeChatMessages = activeChatMessages.filterNot { it.id in dropIds }
+                            deletedMessages = deletedMessages.filterNot { it.id in dropIds }
+                            mediaMessages = mediaMessages.filterNot { it.id in dropIds }
+                            scope.launch {
+                                NyxVaultFallback.deleteMessagesByIds(context, items.map { it.id to it.mediaPath })
+                                refreshAll()
+                            }
+                        },
                         onDeleteMessage = { msg ->
                             activeChatMessages = activeChatMessages.filterNot { it.id == msg.id }
                             deletedMessages = deletedMessages.filterNot { it.id == msg.id }
@@ -737,8 +804,8 @@ private fun NyxRoot(
                         onSendMessage = { text ->
                             val res = client.sendMessage(chat.chatJid, text)
                             if (res.isSuccess) {
-                                activeChatMessages = client.getMessages(chat.chatJid)
-                                val updated = client.getChats()
+                                activeChatMessages = NyxContactResolver.resolveMessages(client.getMessages(chat.chatJid))
+                                val updated = NyxContactResolver.resolveChats(client.getChats())
                                 chats = updated
                                 updated.firstOrNull { it.chatJid == chat.chatJid }?.let { fresh ->
                                     if (activeChat?.chatJid == fresh.chatJid) activeChat = fresh
@@ -749,8 +816,8 @@ private fun NyxRoot(
                         onSendMedia = { uri, mediaType, caption ->
                             val res = client.sendMedia(context, chat.chatJid, uri, mediaType, caption)
                             if (res.isSuccess) {
-                                activeChatMessages = client.getMessages(chat.chatJid)
-                                val updated = client.getChats()
+                                activeChatMessages = NyxContactResolver.resolveMessages(client.getMessages(chat.chatJid))
+                                val updated = NyxContactResolver.resolveChats(client.getChats())
                                 chats = updated
                                 updated.firstOrNull { it.chatJid == chat.chatJid }?.let { fresh ->
                                     if (activeChat?.chatJid == fresh.chatJid) activeChat = fresh
@@ -881,6 +948,12 @@ private fun NyxRoot(
                     onUnlocked = { isLocked = false }
                 )
             }
+
+            // Animated Ghost Peek Splash Screen (eyes glance left -> right -> center)
+            NyxSplashOverlay(
+                visible = showSplash,
+                onFinished = { showSplash = false }
+            )
         }
     }
 }

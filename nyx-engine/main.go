@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -294,6 +295,10 @@ func main() {
 	mux.HandleFunc("/post-status", eng.auth(eng.handlePostStatus))
 	mux.HandleFunc("/post-status-progress", eng.auth(eng.handlePostStatusProgress))
 	mux.HandleFunc("/wait-update", eng.auth(eng.handleWaitUpdate))
+	mux.HandleFunc("/temp-cache-stats", eng.auth(eng.handleTempCacheStats))
+	mux.HandleFunc("/clear-temp-cache", eng.auth(eng.handleClearTempCache))
+
+	go eng.startTempCachePruner()
 
 	addr := fmt.Sprintf("127.0.0.1:%d", *port)
 	srv := &http.Server{
@@ -585,21 +590,27 @@ func (e *Engine) resolveChatName(chat types.JID, sender types.JID, pushName stri
 		}
 		return "Grup " + chat.User
 	}
-	if !isFromMe && strings.TrimSpace(pushName) != "" {
-		return strings.TrimSpace(pushName)
-	}
 	e.mu.RLock()
 	cli := e.client
 	e.mu.RUnlock()
 	if cli != nil && cli.Store != nil && cli.Store.Contacts != nil {
 		if contact, err := cli.Store.Contacts.GetContact(context.Background(), chat); err == nil {
-			if contact.FullName != "" {
-				return contact.FullName
+			if fn := strings.TrimSpace(contact.FullName); fn != "" {
+				return fn
 			}
-			if contact.PushName != "" {
-				return contact.PushName
+			if fn := strings.TrimSpace(contact.FirstName); fn != "" {
+				return fn
+			}
+			if !isFromMe && strings.TrimSpace(pushName) != "" {
+				return strings.TrimSpace(pushName)
+			}
+			if pn := strings.TrimSpace(contact.PushName); pn != "" {
+				return pn
 			}
 		}
+	}
+	if !isFromMe && strings.TrimSpace(pushName) != "" {
+		return strings.TrimSpace(pushName)
 	}
 	return "+" + chat.User
 }
@@ -1228,10 +1239,25 @@ func (e *Engine) handleChats(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 
+	e.mu.RLock()
+	cliContacts := e.client
+	e.mu.RUnlock()
 	out := make([]ChatSummary, 0)
 	for rows.Next() {
 		var c ChatSummary
 		if err := rows.Scan(&c.ChatJID, &c.ChatName, &c.LastText, &c.LastMediaType, &c.LastTimestamp, &c.TotalCount, &c.DeletedCount, &c.ViewOnceCount, &c.UnreadCount); err == nil {
+			if !strings.HasSuffix(c.ChatJID, "@g.us") && cliContacts != nil && cliContacts.Store != nil && cliContacts.Store.Contacts != nil {
+				if parsed, perr := types.ParseJID(c.ChatJID); perr == nil {
+					resolvedJID := e.resolveToPhoneJID(parsed)
+					if contact, cerr := cliContacts.Store.Contacts.GetContact(context.Background(), resolvedJID); cerr == nil {
+						if fn := strings.TrimSpace(contact.FullName); fn != "" {
+							c.ChatName = fn
+						} else if fn := strings.TrimSpace(contact.FirstName); fn != "" {
+							c.ChatName = fn
+						}
+					}
+				}
+			}
 			if strings.HasSuffix(c.ChatJID, "@lid") {
 				if parsed, perr := types.ParseJID(c.ChatJID); perr == nil {
 					pn := e.resolveToPhoneJID(parsed)
@@ -2420,4 +2446,169 @@ func (e *Engine) handleWaitUpdate(w http.ResponseWriter, r *http.Request) {
 	case <-r.Context().Done():
 		return
 	}
+}
+
+
+const (
+	tempCacheMaxBytes = int64(80 * 1024 * 1024) // 80 MB cap for temporary cache
+	tempCacheMaxAge   = 72 * time.Hour          // 3 days max age for avatars & regular chat media
+	statusMediaMaxAge = 24 * time.Hour          // 24 hours max age for contact statuses
+)
+
+type tempCacheFile struct {
+	path    string
+	size    int64
+	modTime time.Time
+	maxAge  time.Duration
+}
+
+func (e *Engine) startTempCachePruner() {
+	time.Sleep(5 * time.Second)
+	e.pruneTempCache(tempCacheMaxBytes, tempCacheMaxAge, false)
+	ticker := time.NewTicker(1 * time.Hour)
+	defer ticker.Stop()
+	for range ticker.C {
+		e.pruneTempCache(tempCacheMaxBytes, tempCacheMaxAge, false)
+	}
+}
+
+func (e *Engine) collectProtectedMediaPaths() map[string]struct{} {
+	protected := make(map[string]struct{})
+	if e.db == nil {
+		return protected
+	}
+	rows, err := e.db.Query(`SELECT media_path FROM messages WHERE (is_view_once = 1 OR is_deleted = 1) AND media_path != ''`)
+	if err != nil {
+		return protected
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err == nil && p != "" {
+			protected[filepath.Clean(p)] = struct{}{}
+		}
+	}
+	return protected
+}
+
+func (e *Engine) listTempCacheFiles() ([]tempCacheFile, int64) {
+	protected := e.collectProtectedMediaPaths()
+	var files []tempCacheFile
+	var total int64
+
+	scanDir := func(dir string, ageLimit time.Duration, checkProtected bool) {
+		if dir == "" {
+			return
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, ent := range entries {
+			if ent.IsDir() {
+				continue
+			}
+			full := filepath.Clean(filepath.Join(dir, ent.Name()))
+			if checkProtected {
+				if _, keep := protected[full]; keep {
+					continue
+				}
+			}
+			info, err := ent.Info()
+			if err != nil {
+				continue
+			}
+			sz := info.Size()
+			total += sz
+			files = append(files, tempCacheFile{
+				path:    full,
+				size:    sz,
+				modTime: info.ModTime(),
+				maxAge:  ageLimit,
+			})
+		}
+	}
+
+	// Never scan rvoVaultDir — View-Once vault stays permanently protected
+	scanDir(e.avatarDir, tempCacheMaxAge, false)
+	scanDir(e.statusDir, statusMediaMaxAge, false)
+	scanDir(e.mediaDir, tempCacheMaxAge, true)
+
+	return files, total
+}
+
+func (e *Engine) pruneTempCache(maxBytes int64, maxAge time.Duration, forceAll bool) (int, int64) {
+	files, _ := e.listTempCacheFiles()
+	now := time.Now()
+	deleted := 0
+	var freed int64
+	var remaining []tempCacheFile
+	var remainingBytes int64
+
+	for _, f := range files {
+		ageCap := f.maxAge
+		if maxAge > 0 && ageCap > maxAge {
+			ageCap = maxAge
+		}
+		expired := forceAll || (ageCap > 0 && now.Sub(f.modTime) > ageCap)
+		if expired {
+			if err := os.Remove(f.path); err == nil {
+				deleted++
+				freed += f.size
+			}
+		} else {
+			remaining = append(remaining, f)
+			remainingBytes += f.size
+		}
+	}
+
+	if !forceAll && maxBytes > 0 && remainingBytes > maxBytes {
+		// LRU eviction: oldest modified files removed first until within 80 MB cap
+		sort.Slice(remaining, func(i, j int) bool {
+			return remaining[i].modTime.Before(remaining[j].modTime)
+		})
+		for _, f := range remaining {
+			if remainingBytes <= maxBytes {
+				break
+			}
+			if err := os.Remove(f.path); err == nil {
+				deleted++
+				freed += f.size
+				remainingBytes -= f.size
+			}
+		}
+	}
+
+	return deleted, freed
+}
+
+func (e *Engine) handleTempCacheStats(w http.ResponseWriter, r *http.Request) {
+	files, totalBytes := e.listTempCacheFiles()
+	var vaultBytes int64
+	if e.rvoVaultDir != "" {
+		if entries, err := os.ReadDir(e.rvoVaultDir); err == nil {
+			for _, ent := range entries {
+				if info, err := ent.Info(); err == nil && !ent.IsDir() {
+					vaultBytes += info.Size()
+				}
+			}
+		}
+	}
+	writeJSON(w, map[string]any{
+		"ok":          true,
+		"bytes":       totalBytes,
+		"file_count":  len(files),
+		"vault_bytes": vaultBytes,
+		"max_bytes":   tempCacheMaxBytes,
+		"max_days":    3,
+	})
+}
+
+func (e *Engine) handleClearTempCache(w http.ResponseWriter, r *http.Request) {
+	deleted, freed := e.pruneTempCache(0, 0, true)
+	writeJSON(w, map[string]any{
+		"ok":            true,
+		"deleted_count": deleted,
+		"freed_bytes":   freed,
+	})
 }

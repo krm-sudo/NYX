@@ -7,15 +7,22 @@ import android.provider.ContactsContract
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Lightweight, 100% local Android Contacts sync for Nyx.
  * Maps normalized phone numbers from the user's device address book to display names
- * so chats, statuses, and group senders match the exact names saved on the phone.
+ * so chats, statuses, and group senders always match the exact names saved on the phone
+ * and never regress to raw numbers or placeholder push names when new messages arrive.
  */
 object NyxContactResolver {
     @Volatile
     private var phoneToName: Map<String, String> = emptyMap()
+
+    // Sticky JID -> verified human name cache so a contact never reverts to "Name" or raw digits
+    private val stickyJidToName = ConcurrentHashMap<String, String>()
+
+    fun isEmpty(): Boolean = phoneToName.isEmpty()
 
     fun hasPermission(context: Context): Boolean {
         return ContextCompat.checkSelfPermission(
@@ -55,7 +62,10 @@ object NyxContactResolver {
                         map.putIfAbsent("0" + digits.substring(2), name)
                     }
                     if (digits.length >= 10) {
-                        map.putIfAbsent("tail:" + digits.takeLast(10), name)
+                        map.putIfAbsent("tail10:" + digits.takeLast(10), name)
+                    }
+                    if (digits.length >= 9) {
+                        map.putIfAbsent("tail9:" + digits.takeLast(9), name)
                     }
                 }
             }
@@ -78,25 +88,65 @@ object NyxContactResolver {
         cache[digits]?.let { return it }
         if (digits.startsWith("0") && digits.length >= 9) {
             cache["62" + digits.substring(1)]?.let { return it }
+        } else if (digits.startsWith("62") && digits.length >= 10) {
+            cache["0" + digits.substring(2)]?.let { return it }
         }
         if (digits.length >= 10) {
-            cache["tail:" + digits.takeLast(10)]?.let { return it }
+            cache["tail10:" + digits.takeLast(10)]?.let { return it }
+        }
+        if (digits.length >= 9) {
+            cache["tail9:" + digits.takeLast(9)]?.let { return it }
         }
         return null
     }
 
+    private fun isPlaceholderOrPhone(name: String): Boolean {
+        val t = name.trim()
+        if (t.isEmpty()) return true
+        val lower = t.lowercase()
+        if (lower == "name" || lower == "nama" || lower == "unknown" || lower == "~" || lower == ".") return true
+        if (t.contains("@")) return true
+        if (t.startsWith("+")) return true
+        if (t.length >= 7 && t.all { it.isDigit() || it == ' ' || it == '-' || it == '(' || it == ')' }) return true
+        return false
+    }
+
     fun resolveChatName(chatJid: String, currentName: String): String {
-        if (chatJid.endsWith("@g.us")) return currentName
-        lookupName(chatJid)?.let { return it }
-        val trimmed = currentName.trim()
-        if (trimmed.startsWith("+") || (trimmed.length >= 8 && trimmed.all { it.isDigit() || it == ' ' || it == '-' })) {
-            lookupName(trimmed)?.let { return it }
+        if (chatJid.endsWith("@g.us")) {
+            val trimmed = currentName.trim()
+            if (trimmed.isNotEmpty() && !trimmed.startsWith("Grup ")) {
+                stickyJidToName[chatJid] = trimmed
+                return trimmed
+            }
+            return stickyJidToName[chatJid] ?: currentName
         }
+
+        // 1. Device address book match by JID phone number ALWAYS wins
+        lookupName(chatJid)?.let {
+            stickyJidToName[chatJid] = it
+            return it
+        }
+
+        // 2. If currentName is a phone number string, match it against device contacts too
+        val trimmed = currentName.trim()
+        if (trimmed.startsWith("+") || (trimmed.length >= 7 && trimmed.all { it.isDigit() || it == ' ' || it == '-' })) {
+            lookupName(trimmed)?.let {
+                stickyJidToName[chatJid] = it
+                return it
+            }
+        }
+
+        // 3. If currentName is a real non-placeholder name, remember it; otherwise keep sticky name
+        if (!isPlaceholderOrPhone(trimmed)) {
+            stickyJidToName[chatJid] = trimmed
+            return trimmed
+        }
+        stickyJidToName[chatJid]?.let { return it }
         return currentName
     }
 
     fun resolveChats(list: List<WaChatSummary>): List<WaChatSummary> {
-        if (phoneToName.isEmpty() || list.isEmpty()) return list
+        if (list.isEmpty()) return list
         return list.map { chat ->
             val resolved = resolveChatName(chat.chatJid, chat.chatName)
             if (resolved != chat.chatName) chat.copy(chatName = resolved) else chat
@@ -104,7 +154,7 @@ object NyxContactResolver {
     }
 
     fun resolveMessages(list: List<WaMessage>): List<WaMessage> {
-        if (phoneToName.isEmpty() || list.isEmpty()) return list
+        if (list.isEmpty()) return list
         return list.map { msg ->
             val newChatName = resolveChatName(msg.chatJid, msg.chatName)
             val newSenderName = if (msg.isFromMe) {
@@ -121,7 +171,7 @@ object NyxContactResolver {
     }
 
     fun resolveStatusGroups(list: List<WaStatusGroup>): List<WaStatusGroup> {
-        if (phoneToName.isEmpty() || list.isEmpty()) return list
+        if (list.isEmpty()) return list
         return list.map { grp ->
             val resolved = resolveChatName(grp.senderJid, grp.senderName)
             if (resolved != grp.senderName) {
