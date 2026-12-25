@@ -661,20 +661,25 @@ private fun NyxRoot(
                                 pushName = "",
                                 pairingCode = ""
                             )
+                            activeChat = null
+                            activeChatMessages = emptyList()
+                            activeStatusGroup = null
                             Toast.makeText(context, "Memutuskan tautan WhatsApp...", Toast.LENGTH_SHORT).show()
                             scope.launch {
                                 val ok = client.logout()
                                 if (!ok) {
-                                    // Fallback if Shield/engine was paused: clear session DB directly
+                                    // Fallback if Shield/engine was paused: clear session DB in nyx_engine dir directly
+                                    val engineDir = java.io.File(context.filesDir, "nyx_engine")
                                     listOf(
                                         "nyx_wa_session.db",
                                         "nyx_wa_session.db-wal",
                                         "nyx_wa_session.db-shm"
                                     ).forEach { name ->
+                                        runCatching { java.io.File(engineDir, name).delete() }
                                         runCatching { java.io.File(context.filesDir, name).delete() }
                                     }
                                 }
-                                refreshAll()
+                                refreshAll(forceFull = true)
                                 Toast.makeText(context, "Tautan WhatsApp diputuskan", Toast.LENGTH_SHORT).show()
                             }
                         },

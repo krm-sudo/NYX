@@ -263,6 +263,13 @@ fun ChatListScreen(
         selectionActive = false
         selectedJids = emptySet()
     }
+    LaunchedEffect(status.loggedIn) {
+        if (!status.loggedIn) {
+            showArchivedView = false
+            exitSelection()
+        }
+    }
+
     BackHandler(enabled = selectionActive) {
         exitSelection()
     }
@@ -489,7 +496,7 @@ fun ChatListScreen(
         }
 
         // 2. WHATSAPP STATUS STRIP (Nyx Mode + Status HD entry circle at far-left)
-        if (!showArchivedView && (status.loggedIn || statuses.isNotEmpty())) {
+        if (!showArchivedView && status.loggedIn) {
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -599,7 +606,7 @@ fun ChatListScreen(
         }
 
         // 3. SEGMENTED FILTER BAR + HAIRLINE (NO bloated purple capsules!)
-        if (!showArchivedView) {
+        if (!showArchivedView && status.loggedIn) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -643,7 +650,7 @@ fun ChatListScreen(
 
         // 4a. TELEGRAM-STYLE LIVE ELASTIC PULL BAR (hidden by default; expands smoothly on pull-down)
         val currentPullPx = pullOffsetPx.value
-        if (!showArchivedView && archivedChats.isNotEmpty() && !archiveRowRevealed && currentPullPx > 1f) {
+        if (!showArchivedView && status.loggedIn && archivedChats.isNotEmpty() && !archiveRowRevealed && currentPullPx > 1f) {
             val pullProgress = (currentPullPx / pullThresholdPx).coerceIn(0f, 1f)
             val pullArmed = currentPullPx >= pullThresholdPx
             val pullBg by animateColorAsState(
@@ -694,7 +701,7 @@ fun ChatListScreen(
         }
 
         // 4b. TELEGRAM-STYLE REVEALED "ARSIP OBROLAN" ROW (hidden by default; auto-hides on scroll!)
-        val showArchiveBanner = !showArchivedView && archivedChats.isNotEmpty() && archiveRowRevealed
+        val showArchiveBanner = !showArchivedView && status.loggedIn && archivedChats.isNotEmpty() && archiveRowRevealed
         AnimatedVisibility(
             visible = showArchiveBanner,
             enter = expandVertically(animationSpec = AppleMotion.sheetOpen()) + fadeIn(tween(260)),
@@ -770,9 +777,47 @@ fun ChatListScreen(
         }
 
         // 5. FLAT BEEPER CHAT LIST (72dp rows, 76dp inset divider, ZERO circles/buletan!)
-        if (displayedChats.isEmpty() && isLoading) {
+        if (isLoading && !status.loggedIn && displayedChats.isEmpty()) {
             // Suppress cold-start "Tautkan WhatsApp" flash while initial SQLite/engine load finishes
             Box(modifier = Modifier.fillMaxSize())
+        } else if (!status.loggedIn) {
+            // Unpaired / Logged out -> always show clean initial "Tautkan WhatsApp" screen;
+            // local chat history remains safely preserved and reappears once re-linked.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+                    .padding(bottom = 110.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    NyxGhostPeekIcon(size = 48.dp)
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = "WhatsApp belum tertaut",
+                        color = c.textSecondary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Box(
+                        modifier = Modifier
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(c.ctaBg)
+                            .bouncyClickable { onOpenPairing() }
+                            .padding(horizontal = 18.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Tautkan WhatsApp",
+                            color = c.ctaText,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
         } else if (displayedChats.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -785,34 +830,12 @@ fun ChatListScreen(
                     NyxGhostPeekIcon(size = 48.dp)
                     Spacer(Modifier.height(14.dp))
                     Text(
-                        text = when {
-                            showArchivedView -> "Belum ada chat diarsipkan"
-                            !status.loggedIn -> "WhatsApp belum tertaut"
-                            else -> "Belum ada percakapan"
-                        },
+                        text = if (showArchivedView) "Belum ada chat diarsipkan" else "Belum ada percakapan",
                         color = c.textSecondary,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Medium
                     )
-                    if (!status.loggedIn && !showArchivedView) {
-                        Spacer(Modifier.height(14.dp))
-                        Box(
-                            modifier = Modifier
-                                .height(42.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(c.ctaBg)
-                                .bouncyClickable { onOpenPairing() }
-                                .padding(horizontal = 18.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Tautkan WhatsApp",
-                                color = c.ctaText,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    } else if (!showArchivedView && archivedChats.isNotEmpty()) {
+                    if (!showArchivedView && archivedChats.isNotEmpty()) {
                         Spacer(Modifier.height(14.dp))
                         Box(
                             modifier = Modifier
