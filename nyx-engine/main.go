@@ -1075,8 +1075,8 @@ func (e *Engine) handleStatus(w http.ResponseWriter, r *http.Request) {
 	jid := ""
 	pushName := ""
 	if cli != nil {
-		connected = cli.IsConnected() && cli.IsLoggedIn()
-		loggedIn = cli.Store.ID != nil
+		connected = cli.IsConnected()
+		loggedIn = cli.IsLoggedIn() && cli.Store.ID != nil
 		if cli.Store.ID != nil {
 			jid = cli.Store.ID.ToNonAD().String()
 			pushName = cli.Store.PushName

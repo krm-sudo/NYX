@@ -130,8 +130,8 @@ fun SettingsScreen(
         hasAutoVault = NyxAutoVault.hasStorageAccess(context)
     }
 
-    val connectedPhoneLabel = remember(status.jid, status.pushName, status.loggedIn) {
-        if (!status.loggedIn) {
+    val connectedPhoneLabel = remember(status.jid, status.pushName, isPaired) {
+        if (!isPaired) {
             "Belum tertaut"
         } else {
             val rawNum = status.jid.substringBefore("@").substringBefore(":").filter { it.isDigit() }
@@ -146,7 +146,9 @@ fun SettingsScreen(
         NyxLockMode.BOTH -> "PIN + Biometrik"
     }
 
+    val isPaired = status.loggedIn || status.jid.isNotBlank()
     val isLive = shieldEnabled && status.loggedIn
+    val isConnecting = shieldEnabled && isPaired && !status.loggedIn
 
     Column(
         modifier = modifier
@@ -218,11 +220,16 @@ fun SettingsScreen(
                     modifier = Modifier
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(if (isLive) c.success else c.danger)
+                        .background(when { isLive -> c.success; isConnecting -> c.textMuted; else -> c.danger })
                 )
                 Text(
-                    text = if (isLive) "Aktif" else if (!status.loggedIn) "Terputus" else "Mati",
-                    color = if (isLive) c.success else c.danger,
+                    text = when {
+                        isLive -> "Aktif"
+                        isConnecting -> "Menyambung"
+                        !isPaired -> "Terputus"
+                        else -> "Mati"
+                    },
+                    color = when { isLive -> c.success; isConnecting -> c.textSecondary; else -> c.danger },
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -248,12 +255,12 @@ fun SettingsScreen(
                 icon = NyxIcons.LinkPair,
                 title = "WhatsApp Pairing",
                 onClick = {
-                    if (status.loggedIn) onLogoutWa() else onOpenPairing()
+                    if (isPaired) onLogoutWa() else onOpenPairing()
                 },
                 trailing = {
                     Text(
-                        text = if (status.loggedIn) "Putuskan" else "Tautkan",
-                        color = if (status.loggedIn) c.danger else c.accent,
+                        text = if (isPaired) "Putuskan" else "Tautkan",
+                        color = if (isPaired) c.danger else c.accent,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Medium
                     )

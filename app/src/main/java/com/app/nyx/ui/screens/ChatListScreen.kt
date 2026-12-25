@@ -264,8 +264,8 @@ fun ChatListScreen(
         selectionActive = false
         selectedJids = emptySet()
     }
-    LaunchedEffect(status.loggedIn) {
-        if (!status.loggedIn) {
+    LaunchedEffect(isPaired) {
+        if (!isPaired) {
             showArchivedView = false
             exitSelection()
         }
@@ -280,7 +280,9 @@ fun ChatListScreen(
             listState.scrollToItem(0)
         }
     }
+    val isPaired = status.loggedIn || status.jid.isNotBlank()
     val isLive = shieldEnabled && status.loggedIn
+    val isConnecting = shieldEnabled && isPaired && !status.loggedIn
 
     Column(
         modifier = modifier
@@ -432,7 +434,7 @@ fun ChatListScreen(
                             .background(c.surface)
                             .border(1.dp, c.divider, RoundedCornerShape(10.dp))
                             .bouncyClickable(scaleDown = 0.96f) {
-                                if (!status.loggedIn) onOpenPairing() else onOpenSettings()
+                                if (!isPaired) onOpenPairing() else onOpenSettings()
                             }
                             .padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -445,7 +447,7 @@ fun ChatListScreen(
                                 .background(
                                     when {
                                         isLive -> c.success
-                                        isLoading -> c.textMuted
+                                        isLoading || isConnecting -> c.textMuted
                                         else -> c.danger
                                     }
                                 )
@@ -453,8 +455,9 @@ fun ChatListScreen(
                         Text(
                             text = when {
                                 isLive -> "Aktif"
+                                isConnecting -> "Menyambung"
                                 isLoading -> "Memuat"
-                                !status.loggedIn -> "Tautkan"
+                                !isPaired -> "Tautkan"
                                 else -> "Mati"
                             },
                             color = c.textPrimary,
@@ -497,7 +500,7 @@ fun ChatListScreen(
         }
 
         // 2. WHATSAPP STATUS STRIP (Nyx Mode + Status HD entry circle at far-left)
-        if (!showArchivedView && status.loggedIn) {
+        if (!showArchivedView && isPaired) {
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -607,7 +610,7 @@ fun ChatListScreen(
         }
 
         // 3. SEGMENTED FILTER BAR + HAIRLINE (NO bloated purple capsules!)
-        if (!showArchivedView && status.loggedIn) {
+        if (!showArchivedView && isPaired) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -652,7 +655,7 @@ fun ChatListScreen(
         // 4a. TELEGRAM-STYLE LIVE ELASTIC PULL BAR (hidden by default; expands smoothly on pull-down)
         val currentPullPx = pullOffsetPx.value
         val visiblePullPx = (currentPullPx - pullSlopPx).coerceAtLeast(0f)
-        if (!showArchivedView && status.loggedIn && archivedChats.isNotEmpty() && !archiveRowRevealed && visiblePullPx > 1f) {
+        if (!showArchivedView && isPaired && archivedChats.isNotEmpty() && !archiveRowRevealed && visiblePullPx > 1f) {
             val pullProgress = (visiblePullPx / (pullThresholdPx - pullSlopPx)).coerceIn(0f, 1f)
             val pullArmed = currentPullPx >= pullThresholdPx
             val pullBg by animateColorAsState(
@@ -703,7 +706,7 @@ fun ChatListScreen(
         }
 
         // 4b. TELEGRAM-STYLE REVEALED "ARSIP OBROLAN" ROW (hidden by default; auto-hides on scroll!)
-        val showArchiveBanner = !showArchivedView && status.loggedIn && archivedChats.isNotEmpty() && archiveRowRevealed
+        val showArchiveBanner = !showArchivedView && isPaired && archivedChats.isNotEmpty() && archiveRowRevealed
         AnimatedVisibility(
             visible = showArchiveBanner,
             enter = expandVertically(animationSpec = AppleMotion.sheetOpen()) + fadeIn(tween(260)),
@@ -779,10 +782,10 @@ fun ChatListScreen(
         }
 
         // 5. FLAT BEEPER CHAT LIST (72dp rows, 76dp inset divider, ZERO circles/buletan!)
-        if (isLoading && !status.loggedIn && displayedChats.isEmpty()) {
+        if (isLoading && !isPaired && displayedChats.isEmpty()) {
             // Suppress cold-start "Tautkan WhatsApp" flash while initial SQLite/engine load finishes
             Box(modifier = Modifier.fillMaxSize())
-        } else if (!status.loggedIn) {
+        } else if (!isPaired) {
             // Unpaired / Logged out -> always show clean initial "Tautkan WhatsApp" screen;
             // local chat history remains safely preserved and reappears once re-linked.
             Box(
