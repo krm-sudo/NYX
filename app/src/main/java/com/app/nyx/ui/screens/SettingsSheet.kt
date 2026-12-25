@@ -130,6 +130,10 @@ fun SettingsScreen(
         hasAutoVault = NyxAutoVault.hasStorageAccess(context)
     }
 
+    val isPaired = status.loggedIn || status.jid.isNotBlank()
+    val isLive = shieldEnabled && status.loggedIn
+    val isConnecting = shieldEnabled && isPaired && !status.loggedIn
+
     val connectedPhoneLabel = remember(status.jid, status.pushName, isPaired) {
         if (!isPaired) {
             "Belum tertaut"
@@ -146,9 +150,6 @@ fun SettingsScreen(
         NyxLockMode.BOTH -> "PIN + Biometrik"
     }
 
-    val isPaired = status.loggedIn || status.jid.isNotBlank()
-    val isLive = shieldEnabled && status.loggedIn
-    val isConnecting = shieldEnabled && isPaired && !status.loggedIn
 
     Column(
         modifier = modifier

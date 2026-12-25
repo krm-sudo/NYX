@@ -264,6 +264,10 @@ fun ChatListScreen(
         selectionActive = false
         selectedJids = emptySet()
     }
+    val isPaired = status.loggedIn || status.jid.isNotBlank()
+    val isLive = shieldEnabled && status.loggedIn
+    val isConnecting = shieldEnabled && isPaired && !status.loggedIn
+
     LaunchedEffect(isPaired) {
         if (!isPaired) {
             showArchivedView = false
@@ -280,9 +284,6 @@ fun ChatListScreen(
             listState.scrollToItem(0)
         }
     }
-    val isPaired = status.loggedIn || status.jid.isNotBlank()
-    val isLive = shieldEnabled && status.loggedIn
-    val isConnecting = shieldEnabled && isPaired && !status.loggedIn
 
     Column(
         modifier = modifier
