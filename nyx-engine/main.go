@@ -2594,7 +2594,8 @@ func (e *Engine) handleTempCacheStats(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, map[string]any{
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":          true,
 		"bytes":       totalBytes,
 		"file_count":  len(files),
@@ -2606,7 +2607,8 @@ func (e *Engine) handleTempCacheStats(w http.ResponseWriter, r *http.Request) {
 
 func (e *Engine) handleClearTempCache(w http.ResponseWriter, r *http.Request) {
 	deleted, freed := e.pruneTempCache(0, 0, true)
-	writeJSON(w, map[string]any{
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":            true,
 		"deleted_count": deleted,
 		"freed_bytes":   freed,
