@@ -98,6 +98,7 @@ fun SettingsScreen(
     var showLockPicker by remember { mutableStateOf(false) }
     var pendingPinMode by remember { mutableStateOf<NyxLockMode?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
+    var confirmClearVault by remember { mutableStateOf(false) }
     var hasAutoVault by remember { mutableStateOf(NyxAutoVault.hasStorageAccess(context)) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -313,34 +314,38 @@ fun SettingsScreen(
                     }
                 },
                 trailing = {
-                    Text(
-                        text = if (hasAutoVault) "Aktif" else "Aktifkan",
-                        color = if (hasAutoVault) c.success else c.accent,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            )
-            BeeperRowDivider()
-            BeeperSettingRow(
-                icon = NyxIcons.DeletedRadar,
-                title = "Cache Sementara (80 MB · 3h)",
-                onClick = { onClearTempCache() },
-                trailing = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    if (hasAutoVault) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Aktif",
+                                color = c.success,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(c.danger.copy(alpha = 0.12f))
+                                    .border(1.dp, c.danger.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
+                                    .bouncyClickable { confirmClearVault = true }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "Bersihkan",
+                                    color = c.danger,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    } else {
                         Text(
-                            text = tempCacheSizeLabel,
-                            color = c.textMuted,
-                            fontFamily = NyxMonoFontFamily,
-                            fontSize = 12.sp
-                        )
-                        Text(
-                            text = "Bersihkan",
+                            text = "Aktifkan",
                             color = c.accent,
-                            fontSize = 13.sp,
+                            fontSize = 13.5.sp,
                             fontWeight = FontWeight.Medium
                         )
                     }
@@ -465,6 +470,31 @@ fun SettingsScreen(
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth()
         )
+    }
+
+    if (confirmClearVault) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { confirmClearVault = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            UnsavedMediaConfirmDialog(
+                title = "Bersihkan Auto-Vault?",
+                message = "Cadangan di folder /Documents/NYX akan dikosongkan, tetapi Auto-Vault tetap aktif.",
+                confirmLabel = "Bersihkan",
+                onDismiss = { confirmClearVault = false },
+                onConfirm = {
+                    confirmClearVault = false
+                    scope.launch {
+                        val ok = NyxAutoVault.clearExternalVault(context)
+                        Toast.makeText(
+                            context,
+                            if (ok) "Auto-Vault berhasil dikosongkan" else "Gagal membersihkan Auto-Vault",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            )
+        }
     }
 
     if (confirmClear) {

@@ -231,4 +231,27 @@ object NyxAutoVault {
             }.getOrDefault(false)
         }
     }
+
+    /**
+     * Empties all saved backup databases and media inside /Documents/NYX/
+     * while keeping Auto-Vault enabled and preserving .nomedia.
+     */
+    suspend fun clearExternalVault(context: Context): Boolean = withContext(Dispatchers.IO) {
+        if (!hasStorageAccess(context)) return@withContext false
+        syncMutex.withLock {
+            runCatching {
+                val extRoot = externalVaultDir()
+                if (extRoot.exists()) {
+                    extRoot.listFiles()?.forEach { child ->
+                        if (child.name != ".nomedia") {
+                            child.deleteRecursively()
+                        }
+                    }
+                    ensureNoMedia(extRoot)
+                    purgeLeakedMediaStore(context, extRoot)
+                }
+                true
+            }.getOrDefault(false)
+        }
+    }
 }
