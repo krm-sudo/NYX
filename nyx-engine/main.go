@@ -42,7 +42,8 @@ type Engine struct {
 	statusDir     string
 	avatarDir     string
 	avatarMu      sync.Mutex
-	avatarChecked map[string]time.Time
+	avatarChecked    map[string]time.Time
+	groupNameChecked map[string]time.Time
 	typingMu           sync.RWMutex
 	typingMap          map[string]TypingInfo
 	presenceMu         sync.Mutex
@@ -584,10 +585,14 @@ func (e *Engine) resolveChatName(chat types.JID, sender types.JID, pushName stri
 		cli := e.client
 		e.mu.RUnlock()
 		if cli != nil {
-			if gi, err := cli.GetGroupInfo(context.Background(), chat); err == nil && gi != nil && gi.Name != "" {
-				return gi.Name
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			gi, err := cli.GetGroupInfo(ctx, chat)
+			cancel()
+			if err == nil && gi != nil && strings.TrimSpace(gi.Name) != "" {
+				return strings.TrimSpace(gi.Name)
 			}
 		}
+		go e.ensureGroupNameAsync(chat.String())
 		return "Grup " + chat.User
 	}
 	e.mu.RLock()
@@ -1070,8 +1075,8 @@ func (e *Engine) handleStatus(w http.ResponseWriter, r *http.Request) {
 	jid := ""
 	pushName := ""
 	if cli != nil {
-		connected = cli.IsConnected()
-		loggedIn = cli.IsLoggedIn() && cli.Store.ID != nil
+		connected = cli.IsConnected() && cli.IsLoggedIn()
+		loggedIn = cli.Store.ID != nil
 		if cli.Store.ID != nil {
 			jid = cli.Store.ID.ToNonAD().String()
 			pushName = cli.Store.PushName
@@ -1211,7 +1216,7 @@ func (e *Engine) handleChats(w http.ResponseWriter, r *http.Request) {
 		SELECT
 			c.chat_jid,
 			COALESCE(
-				(SELECT chat_name FROM messages WHERE chat_jid = c.chat_jid AND chat_name != '' AND chat_name NOT LIKE '+%' AND chat_name NOT LIKE '%@%' ORDER BY timestamp DESC LIMIT 1),
+				(SELECT chat_name FROM messages WHERE chat_jid = c.chat_jid AND chat_name != '' AND chat_name NOT LIKE '+%' AND chat_name NOT LIKE '%@%' AND chat_name NOT LIKE 'Grup %' ORDER BY timestamp DESC LIMIT 1),
 				(SELECT chat_name FROM messages WHERE chat_jid = c.chat_jid AND chat_name != '' ORDER BY timestamp DESC LIMIT 1),
 				NULLIF((SELECT chat_name FROM saved_chats WHERE chat_jid = c.chat_jid), ''),
 				c.chat_jid
@@ -1250,7 +1255,11 @@ func (e *Engine) handleChats(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var c ChatSummary
 		if err := rows.Scan(&c.ChatJID, &c.ChatName, &c.LastText, &c.LastMediaType, &c.LastTimestamp, &c.TotalCount, &c.DeletedCount, &c.ViewOnceCount, &c.UnreadCount); err == nil {
-			if !strings.HasSuffix(c.ChatJID, "@g.us") && cliContacts != nil && cliContacts.Store != nil && cliContacts.Store.Contacts != nil {
+			if strings.HasSuffix(c.ChatJID, "@g.us") {
+				if c.ChatName == "" || strings.HasPrefix(c.ChatName, "Grup ") || strings.Contains(c.ChatName, "@") {
+					go e.ensureGroupNameAsync(c.ChatJID)
+				}
+			} else if cliContacts != nil && cliContacts.Store != nil && cliContacts.Store.Contacts != nil {
 				if parsed, perr := types.ParseJID(c.ChatJID); perr == nil {
 					resolvedJID := e.resolveToPhoneJID(parsed)
 					if contact, cerr := cliContacts.Store.Contacts.GetContact(context.Background(), resolvedJID); cerr == nil {
@@ -1517,6 +1526,46 @@ func (e *Engine) handleSend(w http.ResponseWriter, r *http.Request) {
 func (e *Engine) avatarFilePath(chatJID string) string {
 	sum := sha1.Sum([]byte(chatJID))
 	return filepath.Join(e.avatarDir, hex.EncodeToString(sum[:])+"_hd.jpg")
+}
+
+func (e *Engine) ensureGroupNameAsync(chatJID string) {
+	if !strings.HasSuffix(chatJID, "@g.us") {
+		return
+	}
+	e.mu.RLock()
+	cli := e.client
+	e.mu.RUnlock()
+	if cli == nil || !cli.IsLoggedIn() {
+		return
+	}
+	e.avatarMu.Lock()
+	if e.groupNameChecked == nil {
+		e.groupNameChecked = make(map[string]time.Time)
+	}
+	if last, ok := e.groupNameChecked[chatJID]; ok && time.Since(last) < 60*time.Second {
+		e.avatarMu.Unlock()
+		return
+	}
+	e.groupNameChecked[chatJID] = time.Now()
+	e.avatarMu.Unlock()
+
+	jid, err := types.ParseJID(chatJID)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	gi, err := cli.GetGroupInfo(ctx, jid)
+	if err != nil || gi == nil {
+		return
+	}
+	name := strings.TrimSpace(gi.Name)
+	if name == "" {
+		return
+	}
+	_, _ = e.db.Exec(`UPDATE messages SET chat_name = ? WHERE chat_jid = ? AND (chat_name = '' OR chat_name LIKE 'Grup %' OR chat_name LIKE '%@%')`, name, chatJID)
+	_, _ = e.db.Exec(`UPDATE saved_chats SET chat_name = ? WHERE chat_jid = ? AND (chat_name = '' OR chat_name LIKE 'Grup %' OR chat_name LIKE '%@%')`, name, chatJID)
+	e.notifyUpdate()
 }
 
 func (e *Engine) ensureAvatarAsync(chatJID string) {

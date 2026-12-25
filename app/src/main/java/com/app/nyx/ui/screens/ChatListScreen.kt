@@ -164,8 +164,9 @@ fun ChatListScreen(
 
     val pullOffsetPx = remember { Animatable(0f) }
     var armedHapticFired by remember { mutableStateOf(false) }
-    val pullThresholdPx = with(density) { 56.dp.toPx() }
-    val maxPullPx = with(density) { 84.dp.toPx() }
+    val pullSlopPx = with(density) { 18.dp.toPx() }
+    val pullThresholdPx = with(density) { 92.dp.toPx() }
+    val maxPullPx = with(density) { 118.dp.toPx() }
 
     LaunchedEffect(archivedChats.isEmpty(), showArchivedView) {
         if (archivedChats.isEmpty() || showArchivedView) {
@@ -201,7 +202,7 @@ fun ChatListScreen(
                 if (showArchivedView || !hasArchived || archiveRowRevealed) return Offset.Zero
                 if (source != NestedScrollSource.UserInput) return Offset.Zero
                 if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 && available.y > 0f) {
-                    val next = (pullOffsetPx.value + available.y * 0.55f).coerceIn(0f, maxPullPx)
+                    val next = (pullOffsetPx.value + available.y * 0.42f).coerceIn(0f, maxPullPx)
                     scope.launch { pullOffsetPx.snapTo(next) }
                     if (next >= pullThresholdPx && !armedHapticFired) {
                         armedHapticFired = true
@@ -650,8 +651,9 @@ fun ChatListScreen(
 
         // 4a. TELEGRAM-STYLE LIVE ELASTIC PULL BAR (hidden by default; expands smoothly on pull-down)
         val currentPullPx = pullOffsetPx.value
-        if (!showArchivedView && status.loggedIn && archivedChats.isNotEmpty() && !archiveRowRevealed && currentPullPx > 1f) {
-            val pullProgress = (currentPullPx / pullThresholdPx).coerceIn(0f, 1f)
+        val visiblePullPx = (currentPullPx - pullSlopPx).coerceAtLeast(0f)
+        if (!showArchivedView && status.loggedIn && archivedChats.isNotEmpty() && !archiveRowRevealed && visiblePullPx > 1f) {
+            val pullProgress = (visiblePullPx / (pullThresholdPx - pullSlopPx)).coerceIn(0f, 1f)
             val pullArmed = currentPullPx >= pullThresholdPx
             val pullBg by animateColorAsState(
                 targetValue = if (pullArmed) c.accent else c.surfaceElevated,
@@ -663,7 +665,7 @@ fun ChatListScreen(
                 animationSpec = tween(220),
                 label = "archive_pull_fg"
             )
-            val pullHeightDp = with(density) { currentPullPx.toDp() }
+            val pullHeightDp = with(density) { visiblePullPx.toDp() }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

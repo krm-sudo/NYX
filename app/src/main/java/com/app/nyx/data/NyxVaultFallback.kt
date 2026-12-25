@@ -126,7 +126,7 @@ object NyxVaultFallback {
                     SELECT
                         c.chat_jid,
                         COALESCE(
-                            (SELECT chat_name FROM messages WHERE chat_jid = c.chat_jid AND chat_name != '' AND chat_name NOT LIKE '+%' AND chat_name NOT LIKE '%@%' ORDER BY timestamp DESC LIMIT 1),
+                            (SELECT chat_name FROM messages WHERE chat_jid = c.chat_jid AND chat_name != '' AND chat_name NOT LIKE '+%' AND chat_name NOT LIKE '%@%' AND chat_name NOT LIKE 'Grup %' ORDER BY timestamp DESC LIMIT 1),
                             (SELECT chat_name FROM messages WHERE chat_jid = c.chat_jid AND chat_name != '' ORDER BY timestamp DESC LIMIT 1),
                             $savedNameExpr
                             c.chat_jid
