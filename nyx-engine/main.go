@@ -713,7 +713,11 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 	case rawMsg.GetConversation() != "":
 		text = rawMsg.GetConversation()
 	case rawMsg.GetExtendedTextMessage() != nil:
-		text = rawMsg.GetExtendedTextMessage().GetText()
+		ext := rawMsg.GetExtendedTextMessage()
+		if ext.GetViewOnce() {
+			isViewOnce = true
+		}
+		text = ext.GetText()
 	case rawMsg.GetImageMessage() != nil:
 		img := rawMsg.GetImageMessage()
 		if img.GetViewOnce() {
@@ -1419,6 +1423,17 @@ func (e *Engine) handleClear(w http.ResponseWriter, r *http.Request) {
 			_ = os.Remove(filepath.Join(e.mediaDir, ent.Name()))
 		}
 	}
+	if entries, err := os.ReadDir(e.rvoVaultDir); err == nil {
+		for _, ent := range entries {
+			_ = os.Remove(filepath.Join(e.rvoVaultDir, ent.Name()))
+		}
+	}
+	if entries, err := os.ReadDir(e.avatarDir); err == nil {
+		for _, ent := range entries {
+			_ = os.Remove(filepath.Join(e.avatarDir, ent.Name()))
+		}
+	}
+	e.notifyUpdate()
 	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 }
 

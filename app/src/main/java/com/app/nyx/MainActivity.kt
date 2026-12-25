@@ -693,11 +693,26 @@ private fun NyxRoot(
                             }
                         },
                         onClearHistory = {
+                            chats = emptyList()
+                            statusGroups = emptyList()
+                            deletedMessages = emptyList()
+                            mediaMessages = emptyList()
+                            activeChat = null
+                            activeChatMessages = emptyList()
+                            pinnedJids = emptySet()
+                            archivedJids = emptySet()
+                            downloadedVoIds = emptySet()
+                            prefs.clearAllAppChatData()
+                            wallpaperVersion++
                             scope.launch {
-                                client.clearHistory()
+                                val engineCleared = client.clearHistory()
+                                if (!engineCleared) {
+                                    NyxVaultFallback.clearAllHistory(context)
+                                }
+                                runCatching { java.io.File(context.cacheDir, "nyx_img_cache").deleteRecursively() }
                                 localStore.clearAll()
-                                NyxAutoVault.autoSyncToExternal(context, forceAllowEmpty = true)
-                                refreshAll()
+                                NyxAutoVault.clearExternalVault(context)
+                                refreshAll(forceFull = true)
                             }
                         },
                         onStorageGranted = {

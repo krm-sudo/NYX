@@ -11,6 +11,21 @@ enum class NyxLockMode(val id: String, val label: String, val subtitle: String) 
     PIN_ONLY("pin", "PIN 4 Digit Nyx", "Keypad PIN khusus Nyx saja"),
     BOTH("both", "Biometrik + PIN Nyx", "Otomatis biometrik, PIN sebagai cadangan");
 
+    fun clearAllAppChatData() {
+        val editor = prefs.edit()
+            .remove(KEY_PINNED_CHATS)
+            .remove(KEY_ARCHIVED_CHATS)
+            .remove(KEY_DOWNLOADED_VO_IDS)
+            .remove(KEY_WP_GLOBAL)
+            .remove(KEY_WP_DIM_GLOBAL)
+        prefs.all.keys.forEach { k ->
+            if (k.startsWith(KEY_WP_PREFIX) || k.startsWith(KEY_WP_DIM_PREFIX)) {
+                editor.remove(k)
+            }
+        }
+        editor.apply()
+    }
+
     companion object {
         fun fromId(raw: String?): NyxLockMode =
             entries.firstOrNull { it.id == raw } ?: OFF

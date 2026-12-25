@@ -491,4 +491,25 @@ object NyxVaultFallback {
             }
         }
     }
+
+    suspend fun clearAllHistory(context: Context) = withContext(Dispatchers.IO) {
+        val db = openReadWrite(context)
+        if (db != null) {
+            db.use { sql ->
+                runCatching { sql.execSQL("DELETE FROM messages") }
+                runCatching { sql.execSQL("DELETE FROM statuses") }
+                runCatching { sql.execSQL("DELETE FROM chat_read_state") }
+                runCatching { sql.execSQL("DELETE FROM saved_chats") }
+                runCatching { sql.execSQL("DELETE FROM message_reactions") }
+            }
+        }
+        val engineDir = File(context.filesDir, "nyx_engine")
+        listOf("media", "rvo_vault", "status_media", "avatars").forEach { sub ->
+            runCatching {
+                File(engineDir, sub).listFiles()?.forEach { f ->
+                    if (f.isFile) f.delete()
+                }
+            }
+        }
+    }
 }

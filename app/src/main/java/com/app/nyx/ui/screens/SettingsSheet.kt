@@ -392,7 +392,7 @@ fun SettingsScreen(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "Bersihkan Arsip",
+                text = "Bersihkan Aplikasi",
                 color = c.danger,
                 fontSize = 14.5.sp,
                 fontWeight = FontWeight.Medium
@@ -516,14 +516,14 @@ fun SettingsScreen(
                     .padding(20.dp)
             ) {
                 Text(
-                    text = "Bersihkan Semua Arsip?",
+                    text = "Bersihkan Aplikasi?",
                     color = c.textPrimary,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Semua pesan, log hapus, dan media 1× lokal akan dihapus permanen. Tautan WhatsApp tetap aktif.",
+                    text = "Semua pesan, obrolan arsip, status, log hapus, foto, video, dan cache lokal akan dihapus bersih seperti baru. Tautan WhatsApp tetap aman.",
                     color = c.textSecondary,
                     fontSize = 13.5.sp,
                     lineHeight = 19.sp
@@ -553,7 +553,7 @@ fun SettingsScreen(
                             .bouncyClickable {
                                 confirmClear = false
                                 onClearHistory()
-                                Toast.makeText(context, "Arsip lokal dibersihkan", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Aplikasi berhasil dibersihkan", Toast.LENGTH_SHORT).show()
                             },
                         contentAlignment = Alignment.Center
                     ) {

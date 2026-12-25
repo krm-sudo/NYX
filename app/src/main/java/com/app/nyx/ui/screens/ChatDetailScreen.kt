@@ -1019,7 +1019,7 @@ fun ChatDetailScreen(
                     "Status",
                     when {
                         msg.isDeleted -> "Dihapus pengirim (Terselamatkan)"
-                        msg.isViewOnce -> "Media 1× Sekali Lihat"
+                        msg.isViewOnce -> if (msg.mediaType.isBlank() && msg.mediaPath.isBlank()) "Teks 1× Sekali Lihat" else "Media 1× Sekali Lihat"
                         msg.isFromMe -> "Terkirim"
                         else -> "Diterima · Nyx Mode"
                     }
@@ -1431,7 +1431,7 @@ private fun BeeperMessageBubble(
                 }
 
                 // 2. Media / 1x Captured Media Card (Nested radius 16dp outer -> 12dp inner)
-                msg.mediaPath.isNotBlank() || msg.isViewOnce -> {
+                msg.mediaPath.isNotBlank() || (msg.isViewOnce && msg.mediaType.isNotBlank()) -> {
                     val shape = if (msg.isFromMe) {
                         RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 4.dp, bottomStart = 16.dp)
                     } else {
@@ -1613,7 +1613,7 @@ private fun BeeperMessageBubble(
                         RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 4.dp)
                     }
                     val bg = if (msg.isFromMe) c.bubbleOutgoing else c.bubbleIncoming
-                    val stroke = if (msg.isFromMe) c.accentBorder else c.divider
+                    val stroke = if (msg.isFromMe || msg.isViewOnce) c.accentBorder else c.divider
 
                     Column(
                         modifier = Modifier
@@ -1661,6 +1661,21 @@ private fun BeeperMessageBubble(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            if (msg.isViewOnce) {
+                                Text(
+                                    text = "1×",
+                                    color = c.accent,
+                                    fontFamily = NyxMonoFontFamily,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "·",
+                                    color = c.textMuted,
+                                    fontFamily = NyxMonoFontFamily,
+                                    fontSize = 10.5.sp
+                                )
+                            }
                             Text(
                                 text = if (isPending) "Mengirim..." else formatChatTime(msg.timestamp),
                                 color = c.textMuted,
