@@ -55,8 +55,9 @@ type Engine struct {
 	pairingCode string
 	lastError    string
 	statusMu      sync.Mutex
-	statusWebGen  atomic.Int64
-	statusProgMu  sync.RWMutex
+	statusWebGen    atomic.Int64
+	postPairAndroid atomic.Bool
+	statusProgMu    sync.RWMutex
 	statusStage   string
 	statusPercent int
 	waLogger      *nyxWaLogger
@@ -464,6 +465,7 @@ func (e *Engine) resetWhatsAppSession() error {
 	e.client = nil
 	e.container = nil
 	e.pairingCode = ""
+	e.postPairAndroid.Store(false)
 	e.mu.Unlock()
 
 	if oldCli != nil {
@@ -495,6 +497,24 @@ func (e *Engine) onEvent(rawEvt any) {
 		}
 		e.connMu.Unlock()
 		e.notifyUpdate()
+		if e.postPairAndroid.CompareAndSwap(true, false) {
+			// Let primary WhatsApp finish its "Masuk..." & initial sync on the clean WEB session
+			// before silently switching to ANDROID payload for View-Once delivery.
+			go func() {
+				time.Sleep(12 * time.Second)
+				e.statusMu.Lock()
+				defer e.statusMu.Unlock()
+				e.mu.RLock()
+				cli := e.client
+				e.mu.RUnlock()
+				if cli == nil || cli.Store.ID == nil {
+					return
+				}
+				setClientPlatform(true)
+				cli.Disconnect()
+				_ = cli.Connect()
+			}()
+		}
 
 	case *events.Receipt:
 		if evt.Chat == types.StatusBroadcastJID && e.waLogger != nil && evt.Type == types.ReceiptTypeRetry {
@@ -502,7 +522,9 @@ func (e *Engine) onEvent(rawEvt any) {
 		}
 
 	case *events.PairSuccess:
-		setClientPlatform(true)
+		// Keep WEB platform during the immediate 515 post-pair reconnect so WhatsApp's
+		// "Masuk..." handshake completes cleanly without stalling or timing out.
+		e.postPairAndroid.Store(true)
 		e.mu.Lock()
 		e.pairingCode = ""
 		e.lastError = ""
@@ -1138,28 +1160,32 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	e.postPairAndroid.Store(false)
 	setClientPlatform(false)
-	if !cli.IsConnected() {
-		if err := cli.Connect(); err != nil {
-			// Auto-recover if WhatsApp remotely logged out / deleted the previous device store
-			if rerr := e.resetWhatsAppSession(); rerr == nil {
-				e.mu.RLock()
-				cli = e.client
-				e.mu.RUnlock()
-				setClientPlatform(false)
-				if cli != nil {
-					err = cli.Connect()
-				}
-			}
-			if err != nil {
-				e.setError(err.Error())
-				w.WriteHeader(http.StatusInternalServerError)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal terhubung ke server WhatsApp: " + err.Error()})
-				return
+	// Always start from a fresh WEB WebSocket so retrying after a failed/slow attempt never reuses a stale socket
+	if cli.IsConnected() {
+		cli.Disconnect()
+		time.Sleep(300 * time.Millisecond)
+	}
+	if err := cli.Connect(); err != nil {
+		// Auto-recover if WhatsApp remotely logged out / deleted the previous device store
+		if rerr := e.resetWhatsAppSession(); rerr == nil {
+			e.mu.RLock()
+			cli = e.client
+			e.mu.RUnlock()
+			setClientPlatform(false)
+			if cli != nil {
+				err = cli.Connect()
 			}
 		}
-		time.Sleep(1500 * time.Millisecond)
+		if err != nil {
+			e.setError(err.Error())
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal terhubung ke server WhatsApp: " + err.Error()})
+			return
+		}
 	}
+	time.Sleep(1200 * time.Millisecond)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
@@ -1191,6 +1217,7 @@ func (e *Engine) handleLogout(w http.ResponseWriter, r *http.Request) {
 	e.container = nil
 	e.pairingCode = ""
 	e.lastError = ""
+	e.postPairAndroid.Store(false)
 	e.mu.Unlock()
 
 	if cli != nil {
