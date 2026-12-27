@@ -384,8 +384,7 @@ fun ChatDetailScreen(
                     val copyableText = remember(selectedMsgs) {
                         selectedMsgs.mapNotNull { m ->
                             m.text.trim().takeIf { it.isNotEmpty() }
-                        }.joinToString("
-")
+                        }.joinToString("\n")
                     }
                     Row(
                         modifier = Modifier
