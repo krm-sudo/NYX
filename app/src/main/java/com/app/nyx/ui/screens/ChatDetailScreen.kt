@@ -188,6 +188,8 @@ fun ChatDetailScreen(
     var inChatMatchCursor by remember(chat.chatJid, inChatQuery) { mutableIntStateOf(0) }
     var replyTarget by remember(chat.chatJid) { mutableStateOf<WaMessage?>(null) }
     var selectedMessage by remember { mutableStateOf<WaMessage?>(null) }
+    var selectedMessageIds by remember(chat.chatJid) { mutableStateOf<Set<String>>(emptySet()) }
+    val isMultiSelect = selectedMessageIds.isNotEmpty()
     var infoMessage by remember { mutableStateOf<WaMessage?>(null) }
     var draftText by remember { mutableStateOf("") }
     val audioState = rememberNyxAudioPlayerState()
@@ -244,8 +246,8 @@ fun ChatDetailScreen(
         }
     }
 
-    LaunchedEffect(showFullProfile, showAttachPicker, selectedMessage != null, infoMessage != null) {
-        if (showFullProfile || showAttachPicker || selectedMessage != null || infoMessage != null) {
+    LaunchedEffect(showFullProfile, showAttachPicker, selectedMessage != null, isMultiSelect, infoMessage != null) {
+        if (showFullProfile || showAttachPicker || selectedMessage != null || isMultiSelect || infoMessage != null) {
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
         }
@@ -261,7 +263,10 @@ fun ChatDetailScreen(
     BackHandler(enabled = showFullProfile && !showAllMedia) {
         showFullProfile = false
     }
-    BackHandler(enabled = selectedMessage != null && !showFullProfile) {
+    BackHandler(enabled = isMultiSelect && !showFullProfile) {
+        selectedMessageIds = emptySet()
+    }
+    BackHandler(enabled = selectedMessage != null && !showFullProfile && !isMultiSelect) {
         selectedMessage = null
     }
     BackHandler(enabled = inChatSearchOpen && !showFullProfile && selectedMessage == null) {
@@ -368,7 +373,118 @@ fun ChatDetailScreen(
                     .background(c.background)
                     .statusBarsPadding()
             ) {
-                Row(
+                if (isMultiSelect) {
+                    val selectedMsgs = remember(combinedMessages, selectedMessageIds) {
+                        combinedMessages.filter { it.id in selectedMessageIds }
+                    }
+                    val selectableIds = remember(combinedMessages) {
+                        combinedMessages.filterNot { it.id.startsWith("local_") }.map { it.id }.toSet()
+                    }
+                    val allSelected = selectableIds.isNotEmpty() && selectedMessageIds.containsAll(selectableIds)
+                    val copyableText = remember(selectedMsgs) {
+                        selectedMsgs.mapNotNull { m ->
+                            m.text.trim().takeIf { it.isNotEmpty() }
+                        }.joinToString("
+")
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(60.dp)
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(c.surface)
+                                .border(1.dp, c.divider, RoundedCornerShape(10.dp))
+                                .bouncyClickable { selectedMessageIds = emptySet() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = NyxIcons.Close,
+                                contentDescription = "Batal pilih",
+                                tint = c.textPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Text(
+                            text = "${selectedMessageIds.size} dipilih",
+                            color = c.textPrimary,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (allSelected) c.accent.copy(alpha = 0.16f) else c.surface)
+                                .border(1.dp, if (allSelected) c.accent else c.divider, RoundedCornerShape(9.dp))
+                                .bouncyClickable {
+                                    selectedMessageIds = if (allSelected) emptySet() else selectableIds
+                                }
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (allSelected) "Batal" else "Semua",
+                                color = if (allSelected) c.accent else c.textPrimary,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        if (copyableText.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(c.surface)
+                                    .border(1.dp, c.divider, RoundedCornerShape(10.dp))
+                                    .bouncyClickable {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("Pesan", copyableText))
+                                        Toast.makeText(context, "${selectedMsgs.size} pesan disalin", Toast.LENGTH_SHORT).show()
+                                        selectedMessageIds = emptySet()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = NyxIcons.Copy,
+                                    contentDescription = "Salin terpilih",
+                                    tint = c.textPrimary,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(c.danger.copy(alpha = 0.14f))
+                                .border(1.dp, c.danger.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                .bouncyClickable {
+                                    val toDelete = selectedMsgs
+                                    selectedMessageIds = emptySet()
+                                    if (toDelete.isNotEmpty()) {
+                                        onDeleteMessages(toDelete)
+                                        Toast.makeText(context, "${toDelete.size} pesan dihapus", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = NyxIcons.DeletedRadar,
+                                contentDescription = "Hapus terpilih",
+                                tint = c.danger,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                } else Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(60.dp)
@@ -486,6 +602,34 @@ fun ChatDetailScreen(
                                 onClick = {
                                     showTopMenu = false
                                     inChatSearchOpen = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Pilih pesan",
+                                        color = c.textPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = NyxIcons.Check,
+                                        contentDescription = null,
+                                        tint = c.textSecondary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showTopMenu = false
+                                    selectedMessage = null
+                                    val firstSelectable = combinedMessages.lastOrNull { !it.id.startsWith("local_") }
+                                    if (firstSelectable != null) {
+                                        selectedMessageIds = setOf(firstSelectable.id)
+                                    } else {
+                                        Toast.makeText(context, "Belum ada pesan untuk dipilih", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             )
                             DropdownMenuItem(
@@ -692,43 +836,106 @@ fun ChatDetailScreen(
                         }
 
                         val isPending = msg.id.startsWith("local_")
-                        val isSelected = selectedMessage?.id == msg.id
+                        val isSelected = !isMultiSelect && selectedMessage?.id == msg.id
+                        val isChecked = msg.id in selectedMessageIds
                         val isSearchHighlight = activeMatchMessageId == msg.id
+                        val toggleMultiSelect: () -> Unit = {
+                            if (!isPending) {
+                                selectedMessageIds = if (isChecked) {
+                                    selectedMessageIds - msg.id
+                                } else {
+                                    selectedMessageIds + msg.id
+                                }
+                            }
+                        }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .then(
-                                    if (isSearchHighlight) {
-                                        Modifier
+                                    when {
+                                        isChecked -> Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(c.accent.copy(alpha = 0.16f))
+                                            .clickable { toggleMultiSelect() }
+                                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                                        isMultiSelect -> Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { toggleMultiSelect() }
+                                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                                        isSearchHighlight -> Modifier
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(c.accent.copy(alpha = 0.14f))
                                             .padding(horizontal = 4.dp, vertical = 3.dp)
-                                    } else Modifier
+                                        else -> Modifier
+                                    }
                                 ),
                             horizontalAlignment = if (msg.isFromMe) Alignment.End else Alignment.Start
                         ) {
-                            SwipeToReplyWrapper(
-                                enabled = !isPending,
-                                onTriggerReply = {
-                                    replyTarget = msg
-                                    selectedMessage = null
-                                }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = if (msg.isFromMe) Arrangement.End else Arrangement.Start
                             ) {
-                                BeeperMessageBubble(
-                                    msg = msg,
-                                    isGroup = isGroup,
-                                    isPending = isPending,
-                                    audioState = audioState,
-                                    hasActiveSelection = selectedMessage != null,
-                                    onDismissSelection = { selectedMessage = null },
-                                    onPreviewMedia = {
-                                        if (selectedMessage != null) selectedMessage = null else onPreviewMedia(msg)
-                                    },
-                                    onLongPress = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        selectedMessage = if (isSelected) null else msg
+                                if (isMultiSelect) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(end = 10.dp)
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isChecked) c.accent else Color.Transparent)
+                                            .border(
+                                                1.5.dp,
+                                                if (isChecked) c.accent else c.textMuted,
+                                                CircleShape
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isChecked) {
+                                            Icon(
+                                                imageVector = NyxIcons.Check,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
                                     }
-                                )
+                                    if (msg.isFromMe) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                                SwipeToReplyWrapper(
+                                    enabled = !isPending && !isMultiSelect,
+                                    onTriggerReply = {
+                                        replyTarget = msg
+                                        selectedMessage = null
+                                    }
+                                ) {
+                                    BeeperMessageBubble(
+                                        msg = msg,
+                                        isGroup = isGroup,
+                                        isPending = isPending,
+                                        audioState = audioState,
+                                        hasActiveSelection = selectedMessage != null || isMultiSelect,
+                                        onDismissSelection = {
+                                            if (isMultiSelect) toggleMultiSelect() else selectedMessage = null
+                                        },
+                                        onPreviewMedia = {
+                                            when {
+                                                isMultiSelect -> toggleMultiSelect()
+                                                selectedMessage != null -> selectedMessage = null
+                                                else -> onPreviewMedia(msg)
+                                            }
+                                        },
+                                        onLongPress = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            if (isMultiSelect) {
+                                                toggleMultiSelect()
+                                            } else {
+                                                selectedMessage = if (isSelected) null else msg
+                                            }
+                                        }
+                                    )
+                                }
                             }
 
                             // Inline silky-spreading WhatsApp-style action pill: bubbles above/below smoothly part to make space!
@@ -748,6 +955,12 @@ fun ChatDetailScreen(
                                         replyTarget = msg
                                         selectedMessage = null
                                     })
+                                    if (!isPending) {
+                                        add(Triple("Pilih", NyxIcons.Check, c.accent) to {
+                                            selectedMessage = null
+                                            selectedMessageIds = setOf(msg.id)
+                                        })
+                                    }
                                     if (msg.text.isNotBlank()) {
                                         add(Triple("Salin", NyxIcons.Copy, c.textPrimary) to {
                                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -854,8 +1067,8 @@ fun ChatDetailScreen(
                 }
             }
 
-            // 3. CLEAN BEEPER COMPOSER BAR (Solid surface, attachment preview + picker, off-white CTA send)
-            Column(
+            // 3. CLEAN BEEPER COMPOSER BAR (Hidden cleanly during multi-select mode)
+            if (!isMultiSelect) Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(c.background)

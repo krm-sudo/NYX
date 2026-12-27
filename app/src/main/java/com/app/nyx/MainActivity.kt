@@ -91,9 +91,13 @@ import com.app.nyx.ui.screens.ViewOnceMediaScreen
 import com.app.nyx.ui.theme.NyxTheme
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class MainActivity : FragmentActivity() {
 
@@ -276,8 +280,11 @@ private fun NyxRoot(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var refreshCycle by remember { mutableIntStateOf(0) }
+    val refreshMutex = remember { Mutex() }
 
     suspend fun refreshAll(forceFull: Boolean = false) {
+        if (!forceFull && refreshMutex.isLocked) return
+        refreshMutex.withLock {
         val cycle = refreshCycle
         refreshCycle = cycle + 1
         val fullSync = forceFull || cycle == 0 || (cycle % 4 == 0)
@@ -298,42 +305,62 @@ private fun NyxRoot(
             if (status != engineStatus) engineStatus = status
             val open = activeChat
             if (open != null) {
-                val freshMsgs = NyxContactResolver.resolveMessages(client.getMessages(open.chatJid))
-                if (freshMsgs != activeChatMessages) activeChatMessages = freshMsgs
-                if (fullSync) {
-                    val freshChats = NyxContactResolver.resolveChats(client.getChats())
-                    if (freshChats != chats) chats = freshChats
-                    freshChats.firstOrNull { it.chatJid == open.chatJid }?.let { fresh ->
-                        if (fresh != open) activeChat = fresh
-                    }
-                }
-            } else {
-                val freshChats = NyxContactResolver.resolveChats(client.getChats())
-                if (freshChats != chats) chats = freshChats
-                if (fullSync || selectedTab == NyxTab.CHATS || activeStatusGroup != null) {
-                    val freshStatuses = NyxContactResolver.resolveStatusGroups(groupStatuses(client.getStatuses(), freshChats))
-                    if (freshStatuses != statusGroups) {
-                        statusGroups = freshStatuses
-                        activeStatusGroup?.let { openGroup ->
-                            freshStatuses.firstOrNull { it.senderJid == openGroup.senderJid }?.let { updated ->
-                                if (updated != openGroup) activeStatusGroup = updated
-                            }
+                coroutineScope {
+                    val msgsDef = async { NyxContactResolver.resolveMessages(client.getMessages(open.chatJid)) }
+                    val chatsDef = if (fullSync) async { NyxContactResolver.resolveChats(client.getChats()) } else null
+                    val freshMsgs = msgsDef.await()
+                    if (freshMsgs != activeChatMessages) activeChatMessages = freshMsgs
+                    chatsDef?.await()?.let { freshChats ->
+                        if (freshChats != chats) chats = freshChats
+                        freshChats.firstOrNull { it.chatJid == open.chatJid }?.let { fresh ->
+                            if (fresh != open) activeChat = fresh
                         }
                     }
                 }
-                if (fullSync || selectedTab == NyxTab.DELETED) {
-                    val freshDel = NyxContactResolver.resolveMessages(client.getDeletedMessages())
-                    if (freshDel != deletedMessages) deletedMessages = freshDel
-                }
-                if (fullSync || selectedTab == NyxTab.VIEW_ONCE) {
-                    val freshMedia = NyxContactResolver.resolveMessages(client.getViewOnceMedia())
-                    if (freshMedia != mediaMessages) mediaMessages = freshMedia
-                }
-                if (fullSync || selectedTab == NyxTab.SETTINGS) {
-                    val engBytes = client.getTempCacheBytes()
-                    val coilDir = java.io.File(context.cacheDir, "nyx_img_cache")
-                    val coilBytes = coilDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-                    tempCacheBytes = (if (engBytes >= 0L) engBytes else 0L) + coilBytes
+            } else {
+                coroutineScope {
+                    val chatsDef = async { NyxContactResolver.resolveChats(client.getChats()) }
+                    val statusesDef = if (fullSync || selectedTab == NyxTab.CHATS || activeStatusGroup != null) {
+                        async { client.getStatuses() }
+                    } else null
+                    val delDef = if (fullSync || selectedTab == NyxTab.DELETED) {
+                        async { NyxContactResolver.resolveMessages(client.getDeletedMessages()) }
+                    } else null
+                    val mediaDef = if (fullSync || selectedTab == NyxTab.VIEW_ONCE) {
+                        async { NyxContactResolver.resolveMessages(client.getViewOnceMedia()) }
+                    } else null
+                    val cacheDef = if (selectedTab == NyxTab.SETTINGS) {
+                        async {
+                            val engBytes = client.getTempCacheBytes()
+                            val coilDir = java.io.File(context.cacheDir, "nyx_img_cache")
+                            val coilBytes = coilDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                            (if (engBytes >= 0L) engBytes else 0L) + coilBytes
+                        }
+                    } else null
+
+                    val freshChats = chatsDef.await()
+                    if (freshChats != chats) chats = freshChats
+
+                    statusesDef?.await()?.let { rawStatuses ->
+                        val freshStatuses = NyxContactResolver.resolveStatusGroups(groupStatuses(rawStatuses, freshChats))
+                        if (freshStatuses != statusGroups) {
+                            statusGroups = freshStatuses
+                            activeStatusGroup?.let { openGroup ->
+                                freshStatuses.firstOrNull { it.senderJid == openGroup.senderJid }?.let { updated ->
+                                    if (updated != openGroup) activeStatusGroup = updated
+                                }
+                            }
+                        }
+                    }
+                    delDef?.await()?.let { freshDel ->
+                        if (freshDel != deletedMessages) deletedMessages = freshDel
+                    }
+                    mediaDef?.await()?.let { freshMedia ->
+                        if (freshMedia != mediaMessages) mediaMessages = freshMedia
+                    }
+                    cacheDef?.await()?.let { bytes ->
+                        tempCacheBytes = bytes
+                    }
                 }
             }
         } else {
@@ -365,6 +392,7 @@ private fun NyxRoot(
                 if (freshMsgs != activeChatMessages) activeChatMessages = freshMsgs
             }
         }
+        }
     }
 
     // Auto-restore from /Documents/NYX/ if freshly installed/reset, then live poll + auto-sync
@@ -384,7 +412,7 @@ private fun NyxRoot(
                     delay(500L)
                 }
             }
-            // Instant real-time update listener (<50ms when a new WhatsApp message arrives, 0% idle CPU)
+            // Instant real-time update listener (<80ms when a new WhatsApp message arrives, 0% idle CPU)
             launch {
                 var lastSeq = 0L
                 while (isActive) {
@@ -392,6 +420,7 @@ private fun NyxRoot(
                         val nextSeq = client.waitForUpdate(lastSeq)
                         if (nextSeq != null && nextSeq != lastSeq) {
                             lastSeq = nextSeq
+                            delay(80L)
                             refreshAll()
                         } else if (nextSeq == null) {
                             delay(1_200L)
@@ -404,11 +433,8 @@ private fun NyxRoot(
             while (isActive) {
                 refreshAll()
                 if (!initialLoaded) initialLoaded = true
-                if (tick % 12 == 2) {
-                    NyxAutoVault.autoSyncToExternal(context)
-                }
                 tick++
-                delay(3_000L)
+                delay(4_000L)
             }
         }
     }
@@ -1005,22 +1031,15 @@ private fun NyxRoot(
                 exit = scaleOut(targetScale = 0.94f, animationSpec = AppleMotion.Smooth) + fadeOut(tween(200))
             ) {
                 activeStatusGroup?.let { group ->
-                    val groupIdx = statusGroups.indexOfFirst { it.senderJid == group.senderJid }
+                    val effectiveGroups = if (statusGroups.any { it.senderJid == group.senderJid }) {
+                        statusGroups
+                    } else {
+                        listOf(group) + statusGroups
+                    }
+                    val groupIdx = effectiveGroups.indexOfFirst { it.senderJid == group.senderJid }.coerceAtLeast(0)
                     StatusViewerOverlay(
-                        group = group,
-                        startAtEnd = statusStartAtEnd,
-                        onNextGroup = if (groupIdx >= 0 && groupIdx < statusGroups.lastIndex) {
-                            {
-                                statusStartAtEnd = false
-                                activeStatusGroup = statusGroups[groupIdx + 1]
-                            }
-                        } else null,
-                        onPrevGroup = if (groupIdx > 0) {
-                            {
-                                statusStartAtEnd = false
-                                activeStatusGroup = statusGroups[groupIdx - 1]
-                            }
-                        } else null,
+                        groups = effectiveGroups,
+                        initialGroupIndex = groupIdx,
                         onDismiss = {
                             statusStartAtEnd = false
                             activeStatusGroup = null

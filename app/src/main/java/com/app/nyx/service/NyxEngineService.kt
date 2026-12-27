@@ -97,12 +97,12 @@ class NyxEngineService : Service() {
 
     private fun startAutoBackupLoop() {
         serviceScope.launch {
-            delay(4_000L)
+            delay(20_000L)
             while (isActive) {
                 runCatching {
                     NyxAutoVault.autoSyncToExternal(applicationContext)
                 }
-                delay(6_000L)
+                delay(90_000L)
             }
         }
     }

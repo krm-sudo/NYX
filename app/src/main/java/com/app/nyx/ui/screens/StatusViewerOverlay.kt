@@ -3,13 +3,16 @@ package com.app.nyx.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
 import android.net.Uri
+import android.view.Surface
+import android.view.TextureView
 import android.widget.Toast
-import android.widget.VideoView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,8 +27,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,7 +51,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -63,7 +70,6 @@ import com.app.nyx.ui.components.bouncyClickable
 import com.app.nyx.ui.components.formatChatTime
 import com.app.nyx.ui.theme.NyxMonoFontFamily
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -74,33 +80,95 @@ private const val PHOTO_STATUS_DURATION_MS = 5000L
 private const val HOLD_PAUSE_DELAY_MS = 190L
 
 /**
- * Status Viewer (Nyx Mode, vc77):
- * - Tap right (65%) -> next slide of current person (advances to next person if on last slide)
- * - Tap left (35%) -> previous slide of current person (restarts slide 0 from beginning, never jumps person!)
- * - Swipe left -> next person's status
- * - Swipe right -> previous person's status
- * - Press & hold (> 190ms) -> pause timer & video without stalling quick taps
- * - Keyed VideoView per slide id so consecutive video slides never freeze or drop playback
+ * WhatsApp-Style Status Viewer (Nyx Mode, vc83):
+ * - True HorizontalPager across ALL status groups (leftmost -> rightmost, never gets stuck!)
+ * - 120fps WhatsApp 3D-cube hinge + depth scale transition on swipe left/right
+ * - Hardware-accelerated TextureView + MediaPlayer for real video playback (clips cleanly inside pager)
+ * - Graceful "Mengunduh video..." pill when a video status is still downloading (auto-upgrades to video)
+ * - Tap right (65%) -> next slide / next person; Tap left (35%) -> prev slide; Hold (>190ms) -> pause
  */
 @Composable
 fun StatusViewerOverlay(
+    groups: List<WaStatusGroup>,
+    initialGroupIndex: Int,
+    onDismiss: () -> Unit
+) {
+    if (groups.isEmpty()) {
+        onDismiss()
+        return
+    }
+
+    val safeInitial = initialGroupIndex.coerceIn(0, groups.lastIndex)
+    val pagerState = rememberPagerState(
+        initialPage = safeInitial,
+        pageCount = { groups.size }
+    )
+    val pagerScope = rememberCoroutineScope()
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0A0A0B))
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            key = { idx -> groups.getOrNull(idx)?.senderJid ?: "status_$idx" },
+            beyondViewportPageCount = 1,
+            modifier = Modifier.fillMaxSize()
+        ) { pageIndex ->
+            val group = groups.getOrNull(pageIndex) ?: return@HorizontalPager
+            val isActivePage = pagerState.currentPage == pageIndex && !pagerState.isScrollInProgress
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val pageOffset = (pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction
+                        val clamped = pageOffset.coerceIn(-1f, 1f)
+                        cameraDistance = 14f * density
+                        transformOrigin = TransformOrigin(
+                            pivotFractionX = if (clamped < 0f) 1f else 0f,
+                            pivotFractionY = 0.5f
+                        )
+                        rotationY = -clamped * 24f
+                        val scale = 1f - (abs(clamped) * 0.06f)
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = (1f - abs(clamped) * 0.35f).coerceIn(0.4f, 1f)
+                    }
+            ) {
+                StatusGroupPage(
+                    group = group,
+                    isActivePage = isActivePage,
+                    onGoNextGroup = {
+                        if (pageIndex < groups.lastIndex) {
+                            pagerScope.launch {
+                                pagerState.animateScrollToPage(pageIndex + 1)
+                            }
+                        } else {
+                            onDismiss()
+                        }
+                    },
+                    onDismiss = onDismiss
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusGroupPage(
     group: WaStatusGroup,
-    startAtEnd: Boolean = false,
-    onNextGroup: (() -> Unit)? = null,
-    onPrevGroup: (() -> Unit)? = null,
+    isActivePage: Boolean,
+    onGoNextGroup: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val items = group.items
-    if (items.isEmpty()) {
-        onDismiss()
-        return
-    }
+    if (items.isEmpty()) return
 
-    var currentIndex by remember(group.senderJid, startAtEnd) {
-        mutableIntStateOf(if (startAtEnd) items.lastIndex else 0)
-    }
+    var currentIndex by remember(group.senderJid) { mutableIntStateOf(0) }
     val safeIndex = currentIndex.coerceIn(0, items.lastIndex)
     val item = items[safeIndex]
     var savedIds by remember(group.senderJid) { mutableStateOf(setOf<String>()) }
@@ -108,21 +176,25 @@ fun StatusViewerOverlay(
 
     var currentProgress by remember(group.senderJid, safeIndex, item.id) { mutableFloatStateOf(0f) }
     var isPaused by remember(group.senderJid, safeIndex, item.id) { mutableStateOf(false) }
-    var isVideoPrepared by remember(group.senderJid, safeIndex, item.id) { mutableStateOf(false) }
     var restartNonce by remember(group.senderJid, safeIndex, item.id) { mutableIntStateOf(0) }
-    var videoViewRef by remember(group.senderJid, safeIndex, item.id) { mutableStateOf<VideoView?>(null) }
 
-    val hasFile = item.mediaPath.isNotBlank() && File(item.mediaPath).exists()
+    val mediaFile = remember(item.mediaPath) {
+        if (item.mediaPath.isNotBlank()) File(item.mediaPath) else null
+    }
+    val hasFile = mediaFile != null && mediaFile.exists() && mediaFile.length() > 0L
     val isThumbOnly = item.mediaPath.endsWith("_thumb.jpg")
-    val isVideo = item.mediaType == "video" && hasFile && !isThumbOnly
+    val isVideoReady = item.mediaType == "video" && hasFile && !isThumbOnly
+    val isVideoDownloading = item.mediaType == "video" && (!hasFile || isThumbOnly)
+
+    val latestGoNextGroup by rememberUpdatedState(onGoNextGroup)
+    val latestIsPaused by rememberUpdatedState(isPaused)
+    val latestIsActive by rememberUpdatedState(isActivePage)
 
     fun goNextSlide() {
         if (safeIndex < items.lastIndex) {
             currentIndex = safeIndex + 1
-        } else if (onNextGroup != null) {
-            onNextGroup()
         } else {
-            onDismiss()
+            latestGoNextGroup()
         }
     }
 
@@ -130,86 +202,38 @@ fun StatusViewerOverlay(
         if (safeIndex > 0) {
             currentIndex = safeIndex - 1
         } else {
-            // Stay on first slide of this person and restart from 0 (use swipe right to switch person)
             currentProgress = 0f
             restartNonce++
-            runCatching {
-                videoViewRef?.let { vv ->
-                    if (isVideoPrepared) {
-                        vv.seekTo(0)
-                        if (!vv.isPlaying && !isPaused) vv.start()
-                    }
-                }
-            }
-        }
-    }
-
-    fun goNextPerson() {
-        if (onNextGroup != null) onNextGroup() else onDismiss()
-    }
-
-    fun goPrevPerson() {
-        if (onPrevGroup != null) {
-            onPrevGroup()
-        } else {
-            // Already on first person: restart current slide
-            currentProgress = 0f
-            restartNonce++
-            runCatching {
-                videoViewRef?.let { vv ->
-                    if (isVideoPrepared) {
-                        vv.seekTo(0)
-                        if (!vv.isPlaying && !isPaused) vv.start()
-                    }
-                }
-            }
         }
     }
 
     val latestGoNextSlide by rememberUpdatedState(::goNextSlide)
     val latestGoPrevSlide by rememberUpdatedState(::goPrevSlide)
-    val latestGoNextPerson by rememberUpdatedState(::goNextPerson)
-    val latestGoPrevPerson by rememberUpdatedState(::goPrevPerson)
-    val latestIsPaused by rememberUpdatedState(isPaused)
 
-    // Pause / resume active VideoView only after prepared so quick taps never corrupt playback
-    LaunchedEffect(isPaused, isVideoPrepared, videoViewRef) {
-        val vv = videoViewRef ?: return@LaunchedEffect
-        if (!isVideoPrepared) return@LaunchedEffect
-        runCatching {
-            if (isPaused) {
-                if (vv.isPlaying) vv.pause()
-            } else {
-                if (!vv.isPlaying) vv.start()
-            }
+    // Reset pause state whenever page loses focus
+    LaunchedEffect(isActivePage) {
+        if (!isActivePage) {
+            isPaused = false
         }
     }
 
-    // Live progress driver: 5s smooth timer for Foto & Teks, real playback ratio for Video
-    LaunchedEffect(group.senderJid, safeIndex, item.id, isVideo, restartNonce) {
+    // Progress driver for Photo / Text / Downloading-Video statuses (Video uses real MediaPlayer progress)
+    LaunchedEffect(group.senderJid, safeIndex, item.id, isVideoReady, isActivePage, restartNonce) {
+        if (!isActivePage) return@LaunchedEffect
         currentProgress = 0f
-        if (!isVideo) {
+        if (!isVideoReady) {
+            val targetDuration = if (isVideoDownloading) 8_000L else PHOTO_STATUS_DURATION_MS
             var elapsed = 0L
             val tickMs = 32L
-            while (elapsed < PHOTO_STATUS_DURATION_MS) {
+            while (elapsed < targetDuration) {
                 delay(tickMs)
-                if (!latestIsPaused) {
+                if (latestIsActive && !latestIsPaused) {
                     elapsed += tickMs
-                    currentProgress = (elapsed.toFloat() / PHOTO_STATUS_DURATION_MS.toFloat()).coerceIn(0f, 1f)
+                    currentProgress = (elapsed.toFloat() / targetDuration.toFloat()).coerceIn(0f, 1f)
                 }
             }
-            latestGoNextSlide()
-        } else {
-            while (true) {
-                delay(50L)
-                val vv = videoViewRef
-                if (vv != null && isVideoPrepared && !latestIsPaused) {
-                    val dur = runCatching { vv.duration }.getOrDefault(0)
-                    val pos = runCatching { vv.currentPosition }.getOrDefault(0)
-                    if (dur > 0) {
-                        currentProgress = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
-                    }
-                }
+            if (latestIsActive) {
+                latestGoNextSlide()
             }
         }
     }
@@ -346,7 +370,7 @@ fun StatusViewerOverlay(
             }
         }
 
-        // 2. DEDICATED CENTER STAGE
+        // 2. DEDICATED CENTER STAGE (clips cleanly inside HorizontalPager 3D cube!)
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -358,68 +382,67 @@ fun StatusViewerOverlay(
             contentAlignment = Alignment.Center
         ) {
             when {
-                (item.mediaType == "image" || (item.mediaType == "video" && isThumbOnly)) && hasFile -> {
+                isVideoReady && mediaFile != null -> {
+                    key(item.id, item.mediaPath) {
+                        StatusTextureVideoPlayer(
+                            videoFile = mediaFile,
+                            isPlaying = isActivePage && !isPaused,
+                            restartNonce = restartNonce,
+                            onProgress = { ratio -> currentProgress = ratio },
+                            onCompleted = {
+                                currentProgress = 1f
+                                latestGoNextSlide()
+                            }
+                        )
+                    }
+                }
+                (item.mediaType == "image" || isVideoDownloading) && hasFile && mediaFile != null -> {
                     AsyncImage(
-                        model = File(item.mediaPath),
+                        model = mediaFile,
                         contentDescription = if (item.mediaType == "video") "Preview Video" else "Status Foto",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
-                }
-                isVideo -> {
-                    // Instant first-frame thumbnail under VideoView so zero black flash on slide transition
-                    AsyncImage(
-                        model = File(item.mediaPath),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    key(group.senderJid, item.id) {
-                        DisposableEffect(item.id) {
-                            onDispose {
-                                runCatching { videoViewRef?.stopPlayback() }
-                                videoViewRef = null
-                                isVideoPrepared = false
-                            }
+                    if (isVideoDownloading) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color(0xCC111114))
+                                .border(1.dp, Color(0x26EDEDED), RoundedCornerShape(20.dp))
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = Color(0xFFEDEDED),
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Mengunduh video...",
+                                color = Color(0xFFEDEDED),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
                         }
-                        AndroidView(
-                            factory = { ctx ->
-                                VideoView(ctx).apply {
-                                    isClickable = false
-                                    isFocusable = false
-                                    setOnTouchListener { _, _ -> false }
-                                    videoViewRef = this
-                                    setOnPreparedListener { mp ->
-                                        mp.isLooping = false
-                                        isVideoPrepared = true
-                                        if (!latestIsPaused) {
-                                            runCatching { start() }
-                                        }
-                                    }
-                                    setOnCompletionListener {
-                                        currentProgress = 1f
-                                        latestGoNextSlide()
-                                    }
-                                    setOnErrorListener { _, _, _ ->
-                                        isVideoPrepared = false
-                                        true
-                                    }
-                                    setVideoURI(Uri.fromFile(File(item.mediaPath)))
-                                }
-                            },
-                            update = { vv ->
-                                videoViewRef = vv
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
                     }
                 }
                 item.mediaType == "image" || item.mediaType == "video" -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color(0xFF111113))
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = Color(0xFF9D7BFF),
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Text(
+                            text = if (item.mediaType == "video") "Mengunduh video..." else "Memuat foto...",
+                            color = Color(0xFFA1A1A6),
+                            fontSize = 13.sp
+                        )
+                    }
                 }
                 else -> {
                     Box(
@@ -472,88 +495,32 @@ fun StatusViewerOverlay(
                 }
             }
 
-            // Topmost transparent gesture layer:
-            // - Swipe Left -> next person
-            // - Swipe Right -> previous person
-            // - Tap Left (35%) -> prev slide (never jumps person)
-            // - Tap Right (65%) -> next slide
-            // - Hold (> 190ms) -> pause timer & video
+            // Cooperative tap & hold-pause layer that NEVER blocks HorizontalPager swipes!
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(Unit) {
-                        val tapSlopPx = viewConfiguration.touchSlop * 2.2f
-                        val swipeThresholdPx = 56.dp.toPx()
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val downPos = down.position
-                            val downTime = down.uptimeMillis
-                            var upPos = downPos
-                            var upTime = downTime
-                            var released = false
-                            var didHoldPause = false
-                            var movedBeyondTap = false
-
-                            val pauseJob: Job = scope.launch {
-                                delay(HOLD_PAUSE_DELAY_MS)
-                                if (!movedBeyondTap) {
-                                    didHoldPause = true
+                    .pointerInput(group.senderJid, safeIndex) {
+                        detectTapGestures(
+                            onPress = {
+                                val holdJob = scope.launch {
+                                    delay(HOLD_PAUSE_DELAY_MS)
                                     isPaused = true
                                 }
-                            }
-
-                            try {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id }
-                                        ?: event.changes.firstOrNull()
-                                        ?: break
-                                    val curDx = change.position.x - downPos.x
-                                    val curDy = change.position.y - downPos.y
-                                    if (!movedBeyondTap && (curDx * curDx + curDy * curDy) > tapSlopPx * tapSlopPx) {
-                                        movedBeyondTap = true
-                                        pauseJob.cancel()
-                                    }
-                                    if (change.changedToUpIgnoreConsumed() || !change.pressed) {
-                                        upPos = change.position
-                                        upTime = change.uptimeMillis
-                                        released = true
-                                        change.consume()
-                                        break
-                                    }
+                                try {
+                                    tryAwaitRelease()
+                                } finally {
+                                    holdJob.cancel()
+                                    if (isPaused) isPaused = false
                                 }
-                            } finally {
-                                pauseJob.cancel()
-                                if (isPaused) isPaused = false
-                            }
-
-                            if (released) {
-                                val dx = upPos.x - downPos.x
-                                val dy = upPos.y - downPos.y
-                                val absDx = abs(dx)
-                                val absDy = abs(dy)
-                                val pressDuration = upTime - downTime
-
-                                when {
-                                    // Horizontal swipe between people
-                                    absDx >= swipeThresholdPx && absDx > absDy * 1.15f -> {
-                                        if (dx < 0f) {
-                                            latestGoNextPerson()
-                                        } else {
-                                            latestGoPrevPerson()
-                                        }
-                                    }
-                                    // Quick tap (not a hold-pause and not a drag)
-                                    !didHoldPause && pressDuration < 320L && (dx * dx + dy * dy) <= tapSlopPx * tapSlopPx -> {
-                                        if (upPos.x < size.width * 0.35f) {
-                                            latestGoPrevSlide()
-                                        } else {
-                                            latestGoNextSlide()
-                                        }
-                                    }
+                            },
+                            onTap = { offset ->
+                                if (offset.x < size.width * 0.35f) {
+                                    latestGoPrevSlide()
+                                } else {
+                                    latestGoNextSlide()
                                 }
                             }
-                        }
+                        )
                     }
             )
         }
@@ -574,11 +541,18 @@ fun StatusViewerOverlay(
             )
 
             val isMedia = item.mediaType == "image" || item.mediaType == "video"
+            val canSaveMedia = !isMedia || (hasFile && !isThumbOnly)
             Box(
                 modifier = Modifier
                     .height(42.dp)
                     .clip(RoundedCornerShape(11.dp))
-                    .background(if (isSaved) Color(0xFF1F2D25) else Color(0xFFEDEDED))
+                    .background(
+                        when {
+                            isSaved -> Color(0xFF1F2D25)
+                            !canSaveMedia -> Color(0xFF232326)
+                            else -> Color(0xFFEDEDED)
+                        }
+                    )
                     .border(
                         1.dp,
                         if (isSaved) Color(0xFF4CC38A) else Color.Transparent,
@@ -586,8 +560,8 @@ fun StatusViewerOverlay(
                     )
                     .bouncyClickable(scaleDown = 0.96f) {
                         if (isMedia) {
-                            if (item.mediaPath.isBlank()) {
-                                Toast.makeText(context, "File media belum tersedia", Toast.LENGTH_SHORT).show()
+                            if (!canSaveMedia) {
+                                Toast.makeText(context, "Video sedang diunduh, tunggu sebentar...", Toast.LENGTH_SHORT).show()
                                 return@bouncyClickable
                             }
                             scope.launch {
@@ -618,22 +592,190 @@ fun StatusViewerOverlay(
                     Icon(
                         imageVector = if (isSaved) NyxIcons.Check else if (isMedia) NyxIcons.Download else NyxIcons.Copy,
                         contentDescription = null,
-                        tint = if (isSaved) Color(0xFF4CC38A) else Color(0xFF0F0F10),
+                        tint = when {
+                            isSaved -> Color(0xFF4CC38A)
+                            !canSaveMedia -> Color(0xFF85858B)
+                            else -> Color(0xFF0F0F10)
+                        },
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = when {
                             isSaved && isMedia -> "Tersimpan"
                             isSaved -> "Disalin"
+                            !canSaveMedia -> "Mengunduh..."
                             isMedia -> "Simpan $mediaTypeLabel"
                             else -> "Salin Teks"
                         },
-                        color = if (isSaved) Color(0xFF4CC38A) else Color(0xFF0F0F10),
+                        color = when {
+                            isSaved -> Color(0xFF4CC38A)
+                            !canSaveMedia -> Color(0xFF85858B)
+                            else -> Color(0xFF0F0F10)
+                        },
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
             }
         }
+    }
+}
+
+/**
+ * Hardware-accelerated TextureView + MediaPlayer video renderer for StatusViewerOverlay:
+ * - Clips seamlessly inside RoundedCornerShape and animates smoothly inside HorizontalPager
+ * - Preserves exact aspect ratio via center-fit Matrix (never stretches portrait/landscape videos)
+ * - Auto-pauses when swiped off-page or held, and reports live playback progress
+ */
+@Composable
+private fun StatusTextureVideoPlayer(
+    videoFile: File,
+    isPlaying: Boolean,
+    restartNonce: Int,
+    onProgress: (Float) -> Unit,
+    onCompleted: () -> Unit
+) {
+    val context = LocalContext.current
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
+    val latestOnProgress by rememberUpdatedState(onProgress)
+    val latestOnCompleted by rememberUpdatedState(onCompleted)
+
+    var mediaPlayerRef by remember(videoFile.absolutePath) { mutableStateOf<MediaPlayer?>(null) }
+    var isPrepared by remember(videoFile.absolutePath) { mutableStateOf(false) }
+
+    fun applyCenterFitMatrix(tv: TextureView, videoW: Int, videoH: Int) {
+        val viewW = tv.width.toFloat()
+        val viewH = tv.height.toFloat()
+        if (viewW <= 0f || viewH <= 0f || videoW <= 0 || videoH <= 0) return
+        val videoAspect = videoW.toFloat() / videoH.toFloat()
+        val viewAspect = viewW / viewH
+        val scaleX: Float
+        val scaleY: Float
+        if (videoAspect > viewAspect) {
+            scaleX = 1f
+            scaleY = viewAspect / videoAspect
+        } else {
+            scaleX = videoAspect / viewAspect
+            scaleY = 1f
+        }
+        val matrix = Matrix()
+        matrix.setScale(scaleX, scaleY, viewW / 2f, viewH / 2f)
+        tv.setTransform(matrix)
+    }
+
+    LaunchedEffect(isPlaying, isPrepared, mediaPlayerRef) {
+        val mp = mediaPlayerRef ?: return@LaunchedEffect
+        if (!isPrepared) return@LaunchedEffect
+        runCatching {
+            if (isPlaying) {
+                if (!mp.isPlaying) mp.start()
+            } else {
+                if (mp.isPlaying) mp.pause()
+            }
+        }
+    }
+
+    LaunchedEffect(restartNonce, isPrepared, mediaPlayerRef) {
+        if (restartNonce <= 0) return@LaunchedEffect
+        val mp = mediaPlayerRef ?: return@LaunchedEffect
+        if (!isPrepared) return@LaunchedEffect
+        runCatching {
+            mp.seekTo(0)
+            if (latestIsPlaying && !mp.isPlaying) mp.start()
+        }
+    }
+
+    LaunchedEffect(isPlaying, isPrepared, mediaPlayerRef) {
+        if (!isPlaying || !isPrepared) return@LaunchedEffect
+        while (true) {
+            delay(40L)
+            val mp = mediaPlayerRef ?: break
+            val dur = runCatching { mp.duration }.getOrDefault(0)
+            val pos = runCatching { mp.currentPosition }.getOrDefault(0)
+            if (dur > 0) {
+                latestOnProgress((pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f))
+            }
+        }
+    }
+
+    DisposableEffect(videoFile.absolutePath) {
+        onDispose {
+            runCatching { mediaPlayerRef?.stop() }
+            runCatching { mediaPlayerRef?.release() }
+            mediaPlayerRef = null
+            isPrepared = false
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        // Instant first-frame preview via coil-video so zero black flash while MediaPlayer prepares
+        if (!isPrepared) {
+            AsyncImage(
+                model = videoFile,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        AndroidView(
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    isOpaque = false
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        private var surface: Surface? = null
+
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                            val s = Surface(st)
+                            surface = s
+                            runCatching {
+                                val mp = MediaPlayer()
+                                mp.setDataSource(context, Uri.fromFile(videoFile))
+                                mp.setSurface(s)
+                                mp.isLooping = false
+                                mp.setOnVideoSizeChangedListener { _, vw, vh ->
+                                    applyCenterFitMatrix(this@apply, vw, vh)
+                                }
+                                mp.setOnPreparedListener { preparedMp ->
+                                    applyCenterFitMatrix(this@apply, preparedMp.videoWidth, preparedMp.videoHeight)
+                                    isPrepared = true
+                                    if (latestIsPlaying) {
+                                        runCatching { preparedMp.start() }
+                                    }
+                                }
+                                mp.setOnCompletionListener {
+                                    latestOnCompleted()
+                                }
+                                mp.setOnErrorListener { _, _, _ ->
+                                    isPrepared = false
+                                    true
+                                }
+                                mediaPlayerRef = mp
+                                mp.prepareAsync()
+                            }
+                        }
+
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                            val mp = mediaPlayerRef
+                            if (mp != null && isPrepared) {
+                                applyCenterFitMatrix(this@apply, mp.videoWidth, mp.videoHeight)
+                            }
+                        }
+
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            runCatching { mediaPlayerRef?.stop() }
+                            runCatching { mediaPlayerRef?.release() }
+                            mediaPlayerRef = null
+                            isPrepared = false
+                            runCatching { surface?.release() }
+                            surface = null
+                            return true
+                        }
+
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }

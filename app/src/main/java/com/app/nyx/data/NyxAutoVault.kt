@@ -32,6 +32,12 @@ object NyxAutoVault {
     @Volatile
     var startupRestoreDone: Boolean = false
 
+    @Volatile
+    private var lastSyncedStamp: String = ""
+
+    @Volatile
+    private var legacyMigrationDone: Boolean = false
+
     fun hasStorageAccess(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Environment.isExternalStorageManager()
@@ -119,6 +125,7 @@ object NyxAutoVault {
         startupRestoreDone = true
         syncMutex.withLock {
             runCatching {
+                lastSyncedStamp = ""
                 val extRoot = externalVaultDir()
                 if (extRoot.exists()) {
                     ensureNoMedia(extRoot)
@@ -179,6 +186,19 @@ object NyxAutoVault {
                 val intDb = File(intRoot, "nyx_vault.db")
                 if (!intDb.exists() || intDb.length() == 0L) return@withLock false
 
+                val walFile = File(intRoot, "nyx_vault.db-wal")
+                val currentStamp = buildString {
+                    append(intDb.length()).append(':').append(intDb.lastModified()).append('|')
+                    append(walFile.length()).append(':').append(walFile.lastModified()).append('|')
+                    SYNC_DIRS.forEach { d ->
+                        val dir = File(intRoot, d)
+                        append(dir.lastModified()).append(',')
+                    }
+                }
+                if (!forceAllowEmpty && !pruneDeletedMedia && currentStamp == lastSyncedStamp) {
+                    return@withLock false
+                }
+
                 val extRoot = externalVaultDir().apply { mkdirs() }
                 ensureNoMedia(extRoot)
                 val extDb = File(extRoot, "nyx_vault.db")
@@ -214,16 +234,18 @@ object NyxAutoVault {
                     val dstDir = File(extRoot, dirName).apply { mkdirs() }
                     ensureNoMedia(dstDir)
 
-                    // Migrate/remove any legacy plain .jpg/.mp4/.webp files in /Documents/NYX/<dir>
-                    dstDir.listFiles()?.forEach { existing ->
-                        if (existing.isFile && existing.name != ".nomedia" && !existing.name.endsWith(VAULT_SUFFIX)) {
-                            val hiddenTarget = File(dstDir, existing.name + VAULT_SUFFIX)
-                            if (!hiddenTarget.exists()) {
-                                existing.renameTo(hiddenTarget)
-                            } else {
-                                existing.delete()
+                    // Migrate/remove any legacy plain .jpg/.mp4/.webp files in /Documents/NYX/<dir> once per process
+                    if (!legacyMigrationDone) {
+                        dstDir.listFiles()?.forEach { existing ->
+                            if (existing.isFile && existing.name != ".nomedia" && !existing.name.endsWith(VAULT_SUFFIX)) {
+                                val hiddenTarget = File(dstDir, existing.name + VAULT_SUFFIX)
+                                if (!hiddenTarget.exists()) {
+                                    existing.renameTo(hiddenTarget)
+                                } else {
+                                    existing.delete()
+                                }
+                                migratedLegacy = true
                             }
-                            migratedLegacy = true
                         }
                     }
 
@@ -247,6 +269,8 @@ object NyxAutoVault {
                         }
                     }
                 }
+                legacyMigrationDone = true
+                lastSyncedStamp = currentStamp
                 if (migratedLegacy) {
                     purgeLeakedMediaStore(context, extRoot)
                 }

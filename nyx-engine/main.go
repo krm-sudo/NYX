@@ -66,9 +66,10 @@ type Engine struct {
 	updateSeq      atomic.Int64
 	updateMu       sync.Mutex
 	updateCh       chan struct{}
-	groupNameCache sync.Map
-	lidToPnCache   sync.Map
-	mediaQueue     chan mediaDownloadJob
+	groupNameCache   sync.Map
+	lidToPnCache     sync.Map
+	contactNameCache sync.Map
+	mediaQueue       chan mediaDownloadJob
 }
 
 type mediaDownloadJob struct {
@@ -317,7 +318,7 @@ func main() {
 	mux.HandleFunc("/temp-cache-stats", eng.auth(eng.handleTempCacheStats))
 	mux.HandleFunc("/clear-temp-cache", eng.auth(eng.handleClearTempCache))
 
-	eng.startMediaWorkers(4)
+	eng.startMediaWorkers(6)
 	go eng.startTempCachePruner()
 
 	addr := fmt.Sprintf("127.0.0.1:%d", *port)
@@ -1168,20 +1169,21 @@ func (e *Engine) startMediaWorkers(count int) {
 }
 
 func (e *Engine) enqueueMediaDownload(msgID, mediaType, mimeType string, isViewOnce bool, dl whatsmeow.DownloadableMessage) {
+	// View-Once ALWAYS bypasses the shared media queue so it decrypts immediately (<1s)
+	if isViewOnce {
+		go e.preDecryptAndSave(msgID, mediaType, mimeType, true, dl)
+		return
+	}
 	job := mediaDownloadJob{
 		msgID:      msgID,
 		mediaType:  mediaType,
 		mimeType:   mimeType,
-		isViewOnce: isViewOnce,
+		isViewOnce: false,
 		dl:         dl,
 	}
 	select {
 	case e.mediaQueue <- job:
 	default:
-		// Always prioritize View-Once even if queue is saturated
-		if isViewOnce {
-			go e.preDecryptAndSave(msgID, mediaType, mimeType, isViewOnce, dl)
-		}
 	}
 }
 
@@ -1483,14 +1485,23 @@ func (e *Engine) handleChats(w http.ResponseWriter, r *http.Request) {
 					go e.ensureGroupNameAsync(c.ChatJID)
 				}
 			} else if cliContacts != nil && cliContacts.Store != nil && cliContacts.Store.Contacts != nil {
-				if parsed, perr := types.ParseJID(c.ChatJID); perr == nil {
+				if cachedName, ok := e.contactNameCache.Load(c.ChatJID); ok {
+					if s, sok := cachedName.(string); sok && s != "" {
+						c.ChatName = s
+					}
+				} else if parsed, perr := types.ParseJID(c.ChatJID); perr == nil {
 					resolvedJID := e.resolveToPhoneJID(parsed)
+					foundName := ""
 					if contact, cerr := cliContacts.Store.Contacts.GetContact(context.Background(), resolvedJID); cerr == nil {
 						if fn := strings.TrimSpace(contact.FullName); fn != "" {
-							c.ChatName = fn
+							foundName = fn
 						} else if fn := strings.TrimSpace(contact.FirstName); fn != "" {
-							c.ChatName = fn
+							foundName = fn
 						}
+					}
+					e.contactNameCache.Store(c.ChatJID, foundName)
+					if foundName != "" {
+						c.ChatName = foundName
 					}
 				}
 			}
@@ -2374,6 +2385,7 @@ func (e *Engine) handleIncomingStatus(evt *events.Message) {
 		VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
 	`, msgID, senderJID, senderName, text, mediaType, mimeType, initialMediaPath, tsMs)
 
+	e.notifyUpdate()
 	go e.ensureAvatarAsync(senderJID)
 
 	if downloadable != nil {
@@ -2389,15 +2401,15 @@ func (e *Engine) preDecryptStatusMedia(msgID, mediaType, mimeType string, dl wha
 		return
 	}
 
-	const maxStatusBytes = 35 * 1024 * 1024
+	const maxStatusBytes = 64 * 1024 * 1024
 	var data []byte
 	var err error
-	backoffs := []time.Duration{0, 800 * time.Millisecond, 2000 * time.Millisecond, 5000 * time.Millisecond}
+	backoffs := []time.Duration{0, 600 * time.Millisecond, 1500 * time.Millisecond, 3500 * time.Millisecond, 7000 * time.Millisecond}
 	for _, wait := range backoffs {
 		if wait > 0 {
 			time.Sleep(wait)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		data, err = cli.Download(ctx, dl)
 		cancel()
 		if err == nil && len(data) > 0 {
@@ -2409,12 +2421,13 @@ func (e *Engine) preDecryptStatusMedia(msgID, mediaType, mimeType string, dl wha
 	}
 
 	ext := guessExt(mediaType, mimeType)
-	safeID := regexp.MustCompile(`[^a-zA-Z0-9_-]`).ReplaceAllString(msgID, "_")
+	safeID := safeMediaIDRe.ReplaceAllString(msgID, "_")
 	outPath := filepath.Join(e.statusDir, safeID+ext)
 	if err := os.WriteFile(outPath, data, 0o600); err != nil {
 		return
 	}
 	_, _ = e.db.Exec(`UPDATE statuses SET media_path = ? WHERE id = ? AND (media_path = '' OR media_path IS NULL OR media_path LIKE '%_thumb.jpg')`, outPath, msgID)
+	e.notifyUpdate()
 }
 
 func (e *Engine) handleStatuses(w http.ResponseWriter, r *http.Request) {
