@@ -24,6 +24,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.animation.core.Animatable
 import android.provider.OpenableColumns
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.runtime.DisposableEffect
 import android.content.ClipData
@@ -232,6 +234,15 @@ fun ChatDetailScreen(
     }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val composerFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(replyTarget?.id) {
+        if (replyTarget != null) {
+            delay(50L)
+            runCatching { composerFocusRequester.requestFocus() }
+            keyboardController?.show()
+        }
+    }
 
     LaunchedEffect(showFullProfile, showAttachPicker, selectedMessage != null, infoMessage != null) {
         if (showFullProfile || showAttachPicker || selectedMessage != null || infoMessage != null) {
@@ -330,12 +341,23 @@ fun ChatDetailScreen(
     val isGroup = chat.chatJid.endsWith("@g.us")
     val displayName = chat.chatName.ifBlank { chat.chatJid.substringBefore("@") }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // MAIN CHAT ROOM: True Column + imePadding() so composer & keyboard NEVER cover bubbles
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(c.background)
+    ) {
+        // ROCK-SOLID FIXED WALLPAPER LAYER (outside imePadding so keyboard/reply bar NEVER shifts or zooms it!)
+        ChatWallpaperLayer(
+            spec = wallpaperSpec,
+            dim = wallpaperDim,
+            isDark = c.isDark,
+            fallbackColor = c.background
+        )
+
+        // MAIN CHAT ROOM: True Column + imePadding() floating over the fixed wallpaper
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(c.background)
                 .imePadding()
         ) {
             // 1. CLEAN 60DP SOLID BEEPER TOP BAR (NO floating Liquid Glass pills)
@@ -629,12 +651,7 @@ fun ChatDetailScreen(
                     .fillMaxWidth()
                     .clipToBounds()
             ) {
-                ChatWallpaperLayer(
-                    spec = wallpaperSpec,
-                    dim = wallpaperDim,
-                    isDark = c.isDark,
-                    fallbackColor = c.background
-                )
+
 
                 LazyColumn(
                     state = listState,
@@ -1027,7 +1044,9 @@ fun ChatDetailScreen(
                                 fontSize = 14.5.sp
                             ),
                             cursorBrush = SolidColor(c.accent),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(composerFocusRequester)
                         )
                     }
 

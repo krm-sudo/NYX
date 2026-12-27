@@ -41,7 +41,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,14 +62,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.nyx.data.EngineStatus
 import com.app.nyx.data.NyxEngineClient
+import com.app.nyx.service.NyxHdStatusUploader
 import com.app.nyx.ui.components.NyxIcons
 import com.app.nyx.ui.components.bouncyClickable
 import com.app.nyx.ui.theme.LocalNyxPalette
 import com.app.nyx.ui.theme.NyxMonoFontFamily
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -104,52 +101,35 @@ fun HdStatusScreen(
     var selection by remember { mutableStateOf<HdStatusSelection?>(null) }
     var caption by remember { mutableStateOf("") }
     var isInspecting by remember { mutableStateOf(false) }
-    var isPosting by remember { mutableStateOf(false) }
-    var uploadStage by remember { mutableStateOf("Mengirim media ke engine...") }
-    var uploadPercent by remember { mutableStateOf(0) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var uploadJob by remember { mutableStateOf<Job?>(null) }
+    val isPosting = NyxHdStatusUploader.isPosting
+    val uploadStage = NyxHdStatusUploader.uploadStage
+    val uploadPercent = NyxHdStatusUploader.uploadPercent
+    val errorMessage = NyxHdStatusUploader.lastError
+    val completedId = NyxHdStatusUploader.completedEventId
+    var initialCompletedId by remember { mutableStateOf(NyxHdStatusUploader.completedEventId) }
 
-    LaunchedEffect(isPosting) {
-        if (!isPosting) return@LaunchedEffect
-        while (isPosting) {
-            val prog = client.getPostStatusProgress()
-            if (prog != null) {
-                val (stage, pct) = prog
-                if (stage.isNotBlank()) uploadStage = stage
-                if (pct > uploadPercent) {
-                    uploadPercent = pct
-                } else if (pct in 35..79 && uploadPercent < 78) {
-                    uploadPercent = (uploadPercent + 1).coerceAtMost(78)
-                } else if (pct in 82..97 && uploadPercent < 96) {
-                    uploadPercent = (uploadPercent + 1).coerceAtMost(96)
-                }
-            }
-            delay(350L)
+    LaunchedEffect(completedId) {
+        if (completedId > initialCompletedId) {
+            initialCompletedId = completedId
+            Toast.makeText(context, "Status HD berhasil diposting!", Toast.LENGTH_SHORT).show()
+            onPosted()
+        }
+    }
+
+    LaunchedEffect(errorMessage) {
+        if (!errorMessage.isNullOrBlank()) {
+            Toast.makeText(context, errorMessage, Toast.LENGTH_LONG).show()
         }
     }
 
     fun cancelUploadOrClear() {
         if (isPosting) {
-            uploadJob?.cancel()
-            uploadJob = null
-            isPosting = false
-            uploadPercent = 0
-            uploadStage = "Mengirim media ke engine..."
-            cleanupHdStatusTmp(context)
+            NyxHdStatusUploader.cancelUpload(context)
             Toast.makeText(context, "Unggahan dibatalkan", Toast.LENGTH_SHORT).show()
         } else {
             selection = null
             caption = ""
-            errorMessage = null
-            cleanupHdStatusTmp(context)
-        }
-    }
-
-    // Guarantee any active upload is cancelled and temporary files are wiped on exit
-    DisposableEffect(Unit) {
-        onDispose {
-            uploadJob?.cancel()
+            NyxHdStatusUploader.clearError()
             cleanupHdStatusTmp(context)
         }
     }
@@ -164,7 +144,7 @@ fun HdStatusScreen(
                 Toast.makeText(context, "Gagal membaca file media", Toast.LENGTH_SHORT).show()
             } else {
                 selection = info
-                errorMessage = null
+                NyxHdStatusUploader.clearError()
             }
         }
     }
@@ -204,7 +184,7 @@ fun HdStatusScreen(
                         .clip(RoundedCornerShape(10.dp))
                         .background(c.surface)
                         .border(1.dp, c.divider, RoundedCornerShape(10.dp))
-                        .bouncyClickable { if (isPosting) cancelUploadOrClear(); onBack() },
+                        .bouncyClickable { onBack() },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -740,47 +720,18 @@ fun HdStatusScreen(
                                 return@bouncyClickable
                             }
                             val sel = selection ?: return@bouncyClickable
-                            errorMessage = null
-                            uploadJob = scope.launch {
-                                uploadPercent = 1
-                                uploadStage = "Mengirim media ke engine..."
-                                isPosting = true
-                                val result = try {
-                                    client.postHdStatus(
-                                        context = context,
-                                        uri = sel.uri,
-                                        mediaType = sel.mediaType,
-                                        caption = caption.trim(),
-                                        width = sel.width,
-                                        height = sel.height,
-                                        seconds = sel.durationSeconds,
-                                        thumbBytes = sel.thumbJpegBytes,
-                                        onLocalProgress = { pct ->
-                                            if (pct > uploadPercent) {
-                                                uploadPercent = pct
-                                                uploadStage = "Mengirim media ke engine..."
-                                            }
-                                        }
-                                    )
-                                } catch (ce: CancellationException) {
-                                    throw ce
-                                } finally {
-                                    cleanupHdStatusTmp(context)
-                                    isPosting = false
-                                    uploadPercent = 0
-                                    uploadStage = "Mengirim media ke engine..."
-                                    uploadJob = null
-                                }
-                                result.onSuccess {
-                                    errorMessage = null
-                                    Toast.makeText(context, "Status HD berhasil diposting!", Toast.LENGTH_SHORT).show()
-                                    onPosted()
-                                }.onFailure { err ->
-                                    val msg = err.message ?: "Gagal memposting Status HD"
-                                    errorMessage = msg
-                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                }
-                            }
+                            NyxHdStatusUploader.clearError()
+                            NyxHdStatusUploader.startUpload(
+                                context = context,
+                                client = client,
+                                uri = sel.uri,
+                                mediaType = sel.mediaType,
+                                caption = caption.trim(),
+                                width = sel.width,
+                                height = sel.height,
+                                seconds = sel.durationSeconds,
+                                thumbBytes = sel.thumbJpegBytes
+                            )
                         },
                     contentAlignment = Alignment.Center
                 ) {

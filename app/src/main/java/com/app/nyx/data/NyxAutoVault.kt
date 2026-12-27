@@ -29,6 +29,9 @@ object NyxAutoVault {
     private const val VAULT_SUFFIX = ".nyxbin"
     private val syncMutex = Mutex()
 
+    @Volatile
+    var startupRestoreDone: Boolean = false
+
     fun hasStorageAccess(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Environment.isExternalStorageManager()
@@ -91,9 +94,17 @@ object NyxAutoVault {
                 null,
                 SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
             ).use { sql ->
-                sql.rawQuery("SELECT COUNT(*) FROM messages", null).use { c ->
-                    if (c.moveToFirst()) c.getInt(0) else 0
-                }
+                val msgCount = runCatching {
+                    sql.rawQuery("SELECT COUNT(*) FROM messages", null).use { c ->
+                        if (c.moveToFirst()) c.getInt(0) else 0
+                    }
+                }.getOrDefault(0)
+                val statusCount = runCatching {
+                    sql.rawQuery("SELECT COUNT(*) FROM statuses", null).use { c ->
+                        if (c.moveToFirst()) c.getInt(0) else 0
+                    }
+                }.getOrDefault(0)
+                msgCount + statusCount
             }
         }.getOrDefault(0)
     }
@@ -104,6 +115,8 @@ object NyxAutoVault {
      */
     suspend fun autoRestoreIfNeeded(context: Context): Boolean = withContext(Dispatchers.IO) {
         if (!hasStorageAccess(context)) return@withContext false
+        if (startupRestoreDone) return@withContext false
+        startupRestoreDone = true
         syncMutex.withLock {
             runCatching {
                 val extRoot = externalVaultDir()
@@ -156,7 +169,8 @@ object NyxAutoVault {
      */
     suspend fun autoSyncToExternal(
         context: Context,
-        forceAllowEmpty: Boolean = false
+        forceAllowEmpty: Boolean = false,
+        pruneDeletedMedia: Boolean = false
     ): Boolean = withContext(Dispatchers.IO) {
         if (!hasStorageAccess(context)) return@withContext false
         syncMutex.withLock {
@@ -213,13 +227,22 @@ object NyxAutoVault {
                         }
                     }
 
+                    val liveNames = hashSetOf<String>()
                     if (srcDir.exists() && srcDir.isDirectory) {
                         srcDir.listFiles()?.forEach { f ->
                             if (f.isFile && f.name != ".nomedia") {
+                                liveNames.add(f.name + VAULT_SUFFIX)
                                 val target = File(dstDir, f.name + VAULT_SUFFIX)
                                 if (!target.exists() || target.length() != f.length()) {
                                     f.copyTo(target, overwrite = true)
                                 }
+                            }
+                        }
+                    }
+                    if (pruneDeletedMedia) {
+                        dstDir.listFiles()?.forEach { existing ->
+                            if (existing.isFile && existing.name != ".nomedia" && existing.name !in liveNames) {
+                                existing.delete()
                             }
                         }
                     }

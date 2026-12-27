@@ -151,9 +151,8 @@ fun SettingsScreen(
 
     val lockSummary = when (lockMode) {
         NyxLockMode.OFF -> "Nonaktif"
-        NyxLockMode.BIOMETRIC_ONLY -> "Biometrik"
-        NyxLockMode.PIN_ONLY -> "PIN 6 Digit"
-        NyxLockMode.BOTH -> "PIN + Biometrik"
+        NyxLockMode.BIOMETRIC_ONLY -> "Kunci Layar HP"
+        NyxLockMode.PIN_ONLY, NyxLockMode.BOTH -> "PIN 6 Digit"
     }
 
 
@@ -649,11 +648,11 @@ fun SettingsScreen(
                     fontWeight = FontWeight.Medium
                 )
                 Spacer(Modifier.height(12.dp))
+                val effectiveLockMode = if (lockMode == NyxLockMode.BOTH) NyxLockMode.PIN_ONLY else lockMode
                 val options = listOf(
                     NyxLockMode.OFF to "Nonaktif",
-                    NyxLockMode.BIOMETRIC_ONLY to "Biometrik / Kunci Layar",
-                    NyxLockMode.PIN_ONLY to "PIN 6 Digit",
-                    NyxLockMode.BOTH to "PIN 6 Digit + Biometrik"
+                    NyxLockMode.BIOMETRIC_ONLY to "Kunci Layar HP",
+                    NyxLockMode.PIN_ONLY to "PIN 6 Digit"
                 )
                 options.forEachIndexed { idx, (mode, label) ->
                     Row(
@@ -663,7 +662,7 @@ fun SettingsScreen(
                             .clip(RoundedCornerShape(10.dp))
                             .clickable {
                                 showLockPicker = false
-                                if ((mode == NyxLockMode.PIN_ONLY || mode == NyxLockMode.BOTH) && !hasPin) {
+                                if (mode == NyxLockMode.PIN_ONLY && !hasPin) {
                                     pendingPinMode = mode
                                 } else {
                                     onChangeLockMode(mode, null)
@@ -674,7 +673,7 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(label, color = c.textPrimary, fontSize = 14.5.sp)
-                        if (mode == lockMode) {
+                        if (mode == effectiveLockMode) {
                             Icon(
                                 imageVector = NyxIcons.Check,
                                 contentDescription = null,
@@ -687,12 +686,36 @@ fun SettingsScreen(
                         HorizontalDivider(color = c.divider, thickness = 0.8.dp)
                     }
                 }
+                if (hasPin) {
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(c.accentSoft)
+                            .border(1.dp, c.accentBorder, RoundedCornerShape(11.dp))
+                            .bouncyClickable {
+                                showLockPicker = false
+                                pendingPinMode = NyxLockMode.PIN_ONLY
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Ubah PIN 6 Digit",
+                            color = c.accent,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
         }
     }
 
     pendingPinMode?.let { targetMode ->
         PinSetupModalDialog(
+            isChanging = hasPin,
             onDismiss = { pendingPinMode = null },
             onPinSaved = { pin ->
                 pendingPinMode = null
@@ -783,6 +806,7 @@ private fun BeeperRowDivider() {
 
 @Composable
 private fun PinSetupModalDialog(
+    isChanging: Boolean = false,
     onDismiss: () -> Unit,
     onPinSaved: (String) -> Unit
 ) {
@@ -808,7 +832,7 @@ private fun PinSetupModalDialog(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "Buat PIN 6 Digit",
+                text = if (isChanging) "Ubah PIN 6 Digit" else "Buat PIN 6 Digit",
                 color = c.textPrimary,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Medium

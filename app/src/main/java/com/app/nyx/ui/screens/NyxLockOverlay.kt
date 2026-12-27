@@ -105,7 +105,7 @@ fun NyxLockOverlay(
 
             if (lockMode == NyxLockMode.BIOMETRIC_ONLY) {
                 Text(
-                    text = "Gunakan biometrik atau kunci layar HP",
+                    text = "Gunakan kunci layar HP untuk membuka Nyx",
                     fontSize = 13.5.sp,
                     color = c.textSecondary
                 )
@@ -177,7 +177,7 @@ fun NyxLockOverlay(
 
             Spacer(Modifier.height(30.dp))
 
-            val showBioKey = lockMode == NyxLockMode.BOTH
+            val showBioKey = false
             val rows = listOf(
                 listOf("1", "2", "3"),
                 listOf("4", "5", "6"),

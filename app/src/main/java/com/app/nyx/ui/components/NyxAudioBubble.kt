@@ -1,5 +1,9 @@
 package com.app.nyx.ui.components
 
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
@@ -48,9 +52,190 @@ import com.app.nyx.data.WaMessage
 import com.app.nyx.ui.screens.formatAudioDuration
 import com.app.nyx.ui.theme.LocalNyxPalette
 import com.app.nyx.ui.theme.NyxMonoFontFamily
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.ByteOrder
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+private data class AudioAnalysisCacheEntry(
+    val durationMs: Int,
+    val bars: List<Float>
+)
+
+private val audioAnalysisCache = ConcurrentHashMap<String, AudioAnalysisCacheEntry>()
+
+/**
+ * Decodes real audio duration (via MediaMetadataRetriever) and true 28-bar RMS amplitude waveform
+ * directly from the actual audio file (OGG/Opus/M4A/MP3) on Dispatchers.IO, cached by path.
+ */
+private suspend fun analyzeAudioFile(
+    filePath: String,
+    waWaveformRaw: String,
+    fallbackSec: Int,
+    barCount: Int = 28
+): AudioAnalysisCacheEntry = withContext(Dispatchers.IO) {
+    audioAnalysisCache[filePath]?.let { return@withContext it }
+
+    // 1. Exact real duration in milliseconds from file metadata
+    var exactDurationMs = fallbackSec.coerceAtLeast(0) * 1000
+    runCatching {
+        val mmr = MediaMetadataRetriever()
+        try {
+            mmr.setDataSource(filePath)
+            val durStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+            val parsedDur = durStr?.toIntOrNull() ?: 0
+            if (parsedDur > 0) exactDurationMs = parsedDur
+        } finally {
+            runCatching { mmr.release() }
+        }
+    }
+
+    // 2. Decode real PCM amplitude envelope into 28 buckets via MediaExtractor + MediaCodec
+    val decodedBars = decodeRealPcmWaveform(filePath, barCount)
+    val finalBars = when {
+        decodedBars != null -> decodedBars
+        else -> parseWaWaveformOrFallback(waWaveformRaw, filePath, barCount)
+    }
+
+    val entry = AudioAnalysisCacheEntry(durationMs = exactDurationMs, bars = finalBars)
+    audioAnalysisCache[filePath] = entry
+    entry
+}
+
+private fun decodeRealPcmWaveform(filePath: String, barCount: Int): List<Float>? {
+    val file = File(filePath)
+    if (!file.exists() || file.length() <= 0L) return null
+    val extractor = MediaExtractor()
+    var codec: MediaCodec? = null
+    return try {
+        extractor.setDataSource(file.absolutePath)
+        var audioTrack = -1
+        var format: MediaFormat? = null
+        for (i in 0 until extractor.trackCount) {
+            val fmt = extractor.getTrackFormat(i)
+            val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
+            if (mime.startsWith("audio/")) {
+                audioTrack = i
+                format = fmt
+                break
+            }
+        }
+        if (audioTrack < 0 || format == null) return null
+        val mime = format.getString(MediaFormat.KEY_MIME) ?: return null
+        extractor.selectTrack(audioTrack)
+
+        val amplitudes = ArrayList<Float>(256)
+        codec = MediaCodec.createDecoderByType(mime)
+        codec.configure(format, null, null, 0)
+        codec.start()
+
+        val info = MediaCodec.BufferInfo()
+        var sawInputEOS = false
+        var sawOutputEOS = false
+        var chunksDecoded = 0
+        val maxChunks = 600 // Cap work for very long audio files
+
+        while (!sawOutputEOS && chunksDecoded < maxChunks) {
+            if (!sawInputEOS) {
+                val inIdx = codec.dequeueInputBuffer(8_000L)
+                if (inIdx >= 0) {
+                    val inBuf = codec.getInputBuffer(inIdx)
+                    val sampleSize = if (inBuf != null) extractor.readSampleData(inBuf, 0) else -1
+                    if (sampleSize < 0) {
+                        codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        sawInputEOS = true
+                    } else {
+                        val pts = extractor.sampleTime
+                        codec.queueInputBuffer(inIdx, 0, sampleSize, pts, 0)
+                        extractor.advance()
+                    }
+                }
+            }
+
+            val outIdx = codec.dequeueOutputBuffer(info, 8_000L)
+            if (outIdx >= 0) {
+                val outBuf = codec.getOutputBuffer(outIdx)
+                if (outBuf != null && info.size > 1) {
+                    outBuf.position(info.offset)
+                    outBuf.limit(info.offset + info.size)
+                    val shortBuf = outBuf.slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                    val count = shortBuf.remaining()
+                    if (count > 0) {
+                        var sumSq = 0.0
+                        val step = (count / 64).coerceAtLeast(1)
+                        var sampled = 0
+                        var j = 0
+                        while (j < count) {
+                            val s = shortBuf.get(j).toDouble() / 32768.0
+                            sumSq += s * s
+                            sampled++
+                            j += step
+                        }
+                        val rms = if (sampled > 0) sqrt(sumSq / sampled).toFloat() else 0f
+                        amplitudes.add(rms)
+                    }
+                }
+                codec.releaseOutputBuffer(outIdx, false)
+                chunksDecoded++
+                if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                    sawOutputEOS = true
+                }
+            } else if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER && sawInputEOS) {
+                break
+            }
+        }
+
+        if (amplitudes.size < 4) return null
+        val peak = amplitudes.maxOrNull()?.coerceAtLeast(0.02f) ?: 0.02f
+        val bars = ArrayList<Float>(barCount)
+        for (b in 0 until barCount) {
+            val start = (b * amplitudes.size) / barCount
+            val end = (((b + 1) * amplitudes.size) / barCount).coerceAtLeast(start + 1).coerceAtMost(amplitudes.size)
+            var bucketMax = 0f
+            for (k in start until end) {
+                if (amplitudes[k] > bucketMax) bucketMax = amplitudes[k]
+            }
+            // Apply mild sqrt curve so quiet speech is still legible while loud peaks clearly stand out
+            val norm = sqrt((bucketMax / peak).coerceIn(0f, 1f).toDouble()).toFloat()
+            bars.add((0.14f + norm * 0.86f).coerceIn(0.14f, 1f))
+        }
+        bars
+    } catch (_: Exception) {
+        null
+    } finally {
+        runCatching { codec?.stop() }
+        runCatching { codec?.release() }
+        runCatching { extractor.release() }
+    }
+}
+
+private fun parseWaWaveformOrFallback(raw: String, seedKey: String, barCount: Int = 28): List<Float> {
+    val parsed = raw.split(",")
+        .mapNotNull { it.trim().toIntOrNull() }
+        .filter { it >= 0 }
+    if (parsed.size >= 8) {
+        val maxVal = parsed.maxOrNull()?.coerceAtLeast(10) ?: 100
+        val out = ArrayList<Float>(barCount)
+        for (i in 0 until barCount) {
+            val idx = ((i.toFloat() / barCount.toFloat()) * parsed.size).toInt().coerceIn(0, parsed.lastIndex)
+            val norm = (parsed[idx].toFloat() / maxVal.toFloat()).coerceIn(0f, 1f)
+            out.add((0.14f + norm * 0.86f).coerceIn(0.14f, 1f))
+        }
+        return out
+    }
+    var h = seedKey.hashCode()
+    return List(barCount) { idx ->
+        h = (h * 1103515245 + 12345)
+        val rnd = (abs(h) % 60) / 100f
+        val envelope = 0.25f + 0.75f * kotlin.math.sin((idx + 1).toFloat() / (barCount + 1).toFloat() * Math.PI).toFloat()
+        (0.16f + rnd * envelope).coerceIn(0.16f, 0.92f)
+    }
+}
 
 @Stable
 class NyxAudioPlayerState {
@@ -71,10 +256,10 @@ class NyxAudioPlayerState {
             runCatching {
                 if (mp.isPlaying) {
                     mp.pause()
-                    isPlaying = false
+                    this@NyxAudioPlayerState.isPlaying = false
                 } else {
                     mp.start()
-                    isPlaying = true
+                    this@NyxAudioPlayerState.isPlaying = true
                 }
             }.onFailure {
                 stop()
@@ -143,12 +328,8 @@ class NyxAudioPlayerState {
     }
 
     fun stop() {
-        runCatching {
-            mediaPlayer?.stop()
-        }
-        runCatching {
-            mediaPlayer?.release()
-        }
+        runCatching { mediaPlayer?.stop() }
+        runCatching { mediaPlayer?.release() }
         mediaPlayer = null
         activeMessageId = null
         isPlaying = false
@@ -163,7 +344,7 @@ fun rememberNyxAudioPlayerState(): NyxAudioPlayerState {
     LaunchedEffect(state.activeMessageId, state.isPlaying) {
         while (state.isPlaying) {
             state.pollProgress()
-            delay(65L)
+            delay(25L) // 40fps smooth lockstep waveform sweep
         }
     }
     DisposableEffect(state) {
@@ -172,31 +353,11 @@ fun rememberNyxAudioPlayerState(): NyxAudioPlayerState {
     return state
 }
 
-private fun parseOrSynthesizeWaveform(raw: String, seedKey: String, barCount: Int = 28): List<Float> {
-    val parsed = raw.split(",")
-        .mapNotNull { it.trim().toIntOrNull() }
-        .filter { it >= 0 }
-    if (parsed.size >= 8) {
-        val out = ArrayList<Float>(barCount)
-        for (i in 0 until barCount) {
-            val idx = ((i.toFloat() / barCount.toFloat()) * parsed.size).toInt().coerceIn(0, parsed.lastIndex)
-            out.add((parsed[idx].coerceIn(8, 100) / 100f))
-        }
-        return out
-    }
-    // Deterministic natural voice-note waveform envelope when WhatsApp didn't attach raw waveform bytes
-    var h = seedKey.hashCode()
-    return List(barCount) { idx ->
-        h = (h * 1103515245 + 12345)
-        val rnd = (abs(h) % 68) / 100f
-        val envelope = 0.25f + 0.75f * kotlin.math.sin((idx + 1).toFloat() / (barCount + 1).toFloat() * Math.PI).toFloat()
-        (0.18f + rnd * envelope).coerceIn(0.18f, 0.96f)
-    }
-}
-
 /**
- * WhatsApp-style Audio / Voice Note (VN) message bubble with Play/Pause, seekable waveform bars,
- * live duration counter, and clean single-active-player control.
+ * WhatsApp-style Audio / Voice Note (VN) message bubble with:
+ * - Real decoded PCM amplitude waveform matching actual voice loudness
+ * - Exact file duration synced between idle display and active playback
+ * - Smooth 40fps lockstep progress sweep + tap-to-seek
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -214,26 +375,52 @@ fun AudioMessageBubble(
     val context = LocalContext.current
     val isActive = audioState.activeMessageId == msg.id
     val isPlayingThis = isActive && audioState.isPlaying
+    val hasFile = msg.mediaPath.isNotBlank() && File(msg.mediaPath).exists()
 
-    val totalSec = remember(msg.audioDuration, isActive, audioState.durationMs) {
-        when {
-            isActive && audioState.durationMs > 0 -> (audioState.durationMs / 1000).coerceAtLeast(1)
-            msg.audioDuration > 0 -> msg.audioDuration
-            else -> 0
+    var analyzed by remember(msg.mediaPath) {
+        mutableStateOf(
+            if (hasFile) audioAnalysisCache[msg.mediaPath] else null
+        )
+    }
+
+    LaunchedEffect(msg.mediaPath, hasFile) {
+        if (hasFile && analyzed == null) {
+            analyzed = analyzeAudioFile(
+                filePath = msg.mediaPath,
+                waWaveformRaw = msg.audioWaveform,
+                fallbackSec = msg.audioDuration,
+                barCount = 28
+            )
         }
     }
-    val progressFraction = if (isActive && audioState.durationMs > 0) {
-        (audioState.currentPosMs.toFloat() / audioState.durationMs.toFloat()).coerceIn(0f, 1f)
+
+    val bars = remember(analyzed, msg.id, msg.audioWaveform) {
+        analyzed?.bars ?: parseWaWaveformOrFallback(msg.audioWaveform, msg.id, 28)
+    }
+
+    val effectiveDurationMs = when {
+        isActive && audioState.durationMs > 0 -> audioState.durationMs
+        analyzed != null && analyzed!!.durationMs > 0 -> analyzed!!.durationMs
+        msg.audioDuration > 0 -> msg.audioDuration * 1000
+        else -> 0
+    }
+
+    val progressFraction = if (isActive && effectiveDurationMs > 0) {
+        (audioState.currentPosMs.toFloat() / effectiveDurationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
     val timeLabel = when {
-        isActive && audioState.currentPosMs > 0 -> formatAudioDuration(audioState.currentPosMs / 1000)
-        totalSec > 0 -> formatAudioDuration(totalSec)
+        isActive && (isPlayingThis || audioState.currentPosMs > 0) -> {
+            val curSec = (audioState.currentPosMs / 1000.0).roundToInt().coerceAtMost(
+                (effectiveDurationMs / 1000.0).roundToInt().coerceAtLeast(1)
+            )
+            formatAudioDuration(curSec)
+        }
+        effectiveDurationMs > 0 -> {
+            val totalSec = (effectiveDurationMs / 1000.0).roundToInt().coerceAtLeast(1)
+            formatAudioDuration(totalSec)
+        }
         else -> if (msg.isPtt) "VN" else "Audio"
-    }
-
-    val bars = remember(msg.id, msg.audioWaveform) {
-        parseOrSynthesizeWaveform(msg.audioWaveform, msg.id, 28)
     }
 
     val shape = if (msg.isFromMe) {
@@ -245,7 +432,6 @@ fun AudioMessageBubble(
     val stroke = if (msg.isFromMe || msg.isViewOnce) c.accentBorder else c.divider
     val activeBarColor = c.accent
     val inactiveBarColor = c.textMuted.copy(alpha = 0.34f)
-    val hasFile = msg.mediaPath.isNotBlank() && File(msg.mediaPath).exists()
 
     Column(
         modifier = Modifier
@@ -289,7 +475,6 @@ fun AudioMessageBubble(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Circular Play / Pause CTA
             Box(
                 modifier = Modifier
                     .size(40.dp)
@@ -314,7 +499,6 @@ fun AudioMessageBubble(
                 )
             }
 
-            // Interactive Seekable Waveform + Duration Row
             Column(modifier = Modifier.weight(1f)) {
                 Canvas(
                     modifier = Modifier
@@ -339,13 +523,13 @@ fun AudioMessageBubble(
                     val gap = 2.6.dp.toPx()
                     val barW = ((size.width - gap * (count - 1)) / count).coerceAtLeast(2.dp.toPx())
                     val maxH = size.height
-                    val playedCount = (progressFraction * count).toInt()
+                    val exactPos = progressFraction * count
                     for (i in 0 until count) {
                         val amp = bars[i]
                         val bh = (maxH * amp).coerceAtLeast(4.dp.toPx())
                         val x = i * (barW + gap)
                         val y = (maxH - bh) / 2f
-                        val col = if (i < playedCount || (isActive && i == playedCount && progressFraction > 0f)) {
+                        val col = if (isActive && i.toFloat() < exactPos) {
                             activeBarColor
                         } else {
                             inactiveBarColor

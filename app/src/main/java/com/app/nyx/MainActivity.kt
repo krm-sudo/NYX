@@ -7,6 +7,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import com.app.nyx.ui.theme.LocalNyxPalette
 import androidx.compose.foundation.background
 import android.Manifest
+import android.app.KeyguardManager
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.os.Build
@@ -16,6 +17,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.AnimatedVisibility
@@ -71,6 +73,7 @@ import com.app.nyx.data.WaMessage
 import com.app.nyx.data.WaStatusGroup
 import com.app.nyx.data.WaStatusItem
 import com.app.nyx.service.NyxEngineService
+import com.app.nyx.service.NyxHdStatusUploader
 import com.app.nyx.service.NyxNotificationListener
 import com.app.nyx.ui.components.NyxLiquidDock
 import com.app.nyx.ui.components.NyxSplashOverlay
@@ -97,6 +100,27 @@ class MainActivity : FragmentActivity() {
     private lateinit var prefs: NyxPreferences
     private lateinit var engineClient: NyxEngineClient
     private lateinit var localStore: NyxLocalStore
+    private var pendingDeviceLockSuccess: (() -> Unit)? = null
+
+    private val deviceLockLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val cb = pendingDeviceLockSuccess
+        pendingDeviceLockSuccess = null
+        if (result.resultCode == RESULT_OK) {
+            cb?.invoke()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        NyxHdStatusUploader.setAppForeground(this, true)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        NyxHdStatusUploader.setAppForeground(this, false)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -150,32 +174,54 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun launchBiometricPrompt(onSuccess: () -> Unit) {
-        val manager = BiometricManager.from(this)
-        val canAuth = manager.canAuthenticate(
-            BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                BiometricManager.Authenticators.DEVICE_CREDENTIAL
-        )
-        if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) return
+        val keyguard = getSystemService(KEYGUARD_SERVICE) as? KeyguardManager
+        if (keyguard == null || !keyguard.isDeviceSecure) {
+            Toast.makeText(
+                this,
+                "Kunci layar HP belum diaktifkan di pengaturan perangkat",
+                Toast.LENGTH_SHORT
+            ).show()
+            onSuccess()
+            return
+        }
 
-        val executor = ContextCompat.getMainExecutor(this)
-        val prompt = BiometricPrompt(
-            this,
-            executor,
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    onSuccess()
-                }
+        // Device Screen Lock ONLY (PIN/Pola/Sandi HP — tanpa biometrik)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val manager = BiometricManager.from(this)
+            val canAuth = manager.canAuthenticate(BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+            if (canAuth == BiometricManager.BIOMETRIC_SUCCESS) {
+                val executor = ContextCompat.getMainExecutor(this)
+                val prompt = BiometricPrompt(
+                    this,
+                    executor,
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                            onSuccess()
+                        }
+                    }
+                )
+                val info = BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("Buka Kunci Nyx")
+                    .setSubtitle("Masukkan kunci layar HP untuk membuka Nyx")
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                    .build()
+                prompt.authenticate(info)
+                return
             }
+        }
+
+        // Fallback for Android 8-10 (API 26-29): native Keyguard screen-lock prompt
+        @Suppress("DEPRECATION")
+        val confirmIntent = keyguard.createConfirmDeviceCredentialIntent(
+            "Buka Kunci Nyx",
+            "Masukkan kunci layar HP untuk membuka Nyx"
         )
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Buka Kunci Nyx")
-            .setSubtitle("Verifikasi untuk mengakses arsip pesan & Media")
-            .setAllowedAuthenticators(
-                BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
-            )
-            .build()
-        prompt.authenticate(info)
+        if (confirmIntent != null) {
+            pendingDeviceLockSuccess = onSuccess
+            deviceLockLauncher.launch(confirmIntent)
+        } else {
+            onSuccess()
+        }
     }
 }
 
@@ -418,9 +464,9 @@ private fun NyxRoot(
         }
     }
 
-    // Trigger biometric automatically ONLY when user selected BIOMETRIC_ONLY or BOTH
+    // Trigger device screen lock automatically ONLY when user selected BIOMETRIC_ONLY
     LaunchedEffect(isLocked, lockMode) {
-        if (isLocked && (lockMode == NyxLockMode.BIOMETRIC_ONLY || lockMode == NyxLockMode.BOTH)) {
+        if (isLocked && lockMode == NyxLockMode.BIOMETRIC_ONLY) {
             onPromptBiometric { isLocked = false }
         }
     }
@@ -556,6 +602,7 @@ private fun NyxRoot(
                             archivedJids = prefs.getArchivedChats()
                             scope.launch {
                                 NyxVaultFallback.deleteChat(context, chat.chatJid)
+                                NyxAutoVault.autoSyncToExternal(context, forceAllowEmpty = true, pruneDeletedMedia = true)
                                 refreshAll()
                             }
                         },
@@ -575,6 +622,7 @@ private fun NyxRoot(
                                 dropJids.forEach { jid ->
                                     NyxVaultFallback.deleteChat(context, jid)
                                 }
+                                NyxAutoVault.autoSyncToExternal(context, forceAllowEmpty = true, pruneDeletedMedia = true)
                                 refreshAll()
                             }
                         }
@@ -588,6 +636,7 @@ private fun NyxRoot(
                             deletedMessages = deletedMessages.filterNot { it.id == msg.id }
                             scope.launch {
                                 NyxVaultFallback.deleteMessage(context, msg.id, msg.mediaPath)
+                                NyxAutoVault.autoSyncToExternal(context, forceAllowEmpty = true, pruneDeletedMedia = true)
                                 refreshAll()
                             }
                         },
@@ -596,6 +645,7 @@ private fun NyxRoot(
                             deletedMessages = deletedMessages.filterNot { it.id in dropIds }
                             scope.launch {
                                 NyxVaultFallback.deleteMessagesByIds(context, items.map { it.id to it.mediaPath })
+                                NyxAutoVault.autoSyncToExternal(context, forceAllowEmpty = true, pruneDeletedMedia = true)
                                 refreshAll()
                             }
                         },
@@ -603,6 +653,7 @@ private fun NyxRoot(
                             deletedMessages = emptyList()
                             scope.launch {
                                 NyxVaultFallback.clearDeletedHistory(context)
+                                NyxAutoVault.autoSyncToExternal(context, forceAllowEmpty = true, pruneDeletedMedia = true)
                                 refreshAll()
                             }
                         }
@@ -617,6 +668,7 @@ private fun NyxRoot(
                             mediaMessages = mediaMessages.filterNot { it.id in dropIds }
                             scope.launch {
                                 NyxVaultFallback.deleteMessagesByIds(context, items.map { it.id to it.mediaPath })
+                                NyxAutoVault.autoSyncToExternal(context, forceAllowEmpty = true, pruneDeletedMedia = true)
                                 refreshAll()
                             }
                         },
@@ -624,6 +676,7 @@ private fun NyxRoot(
                             mediaMessages = if (viewOnceOnly) mediaMessages.filterNot { it.isViewOnce } else emptyList()
                             scope.launch {
                                 NyxVaultFallback.clearMediaHistory(context, viewOnceOnly)
+                                NyxAutoVault.autoSyncToExternal(context, forceAllowEmpty = true, pruneDeletedMedia = true)
                                 refreshAll()
                             }
                         }
@@ -793,6 +846,7 @@ private fun NyxRoot(
                             mediaMessages = mediaMessages.filterNot { it.id in dropIds }
                             scope.launch {
                                 NyxVaultFallback.deleteMessagesByIds(context, items.map { it.id to it.mediaPath })
+                                NyxAutoVault.autoSyncToExternal(context, forceAllowEmpty = true, pruneDeletedMedia = true)
                                 refreshAll()
                             }
                         },
@@ -802,6 +856,7 @@ private fun NyxRoot(
                             mediaMessages = mediaMessages.filterNot { it.id == msg.id }
                             scope.launch {
                                 NyxVaultFallback.deleteMessage(context, msg.id, msg.mediaPath)
+                                NyxAutoVault.autoSyncToExternal(context, forceAllowEmpty = true, pruneDeletedMedia = true)
                                 refreshAll()
                             }
                         },
@@ -820,6 +875,7 @@ private fun NyxRoot(
                             archivedJids = prefs.getArchivedChats()
                             scope.launch {
                                 NyxVaultFallback.deleteChat(context, chat.chatJid)
+                                NyxAutoVault.autoSyncToExternal(context, forceAllowEmpty = true, pruneDeletedMedia = true)
                                 refreshAll()
                             }
                         },
@@ -832,6 +888,7 @@ private fun NyxRoot(
                                 if (!clearedEngine) {
                                     NyxVaultFallback.clearChatMessages(context, chat.chatJid)
                                 }
+                                NyxAutoVault.autoSyncToExternal(context, forceAllowEmpty = true, pruneDeletedMedia = true)
                                 Toast.makeText(context, "Isi chat berhasil dibersihkan", Toast.LENGTH_SHORT).show()
                                 refreshAll(forceFull = true)
                             }
@@ -933,6 +990,7 @@ private fun NyxRoot(
                             activeChatMessages = activeChatMessages.filterNot { it.id == msg.id }
                             scope.launch {
                                 NyxVaultFallback.deleteMessage(context, msg.id, msg.mediaPath)
+                                NyxAutoVault.autoSyncToExternal(context, forceAllowEmpty = true, pruneDeletedMedia = true)
                                 refreshAll()
                             }
                         }

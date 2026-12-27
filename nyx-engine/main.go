@@ -1713,6 +1713,7 @@ func (e *Engine) handleClearChat(w http.ResponseWriter, r *http.Request) {
 	}
 	_, _ = e.db.Exec(`DELETE FROM message_reactions WHERE message_id IN (SELECT id FROM messages WHERE chat_jid = ?)`, chatJID)
 	_, _ = e.db.Exec(`DELETE FROM messages WHERE chat_jid = ?`, chatJID)
+	_, _ = e.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
 	e.notifyUpdate()
 	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 }

@@ -62,6 +62,10 @@ class NyxEngineService : Service() {
                 }
                 return START_NOT_STICKY
             }
+            ACTION_CANCEL_HD_STATUS -> {
+                NyxHdStatusUploader.cancelUpload(applicationContext)
+                return START_STICKY
+            }
             ACTION_STOP -> {
                 stopEngineProcess()
                 stopSelf()
@@ -220,6 +224,7 @@ class NyxEngineService : Service() {
         private const val CHANNEL_ID = "nyx_engine_channel"
         private const val NOTIF_ID = 7071
         const val ACTION_STOP = "com.app.nyx.ACTION_STOP_ENGINE"
+        const val ACTION_CANCEL_HD_STATUS = "com.app.nyx.ACTION_CANCEL_HD_STATUS"
         const val ACTION_DISABLE_SHIELD = "com.app.nyx.ACTION_DISABLE_SHIELD"
 
         fun start(context: Context) {
