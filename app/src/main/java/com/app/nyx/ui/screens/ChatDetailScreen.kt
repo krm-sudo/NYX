@@ -1,5 +1,19 @@
 package com.app.nyx.ui.screens
 
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import com.app.nyx.ui.components.AudioMessageBubble
+import com.app.nyx.ui.components.ChatWallpaperLayer
+import com.app.nyx.ui.components.NyxAudioPlayerState
+import com.app.nyx.ui.components.WallpaperPickerDialog
+import com.app.nyx.ui.components.rememberNyxAudioPlayerState
+
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.expandVertically
@@ -123,59 +137,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private data class WallpaperPreset(
-    val id: String,
-    val label: String,
-    val darkColors: List<Color>,
-    val lightColors: List<Color>,
-    val hasPattern: Boolean = false
-)
-
-private val WALLPAPER_PRESETS = listOf(
-    WallpaperPreset(
-        id = "nyx",
-        label = "Nyx",
-        darkColors = listOf(Color(0xFF15141A), Color(0xFF111114), Color(0xFF16131D)),
-        lightColors = listOf(Color(0xFFF3F1F8), Color(0xFFF7F7FA), Color(0xFFEEEBF6)),
-        hasPattern = true
-    ),
-    WallpaperPreset(
-        id = "solid",
-        label = "Polos",
-        darkColors = listOf(Color(0xFF141415), Color(0xFF141415)),
-        lightColors = listOf(Color(0xFFFAFAFA), Color(0xFFFAFAFA)),
-        hasPattern = false
-    ),
-    WallpaperPreset(
-        id = "midnight",
-        label = "Midnight",
-        darkColors = listOf(Color(0xFF111626), Color(0xFF0D101B)),
-        lightColors = listOf(Color(0xFFE8EEF8), Color(0xFFF4F7FC)),
-        hasPattern = true
-    ),
-    WallpaperPreset(
-        id = "aurora",
-        label = "Aurora",
-        darkColors = listOf(Color(0xFF1B162C), Color(0xFF111A22)),
-        lightColors = listOf(Color(0xFFEDE7FA), Color(0xFFE6F4F1)),
-        hasPattern = true
-    ),
-    WallpaperPreset(
-        id = "ocean",
-        label = "Ocean",
-        darkColors = listOf(Color(0xFF0E212D), Color(0xFF0D141B)),
-        lightColors = listOf(Color(0xFFE2F1F8), Color(0xFFF0F7FA)),
-        hasPattern = true
-    ),
-    WallpaperPreset(
-        id = "obsidian",
-        label = "Obsidian",
-        darkColors = listOf(Color(0xFF0B0B0D), Color(0xFF131316)),
-        lightColors = listOf(Color(0xFFECECEF), Color(0xFFF5F5F7)),
-        hasPattern = false
-    )
-)
-
 /**
  * Total Rebuild — Unslopped Beeper Nocturnal Instrument Chat Room:
  * - PART 1: Zero Liquid Glass in chat header/composer/bubbles
@@ -204,8 +165,9 @@ fun ChatDetailScreen(
     onTogglePin: () -> Unit,
     onToggleArchive: () -> Unit,
     onDeleteChat: () -> Unit,
+    onClearChat: () -> Unit = {},
     onSaveWallpaper: (spec: String, dim: Float, applyAll: Boolean) -> Unit,
-    onSendMessage: suspend (String) -> Result<Unit>,
+    onSendMessage: suspend (String, WaMessage?) -> Result<Unit>,
     onSendMedia: suspend (android.net.Uri, String, String) -> Result<Unit>
 ) {
     val c = LocalNyxPalette.current
@@ -216,9 +178,17 @@ fun ChatDetailScreen(
 
     var showFullProfile by remember { mutableStateOf(false) }
     var showAllMedia by remember { mutableStateOf(false) }
+    var showTopMenu by remember { mutableStateOf(false) }
+    var showWallpaperDialog by remember { mutableStateOf(false) }
+    var confirmClearChat by remember { mutableStateOf(false) }
+    var inChatSearchOpen by remember { mutableStateOf(false) }
+    var inChatQuery by remember(chat.chatJid) { mutableStateOf("") }
+    var inChatMatchCursor by remember(chat.chatJid, inChatQuery) { mutableIntStateOf(0) }
+    var replyTarget by remember(chat.chatJid) { mutableStateOf<WaMessage?>(null) }
     var selectedMessage by remember { mutableStateOf<WaMessage?>(null) }
     var infoMessage by remember { mutableStateOf<WaMessage?>(null) }
     var draftText by remember { mutableStateOf("") }
+    val audioState = rememberNyxAudioPlayerState()
     var pendingLocalMessages by remember(chat.chatJid) { mutableStateOf<List<WaMessage>>(emptyList()) }
     var showAttachPicker by remember { mutableStateOf(false) }
     var pendingAttachUri by remember { mutableStateOf<android.net.Uri?>(null) }
@@ -283,6 +253,10 @@ fun ChatDetailScreen(
     BackHandler(enabled = selectedMessage != null && !showFullProfile) {
         selectedMessage = null
     }
+    BackHandler(enabled = inChatSearchOpen && !showFullProfile && selectedMessage == null) {
+        inChatSearchOpen = false
+        inChatQuery = ""
+    }
 
     // Merge real messages with any in-flight optimistic messages not yet echoed by DB
     val combinedMessages = remember(messages, pendingLocalMessages) {
@@ -327,8 +301,29 @@ fun ChatDetailScreen(
         }
     }
     LaunchedEffect(imeBottomPx) {
-        if (imeBottomPx > 0 && totalListItems > 0) {
+        if (imeBottomPx > 0 && !inChatSearchOpen && totalListItems > 0) {
             listState.scrollToItem(totalListItems - 1)
+        }
+    }
+
+    val searchMatchIndices = remember(combinedMessages, inChatQuery) {
+        val q = inChatQuery.trim()
+        if (q.isEmpty()) emptyList()
+        else combinedMessages.mapIndexedNotNull { idx, m ->
+            if (m.text.contains(q, ignoreCase = true) || m.senderName.contains(q, ignoreCase = true)) idx else null
+        }
+    }
+    val activeMatchMessageId = remember(searchMatchIndices, inChatMatchCursor, combinedMessages) {
+        if (searchMatchIndices.isEmpty()) null
+        else {
+            val safePos = inChatMatchCursor.coerceIn(0, searchMatchIndices.lastIndex)
+            combinedMessages.getOrNull(searchMatchIndices[safePos])?.id
+        }
+    }
+    LaunchedEffect(searchMatchIndices, inChatMatchCursor, inChatSearchOpen) {
+        if (inChatSearchOpen && searchMatchIndices.isNotEmpty()) {
+            val safePos = inChatMatchCursor.coerceIn(0, searchMatchIndices.lastIndex)
+            listState.animateScrollToItem(searchMatchIndices[safePos])
         }
     }
 
@@ -425,21 +420,203 @@ fun ChatDetailScreen(
                         }
                     }
 
-                    Box(
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(c.surface)
+                                .border(1.dp, c.divider, RoundedCornerShape(10.dp))
+                                .bouncyClickable { showTopMenu = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = NyxIcons.MoreVert,
+                                contentDescription = "Menu Chat",
+                                tint = c.textSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showTopMenu,
+                            onDismissRequest = { showTopMenu = false },
+                            modifier = Modifier
+                                .background(c.surface)
+                                .border(1.dp, c.hairlineStrong, RoundedCornerShape(12.dp))
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Cari",
+                                        color = c.textPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = NyxIcons.Search,
+                                        contentDescription = null,
+                                        tint = c.textSecondary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showTopMenu = false
+                                    inChatSearchOpen = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Wallpaper",
+                                        color = c.textPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = NyxIcons.Wallpaper,
+                                        contentDescription = null,
+                                        tint = c.textSecondary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showTopMenu = false
+                                    showWallpaperDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Bersihkan chat",
+                                        color = c.danger,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = NyxIcons.DeletedRadar,
+                                        contentDescription = null,
+                                        tint = c.danger,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showTopMenu = false
+                                    confirmClearChat = true
+                                }
+                            )
+                        }
+                    }
+                }
+                AnimatedVisibility(visible = inChatSearchOpen) {
+                    Row(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(11.dp))
                             .background(c.surface)
-                            .border(1.dp, c.divider, RoundedCornerShape(10.dp))
-                            .bouncyClickable { showFullProfile = true },
-                        contentAlignment = Alignment.Center
+                            .border(1.dp, c.hairlineStrong, RoundedCornerShape(11.dp))
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = NyxIcons.Info,
-                            contentDescription = "Info Kontak",
-                            tint = c.textSecondary,
-                            modifier = Modifier.size(18.dp)
+                            imageVector = NyxIcons.Search,
+                            contentDescription = null,
+                            tint = c.textMuted,
+                            modifier = Modifier.size(16.dp)
                         )
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (inChatQuery.isEmpty()) {
+                                Text(
+                                    text = "Cari kata di chat ini...",
+                                    color = c.textMuted,
+                                    fontSize = 13.5.sp
+                                )
+                            }
+                            BasicTextField(
+                                value = inChatQuery,
+                                onValueChange = {
+                                    inChatQuery = it
+                                    inChatMatchCursor = 0
+                                },
+                                singleLine = true,
+                                textStyle = TextStyle(color = c.textPrimary, fontSize = 13.5.sp),
+                                cursorBrush = SolidColor(c.accent),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        if (inChatQuery.isNotBlank()) {
+                            val totalMatches = searchMatchIndices.size
+                            val currentDisp = if (totalMatches == 0) 0 else (inChatMatchCursor.coerceIn(0, totalMatches - 1) + 1)
+                            Text(
+                                text = "$currentDisp/$totalMatches",
+                                color = if (totalMatches > 0) c.accent else c.textMuted,
+                                fontFamily = NyxMonoFontFamily,
+                                fontSize = 11.5.sp
+                            )
+                            if (totalMatches > 1) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(c.surfaceElevated)
+                                        .bouncyClickable {
+                                            inChatMatchCursor = if (inChatMatchCursor <= 0) totalMatches - 1 else inChatMatchCursor - 1
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = NyxIcons.ArrowUp,
+                                        contentDescription = "Sebelumnya",
+                                        tint = c.textPrimary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(c.surfaceElevated)
+                                        .bouncyClickable {
+                                            inChatMatchCursor = (inChatMatchCursor + 1) % totalMatches
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = NyxIcons.ArrowUp,
+                                        contentDescription = "Berikutnya",
+                                        tint = c.textPrimary,
+                                        modifier = Modifier
+                                            .size(13.dp)
+                                            .graphicsLayer { rotationZ = 180f }
+                                    )
+                                }
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .bouncyClickable {
+                                    inChatSearchOpen = false
+                                    inChatQuery = ""
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = NyxIcons.Close,
+                                contentDescription = "Tutup pencarian",
+                                tint = c.textSecondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
                 }
                 HorizontalDivider(color = c.divider, thickness = 1.dp)
@@ -499,24 +676,43 @@ fun ChatDetailScreen(
 
                         val isPending = msg.id.startsWith("local_")
                         val isSelected = selectedMessage?.id == msg.id
+                        val isSearchHighlight = activeMatchMessageId == msg.id
                         Column(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (isSearchHighlight) {
+                                        Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(c.accent.copy(alpha = 0.14f))
+                                            .padding(horizontal = 4.dp, vertical = 3.dp)
+                                    } else Modifier
+                                ),
                             horizontalAlignment = if (msg.isFromMe) Alignment.End else Alignment.Start
                         ) {
-                            BeeperMessageBubble(
-                                msg = msg,
-                                isGroup = isGroup,
-                                isPending = isPending,
-                                hasActiveSelection = selectedMessage != null,
-                                onDismissSelection = { selectedMessage = null },
-                                onPreviewMedia = {
-                                    if (selectedMessage != null) selectedMessage = null else onPreviewMedia(msg)
-                                },
-                                onLongPress = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    selectedMessage = if (isSelected) null else msg
+                            SwipeToReplyWrapper(
+                                enabled = !isPending,
+                                onTriggerReply = {
+                                    replyTarget = msg
+                                    selectedMessage = null
                                 }
-                            )
+                            ) {
+                                BeeperMessageBubble(
+                                    msg = msg,
+                                    isGroup = isGroup,
+                                    isPending = isPending,
+                                    audioState = audioState,
+                                    hasActiveSelection = selectedMessage != null,
+                                    onDismissSelection = { selectedMessage = null },
+                                    onPreviewMedia = {
+                                        if (selectedMessage != null) selectedMessage = null else onPreviewMedia(msg)
+                                    },
+                                    onLongPress = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        selectedMessage = if (isSelected) null else msg
+                                    }
+                                )
+                            }
 
                             // Inline silky-spreading WhatsApp-style action pill: bubbles above/below smoothly part to make space!
                             AnimatedVisibility(
@@ -531,6 +727,10 @@ fun ChatDetailScreen(
                                 ) + fadeOut(tween(260))
                             ) {
                                 val actions = buildList {
+                                    add(Triple("Balas", NyxIcons.Reply, c.accent) to {
+                                        replyTarget = msg
+                                        selectedMessage = null
+                                    })
                                     if (msg.text.isNotBlank()) {
                                         add(Triple("Salin", NyxIcons.Copy, c.textPrimary) to {
                                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -644,6 +844,55 @@ fun ChatDetailScreen(
                     .background(c.background)
             ) {
                 HorizontalDivider(color = c.divider, thickness = 1.dp)
+
+                // Active Reply Preview Strip (WhatsApp-style swipe-right or Balas)
+                AnimatedVisibility(visible = replyTarget != null) {
+                    replyTarget?.let { target ->
+                        val targetSender = if (target.isFromMe) "Saya" else target.senderName.ifBlank { displayName }
+                        val targetPreview = target.text.ifBlank {
+                            when (target.mediaType) {
+                                "image" -> "Foto"
+                                "video" -> "Video"
+                                "audio" -> if (target.isPtt) "Pesan Suara" else "Audio"
+                                "sticker" -> "Stiker"
+                                "document" -> "Dokumen"
+                                else -> "Pesan"
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, top = 10.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(c.surface)
+                                .border(1.dp, c.hairlineStrong, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            QuotedReplyCard(
+                                sender = targetSender,
+                                text = targetPreview,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(c.surfaceElevated)
+                                    .bouncyClickable { replyTarget = null },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = NyxIcons.Close,
+                                    contentDescription = "Batal balas",
+                                    tint = c.textSecondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
 
                 // Pending Attachment Preview Strip (Foto / Video / File)
                 pendingAttachUri?.let { attachUri ->
@@ -823,7 +1072,23 @@ fun ChatDetailScreen(
                                 val textToSend = draftText.trim()
                                 if (textToSend.isEmpty()) return@bouncyClickable
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                val currentReply = replyTarget
                                 draftText = ""
+                                replyTarget = null
+                                val quotedSenderLabel = currentReply?.let {
+                                    if (it.isFromMe) "Saya" else it.senderName.ifBlank { displayName }
+                                }.orEmpty()
+                                val quotedTextLabel = currentReply?.let {
+                                    it.text.ifBlank {
+                                        when (it.mediaType) {
+                                            "image" -> "Foto"
+                                            "video" -> "Video"
+                                            "audio" -> if (it.isPtt) "Pesan Suara" else "Audio"
+                                            "sticker" -> "Stiker"
+                                            else -> "Pesan"
+                                        }
+                                    }
+                                }.orEmpty()
                                 val optimistic = WaMessage(
                                     id = "local_${System.currentTimeMillis()}",
                                     chatJid = chat.chatJid,
@@ -838,11 +1103,14 @@ fun ChatDetailScreen(
                                     isViewOnce = false,
                                     isDeleted = false,
                                     deletedAt = 0L,
-                                    timestamp = System.currentTimeMillis()
+                                    timestamp = System.currentTimeMillis(),
+                                    quotedId = currentReply?.id.orEmpty(),
+                                    quotedSender = quotedSenderLabel,
+                                    quotedText = quotedTextLabel
                                 )
                                 pendingLocalMessages = pendingLocalMessages + optimistic
                                 scope.launch {
-                                    val res = onSendMessage(textToSend)
+                                    val res = onSendMessage(textToSend, currentReply)
                                     res.onFailure { err ->
                                         pendingLocalMessages = pendingLocalMessages.filterNot { it.id == optimistic.id }
                                         Toast.makeText(
@@ -885,12 +1153,10 @@ fun ChatDetailScreen(
                 messages = combinedMessages,
                 isPinned = isPinned,
                 isArchived = isArchived,
-                currentSpec = wallpaperSpec,
-                currentDim = wallpaperDim,
                 onBack = { showFullProfile = false },
                 onOpenSearch = {
                     showFullProfile = false
-                    onOpenSearch()
+                    inChatSearchOpen = true
                 },
                 onPreviewMedia = onPreviewMedia,
                 onOpenAllMedia = { showAllMedia = true },
@@ -899,8 +1165,7 @@ fun ChatDetailScreen(
                 onDeleteChat = {
                     showFullProfile = false
                     onDeleteChat()
-                },
-                onSaveWallpaper = onSaveWallpaper
+                }
             )
         }
 
@@ -988,6 +1253,45 @@ fun ChatDetailScreen(
                     }
                 }
             }
+        }
+    }
+
+    // Per-Chat Wallpaper Dialog (opened from top-right 3-dot menu, applies ONLY to this chat)
+    if (showWallpaperDialog) {
+        WallpaperPickerDialog(
+            title = "Wallpaper Chat Ini",
+            subtitle = "Hanya mengganti latar ruang chat $displayName",
+            initialSpec = wallpaperSpec,
+            initialDim = wallpaperDim,
+            scopeKey = chat.chatJid,
+            confirmLabel = "Terapkan",
+            onDismiss = { showWallpaperDialog = false },
+            onSave = { spec, dim ->
+                onSaveWallpaper(spec, dim, false)
+                Toast.makeText(context, "Wallpaper chat ini diperbarui", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // Clear Chat Confirmation Dialog
+    if (confirmClearChat) {
+        Dialog(
+            onDismissRequest = { confirmClearChat = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            UnsavedMediaConfirmDialog(
+                title = "Bersihkan Chat?",
+                message = "Semua pesan dan media di ruang chat $displayName akan dikosongkan, namun ruang chat tetap ada di daftar.",
+                confirmLabel = "Bersihkan",
+                onDismiss = { confirmClearChat = false },
+                onConfirm = {
+                    confirmClearChat = false
+                    replyTarget = null
+                    selectedMessage = null
+                    audioState.stop()
+                    onClearChat()
+                }
+            )
         }
     }
 
@@ -1123,6 +1427,7 @@ private fun BeeperMessageBubble(
     msg: WaMessage,
     isGroup: Boolean,
     isPending: Boolean,
+    audioState: NyxAudioPlayerState,
     hasActiveSelection: Boolean = false,
     onDismissSelection: () -> Unit = {},
     onPreviewMedia: () -> Unit,
@@ -1430,6 +1735,28 @@ private fun BeeperMessageBubble(
                     }
                 }
 
+                // 1c. WhatsApp-Style Audio / Voice Note (VN) Bubble with Play/Pause + Waveform
+                msg.mediaType == "audio" && !msg.isDeleted -> {
+                    AudioMessageBubble(
+                        msg = msg,
+                        audioState = audioState,
+                        showGroupSender = showGroupSender,
+                        senderTint = senderTint,
+                        hasActiveSelection = hasActiveSelection,
+                        onDismissSelection = onDismissSelection,
+                        onLongPress = onLongPress,
+                        quotedContent = if (hasQuoted) {
+                            {
+                                QuotedReplyCard(
+                                    sender = msg.quotedSender,
+                                    text = msg.quotedText,
+                                    modifier = Modifier.padding(bottom = 6.dp)
+                                )
+                            }
+                        } else null
+                    )
+                }
+
                 // 2. Media / 1x Captured Media Card (Nested radius 16dp outer -> 12dp inner)
                 msg.mediaPath.isNotBlank() || (msg.isViewOnce && msg.mediaType.isNotBlank()) -> {
                     val shape = if (msg.isFromMe) {
@@ -1649,9 +1976,12 @@ private fun BeeperMessageBubble(
                                 modifier = Modifier.padding(bottom = 6.dp)
                             )
                         }
+                        val rawBody = msg.text.ifBlank { msg.mediaType.ifBlank { "Pesan" } }
+                        val styledBody = remember(rawBody, c.accent, c.textPrimary) {
+                            buildMentionAnnotatedText(rawBody, c.accent, c.textPrimary)
+                        }
                         Text(
-                            text = msg.text.ifBlank { msg.mediaType.ifBlank { "Pesan" } },
-                            color = c.textPrimary,
+                            text = styledBody,
                             fontSize = 14.5.sp,
                             lineHeight = 20.5.sp
                         )
@@ -1735,153 +2065,132 @@ private fun BeeperMessageBubble(
     }
 }
 
-/**
- * PART 8: Default Vector-Patterned Chat Wallpaper (like WhatsApp / Telegram) + Custom Gallery Photo Support
- */
-@Composable
-fun ChatWallpaperLayer(
-    spec: String,
-    dim: Float,
-    isDark: Boolean,
-    fallbackColor: Color
-) {
-    Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
-        if (spec.startsWith("uri:")) {
-            val uriStr = spec.removePrefix("uri:")
-            AsyncImage(
-                model = Uri.parse(uriStr),
-                contentDescription = "Wallpaper",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = dim.coerceIn(0f, 0.85f)))
-            )
-        } else {
-            val normalizedId = when (spec.lowercase()) {
-                "", "telegram", "default", "nyx" -> "nyx"
-                else -> spec.lowercase()
-            }
-            val preset = WALLPAPER_PRESETS.firstOrNull { it.id == normalizedId } ?: WALLPAPER_PRESETS.first()
-            val gradColors = if (isDark) preset.darkColors else preset.lightColors
+private val MENTION_HIGHLIGHT_REGEX = Regex("(?<=^|\\s)@[\\p{L}\\p{N}._-]+(?:\\s+[\\p{L}\\p{N}._-]+)?")
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Brush.verticalGradient(gradColors))
-            )
-
-            if (preset.hasPattern) {
-                val patternTint = if (isDark) Color(0xFFEDEDED).copy(alpha = 0.055f) else Color(0xFF171717).copy(alpha = 0.06f)
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val cell = 68.dp.toPx()
-                    val cols = (size.width / cell).toInt() + 2
-                    val rows = (size.height / cell).toInt() + 2
-                    val stroke = Stroke(width = 1.25.dp.toPx())
-
-                    for (r in 0..rows) {
-                        val offsetX = if (r % 2 == 0) 0f else cell * 0.5f
-                        for (col in 0..cols) {
-                            val cx = col * cell + offsetX
-                            val cy = r * cell
-                            when ((r * 3 + col) % 5) {
-                                // 0: Minimalist Chat Bubble
-                                0 -> {
-                                    drawRoundRect(
-                                        color = patternTint,
-                                        topLeft = Offset(cx - 9.dp.toPx(), cy - 7.dp.toPx()),
-                                        size = Size(18.dp.toPx(), 13.dp.toPx()),
-                                        cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
-                                        style = stroke
-                                    )
-                                }
-                                // 1: Crescent / Nocturnal Arc
-                                1 -> {
-                                    drawCircle(
-                                        color = patternTint,
-                                        radius = 6.5.dp.toPx(),
-                                        center = Offset(cx, cy),
-                                        style = stroke
-                                    )
-                                    drawCircle(
-                                        color = patternTint,
-                                        radius = 2.dp.toPx(),
-                                        center = Offset(cx + 10.dp.toPx(), cy - 6.dp.toPx())
-                                    )
-                                }
-                                // 2: Diamond Sparkle
-                                2 -> {
-                                    val s = 6.5.dp.toPx()
-                                    val path = Path().apply {
-                                        moveTo(cx, cy - s)
-                                        lineTo(cx + s * 0.72f, cy)
-                                        lineTo(cx, cy + s)
-                                        lineTo(cx - s * 0.72f, cy)
-                                        close()
-                                    }
-                                    drawPath(path, color = patternTint, style = stroke)
-                                }
-                                // 3: Privacy Lock Silhouette
-                                3 -> {
-                                    drawRoundRect(
-                                        color = patternTint,
-                                        topLeft = Offset(cx - 6.dp.toPx(), cy - 2.dp.toPx()),
-                                        size = Size(12.dp.toPx(), 9.dp.toPx()),
-                                        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-                                        style = stroke
-                                    )
-                                    drawArc(
-                                        color = patternTint,
-                                        startAngle = 180f,
-                                        sweepAngle = 180f,
-                                        useCenter = false,
-                                        topLeft = Offset(cx - 4.dp.toPx(), cy - 7.dp.toPx()),
-                                        size = Size(8.dp.toPx(), 8.dp.toPx()),
-                                        style = stroke
-                                    )
-                                }
-                                // 4: Minimalist Eye / Nyx Mode glyph
-                                else -> {
-                                    val w = 16.dp.toPx()
-                                    val h = 9.dp.toPx()
-                                    drawOval(
-                                        color = patternTint,
-                                        topLeft = Offset(cx - w / 2f, cy - h / 2f),
-                                        size = Size(w, h),
-                                        style = stroke
-                                    )
-                                    drawCircle(
-                                        color = patternTint,
-                                        radius = 2.4.dp.toPx(),
-                                        center = Offset(cx, cy),
-                                        style = stroke
-                                    )
-                                }
-                            }
-                        }
-                    }
+private fun buildMentionAnnotatedText(text: String, accentColor: Color, baseColor: Color): AnnotatedString {
+    if (!text.contains('@')) {
+        return buildAnnotatedString {
+            withStyle(SpanStyle(color = baseColor)) { append(text) }
+        }
+    }
+    return buildAnnotatedString {
+        var cursor = 0
+        MENTION_HIGHLIGHT_REGEX.findAll(text).forEach { m ->
+            if (m.range.first > cursor) {
+                withStyle(SpanStyle(color = baseColor)) {
+                    append(text.substring(cursor, m.range.first))
                 }
             }
-
-            if (dim > 0.01f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            if (isDark) Color.Black.copy(alpha = (dim * 0.55f).coerceIn(0f, 0.65f))
-                            else Color.Black.copy(alpha = (dim * 0.16f).coerceIn(0f, 0.25f))
-                        )
-                )
+            withStyle(SpanStyle(color = accentColor, fontWeight = FontWeight.Medium)) {
+                append(m.value)
+            }
+            cursor = m.range.last + 1
+        }
+        if (cursor < text.length) {
+            withStyle(SpanStyle(color = baseColor)) {
+                append(text.substring(cursor))
             }
         }
     }
 }
 
 /**
- * PART 4: Completely Redesigned Beeper Nocturnal Instrument Contact Profile Screen
- * (Zero old Telegram red full-bleed hero cover!)
+ * WhatsApp-style Swipe-Right-to-Reply wrapper (works uniformly on both incoming & outgoing bubbles).
+ * Claims only horizontal rightward drags so LazyColumn vertical scrolling remains 120fps smooth.
+ */
+@Composable
+private fun SwipeToReplyWrapper(
+    enabled: Boolean,
+    onTriggerReply: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val c = LocalNyxPalette.current
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val offsetX = remember { Animatable(0f) }
+    val maxDragPx = with(density) { 68.dp.toPx() }
+    val triggerPx = with(density) { 46.dp.toPx() }
+    var hapticFired by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (enabled) {
+                    Modifier.pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { hapticFired = false },
+                            onHorizontalDrag = { _, dragAmount ->
+                                val next = (offsetX.value + dragAmount * 0.78f).coerceIn(0f, maxDragPx)
+                                if (next >= triggerPx && !hapticFired) {
+                                    hapticFired = true
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                scope.launch { offsetX.snapTo(next) }
+                            },
+                            onDragEnd = {
+                                val triggered = offsetX.value >= triggerPx
+                                if (triggered) onTriggerReply()
+                                scope.launch {
+                                    offsetX.animateTo(
+                                        0f,
+                                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f)
+                                    )
+                                }
+                            },
+                            onDragCancel = {
+                                scope.launch {
+                                    offsetX.animateTo(
+                                        0f,
+                                        animationSpec = spring(dampingRatio = 0.75f, stiffness = 420f)
+                                    )
+                                }
+                            }
+                        )
+                    }
+                } else Modifier
+            )
+    ) {
+        val progress = (offsetX.value / triggerPx).coerceIn(0f, 1f)
+        if (progress > 0.04f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 6.dp)
+                    .size(32.dp)
+                    .graphicsLayer {
+                        alpha = progress
+                        val sc = 0.65f + 0.35f * progress
+                        scaleX = sc
+                        scaleY = sc
+                    }
+                    .clip(CircleShape)
+                    .background(if (progress >= 1f) c.accent else c.surfaceElevated)
+                    .border(1.dp, if (progress >= 1f) c.accent else c.hairlineStrong, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = NyxIcons.Reply,
+                    contentDescription = "Balas",
+                    tint = if (progress >= 1f) Color.White else c.textSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { translationX = offsetX.value }
+        ) {
+            content()
+        }
+    }
+}
+
+/**
+ * Clean Contact Profile Screen (Info Kontak) — Wallpaper moved to chat 3-dot menu (per-chat)
+ * and Setelan (global). Media count & preview strip are 100% synced with ChatAllMediaOverlay.
  */
 @Composable
 private fun BeeperContactProfileScreen(
@@ -1889,44 +2198,15 @@ private fun BeeperContactProfileScreen(
     messages: List<WaMessage>,
     isPinned: Boolean,
     isArchived: Boolean,
-    currentSpec: String,
-    currentDim: Float,
     onBack: () -> Unit,
     onOpenSearch: () -> Unit,
     onPreviewMedia: (WaMessage) -> Unit,
     onOpenAllMedia: () -> Unit = {},
     onTogglePin: () -> Unit,
     onToggleArchive: () -> Unit,
-    onDeleteChat: () -> Unit,
-    onSaveWallpaper: (spec: String, dim: Float, applyAll: Boolean) -> Unit
+    onDeleteChat: () -> Unit
 ) {
     val c = LocalNyxPalette.current
-    val context = LocalContext.current
-
-    var draftSpec by remember(currentSpec) {
-        mutableStateOf(if (currentSpec.isBlank() || currentSpec == "telegram") "nyx" else currentSpec)
-    }
-    var draftDim by remember(currentDim) { mutableFloatStateOf(currentDim) }
-    val smoothDim by animateFloatAsState(
-        targetValue = draftDim,
-        animationSpec = AppleMotion.Smooth,
-        label = "wp_dim_smooth"
-    )
-
-    val galleryPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
-            draftSpec = "uri:$uri"
-        }
-    }
-
     val displayName = chat.chatName.ifBlank { chat.chatJid.substringBefore("@") }
     val phoneLabel = remember(chat.chatJid) {
         val raw = chat.chatJid.substringBefore("@")
@@ -1934,11 +2214,7 @@ private fun BeeperContactProfileScreen(
         else if (raw.all { it.isDigit() }) "+$raw"
         else raw
     }
-    val mediaItems = remember(messages) {
-        messages.filter { m ->
-            m.mediaPath.isNotBlank() && File(m.mediaPath).exists() && File(m.mediaPath).length() > 0L
-        }.reversed()
-    }
+    val mediaItems = remember(messages) { filterChatMediaItems(messages) }
     val viewOnceCount = remember(messages) { messages.count { it.isViewOnce } }
     val deletedCount = remember(messages) { messages.count { it.isDeleted } }
 
@@ -1979,23 +2255,7 @@ private fun BeeperContactProfileScreen(
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Medium
             )
-            Box(
-                modifier = Modifier
-                    .height(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(c.surface)
-                    .border(1.dp, c.divider, RoundedCornerShape(10.dp))
-                    .bouncyClickable { galleryPicker.launch(arrayOf("image/*")) }
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Galeri",
-                    color = c.textPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
+            Spacer(Modifier.size(36.dp))
         }
         HorizontalDivider(color = c.divider, thickness = 1.dp)
 
@@ -2089,7 +2349,7 @@ private fun BeeperContactProfileScreen(
                 ProfileStatColumn("Dihapus", deletedCount.toString(), c.danger)
             }
 
-            // 4. Nested-Radius Media Strip
+            // 4. Nested-Radius Media Strip (100% synced with ChatAllMediaOverlay)
             if (mediaItems.isNotEmpty()) {
                 Column(
                     modifier = Modifier
@@ -2138,17 +2398,31 @@ private fun BeeperContactProfileScreen(
                                     .bouncyClickable { onPreviewMedia(m) },
                                 contentAlignment = Alignment.Center
                             ) {
-                                val f = remember(m.mediaPath) {
-                                    if (m.mediaPath.isNotBlank()) File(m.mediaPath) else null
-                                }
-                                val canThumb = f != null && f.exists() &&
-                                    (m.mediaType == "image" || m.mediaType == "video" || m.mediaType == "sticker")
-                                if (canThumb) {
+                                if (m.mediaType == "audio") {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Icon(
+                                            imageVector = NyxIcons.Mic,
+                                            contentDescription = "Audio",
+                                            tint = c.accent,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            text = if (m.audioDuration > 0) formatAudioDuration(m.audioDuration) else "VN",
+                                            color = c.textMuted,
+                                            fontFamily = NyxMonoFontFamily,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                } else {
+                                    val f = remember(m.mediaPath) { File(m.mediaPath) }
                                     AsyncImage(
                                         model = f,
                                         contentDescription = null,
                                         contentScale = if (m.mediaType == "sticker") ContentScale.Fit else ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .then(if (m.mediaType == "sticker") Modifier.padding(6.dp) else Modifier)
                                     )
                                     if (m.mediaType == "video") {
                                         Box(
@@ -2167,13 +2441,6 @@ private fun BeeperContactProfileScreen(
                                             )
                                         }
                                     }
-                                } else {
-                                    Icon(
-                                        imageVector = NyxIcons.Wallpaper,
-                                        contentDescription = null,
-                                        tint = c.textMuted,
-                                        modifier = Modifier.size(20.dp)
-                                    )
                                 }
                                 if (m.isViewOnce) {
                                     Text(
@@ -2192,143 +2459,6 @@ private fun BeeperContactProfileScreen(
                                 }
                             }
                         }
-                    }
-                }
-            }
-
-            // 5. Wallpaper Chat Card (Live preview + Pattern Presets + Smooth Dim Slider + Off-white Selesai)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(c.surface)
-                    .border(1.dp, c.divider, RoundedCornerShape(16.dp))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    text = "Wallpaper Chat",
-                    color = c.textPrimary,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Medium
-                )
-
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(WALLPAPER_PRESETS, key = { it.id }) { preset ->
-                        val selected = draftSpec == preset.id
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .width(58.dp)
-                                .bouncyClickable { draftSpec = preset.id }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(52.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        Brush.verticalGradient(
-                                            if (c.isDark) preset.darkColors else preset.lightColors
-                                        )
-                                    )
-                                    .border(
-                                        width = if (selected) 2.dp else 1.dp,
-                                        color = if (selected) c.accent else c.hairlineStrong,
-                                        shape = RoundedCornerShape(12.dp)
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (selected) {
-                                    Icon(
-                                        imageVector = NyxIcons.Check,
-                                        contentDescription = null,
-                                        tint = c.accent,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(5.dp))
-                            Text(
-                                text = preset.label,
-                                color = if (selected) c.textPrimary else c.textMuted,
-                                fontSize = 11.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Redupkan Latar", color = c.textSecondary, fontSize = 13.5.sp)
-                    Text(
-                        text = "${(smoothDim * 100).toInt()}%",
-                        color = c.textMuted,
-                        fontFamily = NyxMonoFontFamily,
-                        fontSize = 12.sp
-                    )
-                }
-
-                Slider(
-                    value = draftDim,
-                    onValueChange = { draftDim = it },
-                    valueRange = 0f..0.85f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = c.ctaBg,
-                        activeTrackColor = c.accent,
-                        inactiveTrackColor = c.surfaceElevated
-                    )
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(c.surfaceElevated)
-                            .border(1.dp, c.divider, RoundedCornerShape(10.dp))
-                            .bouncyClickable {
-                                onSaveWallpaper(draftSpec, draftDim, true)
-                                Toast.makeText(context, "Wallpaper diterapkan ke semua chat", Toast.LENGTH_SHORT).show()
-                                onBack()
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Semua Chat",
-                            color = c.textPrimary,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(c.ctaBg)
-                            .bouncyClickable {
-                                onSaveWallpaper(draftSpec, draftDim, false)
-                                Toast.makeText(context, "Wallpaper disimpan", Toast.LENGTH_SHORT).show()
-                                onBack()
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Selesai",
-                            color = c.ctaText,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
                     }
                 }
             }

@@ -7,6 +7,7 @@ import android.provider.ContactsContract
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -53,13 +54,19 @@ object NyxContactResolver {
                     val name = cursor.getString(nameIdx)?.trim().orEmpty()
                     val rawNum = cursor.getString(numIdx)?.trim().orEmpty()
                     if (name.isEmpty() || rawNum.isEmpty()) continue
-                    val digits = extractDigits(rawNum)
+                    var digits = extractDigits(rawNum)
+                    if (digits.startsWith("00") && digits.length > 9) {
+                        digits = digits.substring(2)
+                    }
                     if (digits.length < 7) continue
                     map.putIfAbsent(digits, name)
                     if (digits.startsWith("0") && digits.length >= 9) {
                         map.putIfAbsent("62" + digits.substring(1), name)
                     } else if (digits.startsWith("62") && digits.length >= 10) {
                         map.putIfAbsent("0" + digits.substring(2), name)
+                    } else if (digits.startsWith("8") && digits.length in 9..13) {
+                        map.putIfAbsent("62$digits", name)
+                        map.putIfAbsent("0$digits", name)
                     }
                     if (digits.length >= 10) {
                         map.putIfAbsent("tail10:" + digits.takeLast(10), name)
@@ -153,6 +160,40 @@ object NyxContactResolver {
         }
     }
 
+    private val mentionDigitsRegex = Regex("@([0-9]{7,18})")
+
+    fun resolveMentionsInText(text: String, mentionsJson: String): String {
+        if (text.isBlank() || !text.contains('@')) return text
+        var out = text
+        if (mentionsJson.isNotBlank()) {
+            runCatching {
+                val obj = JSONObject(mentionsJson)
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val rawKey = keys.next()
+                    val entry = obj.optJSONObject(rawKey) ?: continue
+                    val pn = entry.optString("pn", "")
+                    val engineName = entry.optString("name", "")
+                    val resolvedName = (if (pn.isNotBlank()) lookupName(pn) else null)
+                        ?: lookupName(rawKey)
+                        ?: engineName.takeIf { it.isNotBlank() && !isPlaceholderOrPhone(it) }
+                        ?: (if (pn.isNotBlank()) "+$pn" else null)
+                    if (!resolvedName.isNullOrBlank()) {
+                        out = out.replace("@$rawKey", "@$resolvedName")
+                    }
+                }
+            }
+        }
+        if (out.contains('@') && phoneToName.isNotEmpty()) {
+            out = mentionDigitsRegex.replace(out) { m ->
+                val digits = m.groupValues[1]
+                val found = lookupName(digits)
+                if (!found.isNullOrBlank()) "@$found" else m.value
+            }
+        }
+        return out
+    }
+
     fun resolveMessages(list: List<WaMessage>): List<WaMessage> {
         if (list.isEmpty()) return list
         return list.map { msg ->
@@ -162,8 +203,27 @@ object NyxContactResolver {
             } else {
                 lookupName(msg.senderJid) ?: resolveChatName(msg.senderJid, msg.senderName)
             }
-            if (newChatName != msg.chatName || newSenderName != msg.senderName) {
-                msg.copy(chatName = newChatName, senderName = newSenderName)
+            val newQuotedSender = if (msg.quotedSender.isNotBlank() && isPlaceholderOrPhone(msg.quotedSender)) {
+                lookupName(msg.quotedSender) ?: msg.quotedSender
+            } else {
+                msg.quotedSender
+            }
+            val newText = resolveMentionsInText(msg.text, msg.mentionsJson)
+            val newQuotedText = if (msg.quotedText.contains('@')) {
+                resolveMentionsInText(msg.quotedText, "")
+            } else {
+                msg.quotedText
+            }
+            if (newChatName != msg.chatName || newSenderName != msg.senderName ||
+                newQuotedSender != msg.quotedSender || newText != msg.text || newQuotedText != msg.quotedText
+            ) {
+                msg.copy(
+                    chatName = newChatName,
+                    senderName = newSenderName,
+                    quotedSender = newQuotedSender,
+                    text = newText,
+                    quotedText = newQuotedText
+                )
             } else {
                 msg
             }

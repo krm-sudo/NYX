@@ -29,8 +29,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,21 +63,24 @@ import com.app.nyx.ui.components.bouncyClickable
 import com.app.nyx.ui.components.formatChatTime
 import com.app.nyx.ui.theme.NyxMonoFontFamily
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.abs
 
 private const val PHOTO_STATUS_DURATION_MS = 5000L
+private const val HOLD_PAUSE_DELAY_MS = 190L
 
 /**
- * Clean 3-Stage Status Viewer (Nyx Mode):
- * 1. Dedicated top bar (live animated progress bars + avatar + sender + close).
- * 2. Dedicated center rounded 16dp media stage:
- *    - Auto-advancing 5s duration timer for Foto & Teks; synced live progress for Video.
- *    - Tap left 35% -> previous status, tap right 65% -> next status, press & hold -> pause timer & video.
- *    - Bottom gradient scrim caption overlay so photo/video captions stay crisp and readable.
- * 3. Dedicated bottom action bar (index counter + proportional Download / Tersimpan button).
+ * Status Viewer (Nyx Mode, vc77):
+ * - Tap right (65%) -> next slide of current person (advances to next person if on last slide)
+ * - Tap left (35%) -> previous slide of current person (restarts slide 0 from beginning, never jumps person!)
+ * - Swipe left -> next person's status
+ * - Swipe right -> previous person's status
+ * - Press & hold (> 190ms) -> pause timer & video without stalling quick taps
+ * - Keyed VideoView per slide id so consecutive video slides never freeze or drop playback
  */
 @Composable
 fun StatusViewerOverlay(
@@ -102,14 +107,16 @@ fun StatusViewerOverlay(
     val isSaved = item.id in savedIds
 
     var currentProgress by remember(group.senderJid, safeIndex, item.id) { mutableFloatStateOf(0f) }
-    var isPaused by remember { mutableStateOf(false) }
-    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+    var isPaused by remember(group.senderJid, safeIndex, item.id) { mutableStateOf(false) }
+    var isVideoPrepared by remember(group.senderJid, safeIndex, item.id) { mutableStateOf(false) }
+    var restartNonce by remember(group.senderJid, safeIndex, item.id) { mutableIntStateOf(0) }
+    var videoViewRef by remember(group.senderJid, safeIndex, item.id) { mutableStateOf<VideoView?>(null) }
 
     val hasFile = item.mediaPath.isNotBlank() && File(item.mediaPath).exists()
     val isThumbOnly = item.mediaPath.endsWith("_thumb.jpg")
     val isVideo = item.mediaType == "video" && hasFile && !isThumbOnly
 
-    fun goNext() {
+    fun goNextSlide() {
         if (safeIndex < items.lastIndex) {
             currentIndex = safeIndex + 1
         } else if (onNextGroup != null) {
@@ -119,23 +126,56 @@ fun StatusViewerOverlay(
         }
     }
 
-    fun goPrev() {
+    fun goPrevSlide() {
         if (safeIndex > 0) {
             currentIndex = safeIndex - 1
-        } else if (onPrevGroup != null) {
-            onPrevGroup()
         } else {
+            // Stay on first slide of this person and restart from 0 (use swipe right to switch person)
             currentProgress = 0f
-            videoViewRef?.seekTo(0)
+            restartNonce++
+            runCatching {
+                videoViewRef?.let { vv ->
+                    if (isVideoPrepared) {
+                        vv.seekTo(0)
+                        if (!vv.isPlaying && !isPaused) vv.start()
+                    }
+                }
+            }
         }
     }
 
-    val latestGoNext by rememberUpdatedState(::goNext)
-    val latestGoPrev by rememberUpdatedState(::goPrev)
+    fun goNextPerson() {
+        if (onNextGroup != null) onNextGroup() else onDismiss()
+    }
 
-    // Pause / resume active VideoView when user holds the screen
-    LaunchedEffect(isPaused, videoViewRef) {
+    fun goPrevPerson() {
+        if (onPrevGroup != null) {
+            onPrevGroup()
+        } else {
+            // Already on first person: restart current slide
+            currentProgress = 0f
+            restartNonce++
+            runCatching {
+                videoViewRef?.let { vv ->
+                    if (isVideoPrepared) {
+                        vv.seekTo(0)
+                        if (!vv.isPlaying && !isPaused) vv.start()
+                    }
+                }
+            }
+        }
+    }
+
+    val latestGoNextSlide by rememberUpdatedState(::goNextSlide)
+    val latestGoPrevSlide by rememberUpdatedState(::goPrevSlide)
+    val latestGoNextPerson by rememberUpdatedState(::goNextPerson)
+    val latestGoPrevPerson by rememberUpdatedState(::goPrevPerson)
+    val latestIsPaused by rememberUpdatedState(isPaused)
+
+    // Pause / resume active VideoView only after prepared so quick taps never corrupt playback
+    LaunchedEffect(isPaused, isVideoPrepared, videoViewRef) {
         val vv = videoViewRef ?: return@LaunchedEffect
+        if (!isVideoPrepared) return@LaunchedEffect
         runCatching {
             if (isPaused) {
                 if (vv.isPlaying) vv.pause()
@@ -146,24 +186,24 @@ fun StatusViewerOverlay(
     }
 
     // Live progress driver: 5s smooth timer for Foto & Teks, real playback ratio for Video
-    LaunchedEffect(safeIndex, item.id, isVideo) {
+    LaunchedEffect(group.senderJid, safeIndex, item.id, isVideo, restartNonce) {
         currentProgress = 0f
         if (!isVideo) {
             var elapsed = 0L
             val tickMs = 32L
             while (elapsed < PHOTO_STATUS_DURATION_MS) {
                 delay(tickMs)
-                if (!isPaused) {
+                if (!latestIsPaused) {
                     elapsed += tickMs
                     currentProgress = (elapsed.toFloat() / PHOTO_STATUS_DURATION_MS.toFloat()).coerceIn(0f, 1f)
                 }
             }
-            goNext()
+            latestGoNextSlide()
         } else {
             while (true) {
                 delay(50L)
                 val vv = videoViewRef
-                if (vv != null && !isPaused) {
+                if (vv != null && isVideoPrepared && !latestIsPaused) {
                     val dur = runCatching { vv.duration }.getOrDefault(0)
                     val pos = runCatching { vv.currentPosition }.getOrDefault(0)
                     if (dur > 0) {
@@ -193,7 +233,6 @@ fun StatusViewerOverlay(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
-            // Live segmented progress bars
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -229,7 +268,6 @@ fun StatusViewerOverlay(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Avatar
                 Box(
                     modifier = Modifier
                         .size(36.dp)
@@ -308,7 +346,7 @@ fun StatusViewerOverlay(
             }
         }
 
-        // 2. DEDICATED CENTER STAGE (Media + Bottom Caption Scrim + Topmost 35% Left / 65% Right Tap Overlay)
+        // 2. DEDICATED CENTER STAGE
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -321,7 +359,6 @@ fun StatusViewerOverlay(
         ) {
             when {
                 (item.mediaType == "image" || (item.mediaType == "video" && isThumbOnly)) && hasFile -> {
-                    videoViewRef = null
                     AsyncImage(
                         model = File(item.mediaPath),
                         contentDescription = if (item.mediaType == "video") "Preview Video" else "Status Foto",
@@ -330,49 +367,54 @@ fun StatusViewerOverlay(
                     )
                 }
                 isVideo -> {
-                    // Instant first-frame thumbnail under VideoView so zero black flash on open/tap
+                    // Instant first-frame thumbnail under VideoView so zero black flash on slide transition
                     AsyncImage(
                         model = File(item.mediaPath),
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
-                    AndroidView(
-                        factory = { ctx ->
-                            VideoView(ctx).apply {
-                                isClickable = false
-                                isFocusable = false
-                                setOnTouchListener { _, _ -> false }
-                                videoViewRef = this
-                                setVideoURI(Uri.fromFile(File(item.mediaPath)))
-                                setOnPreparedListener { mp ->
-                                    mp.isLooping = false
-                                    if (!isPaused) start()
-                                }
-                                setOnCompletionListener {
-                                    currentProgress = 1f
-                                    latestGoNext()
-                                }
+                    key(group.senderJid, item.id) {
+                        DisposableEffect(item.id) {
+                            onDispose {
+                                runCatching { videoViewRef?.stopPlayback() }
+                                videoViewRef = null
+                                isVideoPrepared = false
                             }
-                        },
-                        update = { vv ->
-                            videoViewRef = vv
-                            val targetTag = item.mediaPath
-                            if (vv.tag != targetTag) {
-                                vv.tag = targetTag
-                                vv.setVideoURI(Uri.fromFile(File(item.mediaPath)))
-                                vv.setOnCompletionListener {
-                                    currentProgress = 1f
-                                    latestGoNext()
+                        }
+                        AndroidView(
+                            factory = { ctx ->
+                                VideoView(ctx).apply {
+                                    isClickable = false
+                                    isFocusable = false
+                                    setOnTouchListener { _, _ -> false }
+                                    videoViewRef = this
+                                    setOnPreparedListener { mp ->
+                                        mp.isLooping = false
+                                        isVideoPrepared = true
+                                        if (!latestIsPaused) {
+                                            runCatching { start() }
+                                        }
+                                    }
+                                    setOnCompletionListener {
+                                        currentProgress = 1f
+                                        latestGoNextSlide()
+                                    }
+                                    setOnErrorListener { _, _, _ ->
+                                        isVideoPrepared = false
+                                        true
+                                    }
+                                    setVideoURI(Uri.fromFile(File(item.mediaPath)))
                                 }
-                                if (!isPaused) vv.start()
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                            },
+                            update = { vv ->
+                                videoViewRef = vv
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
                 item.mediaType == "image" || item.mediaType == "video" -> {
-                    videoViewRef = null
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -380,7 +422,6 @@ fun StatusViewerOverlay(
                     )
                 }
                 else -> {
-                    videoViewRef = null
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -431,20 +472,35 @@ fun StatusViewerOverlay(
                 }
             }
 
-            // Topmost transparent touch layer: 35% left -> previous, 65% right -> next, hold -> pause
+            // Topmost transparent gesture layer:
+            // - Swipe Left -> next person
+            // - Swipe Right -> previous person
+            // - Tap Left (35%) -> prev slide (never jumps person)
+            // - Tap Right (65%) -> next slide
+            // - Hold (> 190ms) -> pause timer & video
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(Unit) {
-                        val maxTapSlopPx = viewConfiguration.touchSlop * 2.2f
+                        val tapSlopPx = viewConfiguration.touchSlop * 2.2f
+                        val swipeThresholdPx = 56.dp.toPx()
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val downPos = down.position
                             val downTime = down.uptimeMillis
-                            isPaused = true
                             var upPos = downPos
                             var upTime = downTime
-                            var completedTap = false
+                            var released = false
+                            var didHoldPause = false
+                            var movedBeyondTap = false
+
+                            val pauseJob: Job = scope.launch {
+                                delay(HOLD_PAUSE_DELAY_MS)
+                                if (!movedBeyondTap) {
+                                    didHoldPause = true
+                                    isPaused = true
+                                }
+                            }
 
                             try {
                                 while (true) {
@@ -452,28 +508,48 @@ fun StatusViewerOverlay(
                                     val change = event.changes.firstOrNull { it.id == down.id }
                                         ?: event.changes.firstOrNull()
                                         ?: break
+                                    val curDx = change.position.x - downPos.x
+                                    val curDy = change.position.y - downPos.y
+                                    if (!movedBeyondTap && (curDx * curDx + curDy * curDy) > tapSlopPx * tapSlopPx) {
+                                        movedBeyondTap = true
+                                        pauseJob.cancel()
+                                    }
                                     if (change.changedToUpIgnoreConsumed() || !change.pressed) {
                                         upPos = change.position
                                         upTime = change.uptimeMillis
-                                        completedTap = true
+                                        released = true
                                         change.consume()
                                         break
                                     }
                                 }
                             } finally {
-                                isPaused = false
+                                pauseJob.cancel()
+                                if (isPaused) isPaused = false
                             }
 
-                            if (completedTap) {
-                                val pressDuration = upTime - downTime
+                            if (released) {
                                 val dx = upPos.x - downPos.x
                                 val dy = upPos.y - downPos.y
-                                val movedSq = dx * dx + dy * dy
-                                if (pressDuration < 360L && movedSq <= maxTapSlopPx * maxTapSlopPx) {
-                                    if (upPos.x < size.width * 0.35f) {
-                                        latestGoPrev()
-                                    } else {
-                                        latestGoNext()
+                                val absDx = abs(dx)
+                                val absDy = abs(dy)
+                                val pressDuration = upTime - downTime
+
+                                when {
+                                    // Horizontal swipe between people
+                                    absDx >= swipeThresholdPx && absDx > absDy * 1.15f -> {
+                                        if (dx < 0f) {
+                                            latestGoNextPerson()
+                                        } else {
+                                            latestGoPrevPerson()
+                                        }
+                                    }
+                                    // Quick tap (not a hold-pause and not a drag)
+                                    !didHoldPause && pressDuration < 320L && (dx * dx + dy * dy) <= tapSlopPx * tapSlopPx -> {
+                                        if (upPos.x < size.width * 0.35f) {
+                                            latestGoPrevSlide()
+                                        } else {
+                                            latestGoNextSlide()
+                                        }
                                     }
                                 }
                             }

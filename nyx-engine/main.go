@@ -63,9 +63,20 @@ type Engine struct {
 	waLogger      *nyxWaLogger
 	connMu        sync.Mutex
 	connCh        chan struct{}
-	updateSeq     atomic.Int64
-	updateMu     sync.Mutex
-	updateCh     chan struct{}
+	updateSeq      atomic.Int64
+	updateMu       sync.Mutex
+	updateCh       chan struct{}
+	groupNameCache sync.Map
+	lidToPnCache   sync.Map
+	mediaQueue     chan mediaDownloadJob
+}
+
+type mediaDownloadJob struct {
+	msgID      string
+	mediaType  string
+	mimeType   string
+	isViewOnce bool
+	dl         whatsmeow.DownloadableMessage
 }
 
 type nyxWaLogEntry struct {
@@ -147,10 +158,14 @@ type MsgRow struct {
 	IsDeleted   bool   `json:"isDeleted"`
 	DeletedAt    int64  `json:"deletedAt"`
 	Timestamp    int64  `json:"timestamp"`
-	QuotedID     string `json:"quotedId"`
-	QuotedSender string `json:"quotedSender"`
-	QuotedText   string `json:"quotedText"`
-	Reactions    string `json:"reactions"`
+	QuotedID      string `json:"quotedId"`
+	QuotedSender  string `json:"quotedSender"`
+	QuotedText    string `json:"quotedText"`
+	Reactions     string `json:"reactions"`
+	AudioDuration int    `json:"audioDuration"`
+	IsPtt         bool   `json:"isPtt"`
+	AudioWaveform string `json:"audioWaveform"`
+	MentionsJson  string `json:"mentionsJson"`
 }
 
 type ChatSummary struct {
@@ -268,6 +283,7 @@ func main() {
 		typingMap:          make(map[string]TypingInfo),
 		presenceSubscribed: make(map[string]time.Time),
 		updateCh:           make(chan struct{}),
+		mediaQueue:         make(chan mediaDownloadJob, 160),
 	}
 
 	if err := eng.initVaultDB(); err != nil {
@@ -289,6 +305,7 @@ func main() {
 	mux.HandleFunc("/viewonce", eng.auth(eng.handleViewOnce))
 	mux.HandleFunc("/search", eng.auth(eng.handleSearch))
 	mux.HandleFunc("/clear", eng.auth(eng.handleClear))
+	mux.HandleFunc("/clear-chat", eng.auth(eng.handleClearChat))
 	mux.HandleFunc("/send", eng.auth(eng.handleSend))
 	mux.HandleFunc("/send-media", eng.auth(eng.handleSendMedia))
 	mux.HandleFunc("/typing", eng.auth(eng.handleTyping))
@@ -300,6 +317,7 @@ func main() {
 	mux.HandleFunc("/temp-cache-stats", eng.auth(eng.handleTempCacheStats))
 	mux.HandleFunc("/clear-temp-cache", eng.auth(eng.handleClearTempCache))
 
+	eng.startMediaWorkers(4)
 	go eng.startTempCachePruner()
 
 	addr := fmt.Sprintf("127.0.0.1:%d", *port)
@@ -400,7 +418,14 @@ func (e *Engine) initVaultDB() error {
 	_, _ = db.Exec(`ALTER TABLE messages ADD COLUMN quoted_id TEXT NOT NULL DEFAULT ''`)
 	_, _ = db.Exec(`ALTER TABLE messages ADD COLUMN quoted_sender TEXT NOT NULL DEFAULT ''`)
 	_, _ = db.Exec(`ALTER TABLE messages ADD COLUMN quoted_text TEXT NOT NULL DEFAULT ''`)
-	_, _ = db.Exec(`PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -4000;`)
+	_, _ = db.Exec(`ALTER TABLE messages ADD COLUMN audio_duration INTEGER NOT NULL DEFAULT 0`)
+	_, _ = db.Exec(`ALTER TABLE messages ADD COLUMN is_ptt INTEGER NOT NULL DEFAULT 0`)
+	_, _ = db.Exec(`ALTER TABLE messages ADD COLUMN audio_waveform TEXT NOT NULL DEFAULT ''`)
+	_, _ = db.Exec(`ALTER TABLE messages ADD COLUMN mentions_json TEXT NOT NULL DEFAULT ''`)
+	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_chat_from_ts ON messages(chat_jid, is_from_me, timestamp DESC)`)
+	_, _ = db.Exec(`PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -6000;`)
+	db.SetMaxOpenConns(4)
+	db.SetMaxIdleConns(2)
 	e.db = db
 	return nil
 }
@@ -587,34 +612,48 @@ func unwrapMessage(m *waE2E.Message) (*waE2E.Message, bool) {
 }
 
 func (e *Engine) resolveToPhoneJID(jid types.JID) types.JID {
-	if jid.Server == types.HiddenUserServer {
+	nonAD := jid.ToNonAD()
+	if nonAD.Server == types.HiddenUserServer {
+		key := nonAD.String()
+		if cached, ok := e.lidToPnCache.Load(key); ok {
+			if parsed, err := types.ParseJID(cached.(string)); err == nil && !parsed.IsEmpty() {
+				return parsed
+			}
+		}
 		e.mu.RLock()
 		cli := e.client
 		e.mu.RUnlock()
 		if cli != nil && cli.Store != nil && cli.Store.LIDs != nil {
-			if pn, err := cli.Store.LIDs.GetPNForLID(context.Background(), jid); err == nil && !pn.IsEmpty() && pn.User != "" {
-				return pn.ToNonAD()
+			if pn, err := cli.Store.LIDs.GetPNForLID(context.Background(), nonAD); err == nil && !pn.IsEmpty() && pn.User != "" {
+				res := pn.ToNonAD()
+				e.lidToPnCache.Store(key, res.String())
+				return res
 			}
 		}
 	}
-	return jid.ToNonAD()
+	return nonAD
 }
 
 func (e *Engine) resolveChatName(chat types.JID, sender types.JID, pushName string, isFromMe bool) string {
 	chat = e.resolveToPhoneJID(chat)
 	if chat.Server == types.GroupServer {
-		e.mu.RLock()
-		cli := e.client
-		e.mu.RUnlock()
-		if cli != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			gi, err := cli.GetGroupInfo(ctx, chat)
-			cancel()
-			if err == nil && gi != nil && strings.TrimSpace(gi.Name) != "" {
-				return strings.TrimSpace(gi.Name)
+		chatStr := chat.String()
+		if cached, ok := e.groupNameCache.Load(chatStr); ok {
+			if s := strings.TrimSpace(cached.(string)); s != "" {
+				return s
 			}
 		}
-		go e.ensureGroupNameAsync(chat.String())
+		if e.db != nil {
+			var dbName string
+			if err := e.db.QueryRow(`SELECT chat_name FROM saved_chats WHERE chat_jid = ? AND chat_name != '' AND chat_name NOT LIKE 'Grup %' AND chat_name NOT LIKE '%@%' LIMIT 1`, chatStr).Scan(&dbName); err == nil {
+				dbName = strings.TrimSpace(dbName)
+				if dbName != "" {
+					e.groupNameCache.Store(chatStr, dbName)
+					return dbName
+				}
+			}
+		}
+		go e.ensureGroupNameAsync(chatStr)
 		return "Grup " + chat.User
 	}
 	e.mu.RLock()
@@ -732,7 +771,9 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 		return
 	}
 
-	var text, mediaType, mimeType string
+	var text, mediaType, mimeType, audioWaveform string
+	var audioDuration int
+	var isPtt bool
 	var thumbBytes []byte
 	var downloadable whatsmeow.DownloadableMessage
 
@@ -782,6 +823,9 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 		}
 		mediaType = "audio"
 		mimeType = aud.GetMimetype()
+		audioDuration = int(aud.GetSeconds())
+		isPtt = aud.GetPTT()
+		audioWaveform = encodeWaveform(aud.GetWaveform())
 		downloadable = aud
 	case rawMsg.GetDocumentMessage() != nil:
 		doc := rawMsg.GetDocumentMessage()
@@ -841,53 +885,37 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 	}
 
 	quotedID, quotedSender, quotedText := e.extractQuotedContext(rawMsg)
+	mentionsJSON := e.extractMentionsJSON(rawMsg)
 
 	initialMediaPath := ""
-	stickerAlreadySaved := false
 	if len(thumbBytes) > 0 && e.mediaDir != "" {
-		safeID := regexp.MustCompile(`[^a-zA-Z0-9_-]`).ReplaceAllString(msgID, "_")
+		safeID := safeMediaIDRe.ReplaceAllString(msgID, "_")
 		thumbPath := filepath.Join(e.mediaDir, safeID+"_thumb.jpg")
 		if os.WriteFile(thumbPath, thumbBytes, 0o600) == nil {
 			initialMediaPath = thumbPath
-		}
-	} else if mediaType == "sticker" && downloadable != nil && e.mediaDir != "" {
-		e.mu.RLock()
-		cli := e.client
-		e.mu.RUnlock()
-		if cli != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-			if data, err := cli.Download(ctx, downloadable); err == nil && len(data) > 0 && len(data) <= 5*1024*1024 {
-				safeID := regexp.MustCompile(`[^a-zA-Z0-9_-]`).ReplaceAllString(msgID, "_")
-				outPath := filepath.Join(e.mediaDir, safeID+guessExt(mediaType, mimeType))
-				if os.WriteFile(outPath, data, 0o600) == nil {
-					initialMediaPath = outPath
-					stickerAlreadySaved = true
-				}
-			}
-			cancel()
 		}
 	}
 
 	// Insert with Anti-Wipe (INSERT OR IGNORE so we never overwrite an already-captured record!)
 	_, _ = e.db.Exec(`
 		INSERT OR IGNORE INTO messages
-		(id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, quoted_id, quoted_sender, quoted_text)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)
-	`, msgID, chatJID, chatName, senderJID, senderName, boolToInt(info.IsFromMe), text, mediaType, mimeType, initialMediaPath, boolToInt(isViewOnce), tsMs, quotedID, quotedSender, quotedText)
+		(id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, quoted_id, quoted_sender, quoted_text, audio_duration, is_ptt, audio_waveform, mentions_json)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, msgID, chatJID, chatName, senderJID, senderName, boolToInt(info.IsFromMe), text, mediaType, mimeType, initialMediaPath, boolToInt(isViewOnce), tsMs, quotedID, quotedSender, quotedText, audioDuration, boolToInt(isPtt), audioWaveform, mentionsJSON)
 	_, _ = e.db.Exec(`
 		INSERT INTO saved_chats (chat_jid, chat_name, last_timestamp)
 		VALUES (?, ?, ?)
 		ON CONFLICT(chat_jid) DO UPDATE SET
-			chat_name = CASE WHEN excluded.chat_name != '' AND excluded.chat_name NOT LIKE '+%' AND excluded.chat_name NOT LIKE '%@%' THEN excluded.chat_name WHEN saved_chats.chat_name = '' THEN excluded.chat_name ELSE saved_chats.chat_name END,
+			chat_name = CASE WHEN excluded.chat_name != '' AND excluded.chat_name NOT LIKE '+%' AND excluded.chat_name NOT LIKE '%@%' AND excluded.chat_name NOT LIKE 'Grup %' THEN excluded.chat_name WHEN saved_chats.chat_name = '' THEN excluded.chat_name ELSE saved_chats.chat_name END,
 			last_timestamp = MAX(saved_chats.last_timestamp, excluded.last_timestamp)
 	`, chatJID, chatName, tsMs)
 
 	e.notifyUpdate()
 	go e.ensureAvatarAsync(chatJID)
 
-	// Pre-decrypt & save media IMMEDIATELY in background (RVO Vault + Anti-Wipe Shield)
-	if !stickerAlreadySaved && downloadable != nil && (isViewOnce || mediaType == "image" || mediaType == "video" || mediaType == "audio" || mediaType == "sticker") {
-		go e.preDecryptAndSave(msgID, mediaType, mimeType, isViewOnce, downloadable)
+	// Queue media decrypt/download on bounded worker pool so heavy group bursts never overload RAM/SQLite
+	if downloadable != nil && (isViewOnce || mediaType == "image" || mediaType == "video" || mediaType == "audio" || mediaType == "sticker") {
+		e.enqueueMediaDownload(msgID, mediaType, mimeType, isViewOnce, downloadable)
 	}
 }
 
@@ -978,7 +1006,7 @@ func (e *Engine) extractQuotedContext(rawMsg *waE2E.Message) (string, string, st
 	}
 	if quotedSender == "" && participant != "" {
 		if parsed, err := types.ParseJID(participant); err == nil {
-			nonAD := parsed.ToNonAD()
+			nonAD := e.resolveToPhoneJID(parsed)
 			e.mu.RLock()
 			cli := e.client
 			e.mu.RUnlock()
@@ -1002,6 +1030,159 @@ func (e *Engine) extractQuotedContext(rawMsg *waE2E.Message) (string, string, st
 		}
 	}
 	return quotedID, quotedSender, quotedText
+}
+
+var safeMediaIDRe = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
+
+func encodeWaveform(raw []byte) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	const maxBars = 40
+	var bars []string
+	if len(raw) <= maxBars {
+		bars = make([]string, len(raw))
+		for i, b := range raw {
+			v := int(b)
+			if v > 100 {
+				v = 100
+			}
+			bars[i] = strconv.Itoa(v)
+		}
+	} else {
+		bars = make([]string, maxBars)
+		for i := 0; i < maxBars; i++ {
+			start := i * len(raw) / maxBars
+			end := (i + 1) * len(raw) / maxBars
+			if end <= start {
+				end = start + 1
+			}
+			sum := 0
+			for j := start; j < end && j < len(raw); j++ {
+				sum += int(raw[j])
+			}
+			avg := sum / (end - start)
+			if avg > 100 {
+				avg = 100
+			}
+			bars[i] = strconv.Itoa(avg)
+		}
+	}
+	return strings.Join(bars, ",")
+}
+
+func (e *Engine) extractMentionsJSON(rawMsg *waE2E.Message) string {
+	if rawMsg == nil {
+		return ""
+	}
+	var ci *waE2E.ContextInfo
+	switch {
+	case rawMsg.GetExtendedTextMessage() != nil:
+		ci = rawMsg.GetExtendedTextMessage().GetContextInfo()
+	case rawMsg.GetImageMessage() != nil:
+		ci = rawMsg.GetImageMessage().GetContextInfo()
+	case rawMsg.GetVideoMessage() != nil:
+		ci = rawMsg.GetVideoMessage().GetContextInfo()
+	case rawMsg.GetPtvMessage() != nil:
+		ci = rawMsg.GetPtvMessage().GetContextInfo()
+	case rawMsg.GetDocumentMessage() != nil:
+		ci = rawMsg.GetDocumentMessage().GetContextInfo()
+	}
+	if ci == nil {
+		return ""
+	}
+	mentioned := ci.GetMentionedJID()
+	if len(mentioned) == 0 {
+		return ""
+	}
+	e.mu.RLock()
+	cli := e.client
+	e.mu.RUnlock()
+
+	type mentionEntry struct {
+		PN   string `json:"pn"`
+		Name string `json:"name"`
+	}
+	result := make(map[string]mentionEntry, len(mentioned))
+	for _, rawJID := range mentioned {
+		rawJID = strings.TrimSpace(rawJID)
+		if rawJID == "" {
+			continue
+		}
+		parsed, err := types.ParseJID(rawJID)
+		if err != nil || parsed.User == "" {
+			continue
+		}
+		rawUser := parsed.ToNonAD().User
+		resolved := e.resolveToPhoneJID(parsed)
+		pnDigits := ""
+		if resolved.Server == types.DefaultUserServer && resolved.User != "" {
+			pnDigits = resolved.User
+		}
+		name := ""
+		if cli != nil && cli.Store != nil && cli.Store.ID != nil {
+			selfUser := cli.Store.ID.ToNonAD().User
+			if resolved.User == selfUser || rawUser == selfUser {
+				name = "Anda"
+			}
+		}
+		if name == "" && cli != nil && cli.Store != nil && cli.Store.Contacts != nil {
+			if contact, err := cli.Store.Contacts.GetContact(context.Background(), resolved); err == nil && contact.Found {
+				if fn := strings.TrimSpace(contact.FullName); fn != "" {
+					name = fn
+				} else if fn := strings.TrimSpace(contact.FirstName); fn != "" {
+					name = fn
+				} else if pn := strings.TrimSpace(contact.PushName); pn != "" {
+					name = pn
+				}
+			}
+		}
+		if name == "" && e.db != nil {
+			_ = e.db.QueryRow(`SELECT sender_name FROM messages WHERE (sender_jid = ? OR sender_jid = ?) AND sender_name != '' AND sender_name NOT LIKE '+%' AND sender_name NOT LIKE '%@%' ORDER BY timestamp DESC LIMIT 1`, resolved.String(), parsed.ToNonAD().String()).Scan(&name)
+			name = strings.TrimSpace(name)
+		}
+		entry := mentionEntry{PN: pnDigits, Name: name}
+		result[rawUser] = entry
+		if pnDigits != "" && pnDigits != rawUser {
+			result[pnDigits] = entry
+		}
+	}
+	if len(result) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(result)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func (e *Engine) startMediaWorkers(count int) {
+	for i := 0; i < count; i++ {
+		go func() {
+			for job := range e.mediaQueue {
+				e.preDecryptAndSave(job.msgID, job.mediaType, job.mimeType, job.isViewOnce, job.dl)
+			}
+		}()
+	}
+}
+
+func (e *Engine) enqueueMediaDownload(msgID, mediaType, mimeType string, isViewOnce bool, dl whatsmeow.DownloadableMessage) {
+	job := mediaDownloadJob{
+		msgID:      msgID,
+		mediaType:  mediaType,
+		mimeType:   mimeType,
+		isViewOnce: isViewOnce,
+		dl:         dl,
+	}
+	select {
+	case e.mediaQueue <- job:
+	default:
+		// Always prioritize View-Once even if queue is saturated
+		if isViewOnce {
+			go e.preDecryptAndSave(msgID, mediaType, mimeType, isViewOnce, dl)
+		}
+	}
 }
 
 func (e *Engine) preDecryptAndSave(msgID, mediaType, mimeType string, isViewOnce bool, dl whatsmeow.DownloadableMessage) {
@@ -1240,9 +1421,26 @@ func (e *Engine) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 func (e *Engine) handleChats(w http.ResponseWriter, r *http.Request) {
 	rows, err := e.db.Query(`
+		WITH agg AS (
+			SELECT
+				chat_jid,
+				MAX(timestamp) AS max_ts,
+				COUNT(*) AS total_cnt,
+				SUM(CASE WHEN is_deleted = 1 THEN 1 ELSE 0 END) AS del_cnt,
+				SUM(CASE WHEN is_view_once = 1 THEN 1 ELSE 0 END) AS vo_cnt,
+				MAX(CASE WHEN is_from_me = 1 THEN timestamp ELSE 0 END) AS max_me_ts
+			FROM messages
+			GROUP BY chat_jid
+		),
+		all_chats AS (
+			SELECT chat_jid FROM agg
+			UNION
+			SELECT chat_jid FROM saved_chats
+		)
 		SELECT
 			c.chat_jid,
 			COALESCE(
+				NULLIF((SELECT chat_name FROM saved_chats WHERE chat_jid = c.chat_jid AND chat_name != '' AND chat_name NOT LIKE '+%' AND chat_name NOT LIKE '%@%' AND chat_name NOT LIKE 'Grup %'), ''),
 				(SELECT chat_name FROM messages WHERE chat_jid = c.chat_jid AND chat_name != '' AND chat_name NOT LIKE '+%' AND chat_name NOT LIKE '%@%' AND chat_name NOT LIKE 'Grup %' ORDER BY timestamp DESC LIMIT 1),
 				(SELECT chat_name FROM messages WHERE chat_jid = c.chat_jid AND chat_name != '' ORDER BY timestamp DESC LIMIT 1),
 				NULLIF((SELECT chat_name FROM saved_chats WHERE chat_jid = c.chat_jid), ''),
@@ -1250,22 +1448,20 @@ func (e *Engine) handleChats(w http.ResponseWriter, r *http.Request) {
 			),
 			COALESCE((SELECT text FROM messages WHERE chat_jid = c.chat_jid ORDER BY timestamp DESC LIMIT 1), ''),
 			COALESCE((SELECT media_type FROM messages WHERE chat_jid = c.chat_jid ORDER BY timestamp DESC LIMIT 1), ''),
-			MAX(
-				COALESCE((SELECT MAX(timestamp) FROM messages WHERE chat_jid = c.chat_jid), 0),
-				COALESCE((SELECT last_timestamp FROM saved_chats WHERE chat_jid = c.chat_jid), 0)
-			) AS last_ts,
-			COALESCE((SELECT COUNT(*) FROM messages WHERE chat_jid = c.chat_jid), 0) AS total_cnt,
-			COALESCE((SELECT SUM(CASE WHEN is_deleted = 1 THEN 1 ELSE 0 END) FROM messages WHERE chat_jid = c.chat_jid), 0) AS del_cnt,
-			COALESCE((SELECT SUM(CASE WHEN is_view_once = 1 THEN 1 ELSE 0 END) FROM messages WHERE chat_jid = c.chat_jid), 0) AS vo_cnt,
-			COALESCE((SELECT SUM(CASE WHEN is_from_me = 0 AND timestamp > MAX(
-				COALESCE((SELECT last_read_ts FROM chat_read_state WHERE chat_jid = c.chat_jid), 0),
-				COALESCE((SELECT MAX(timestamp) FROM messages WHERE chat_jid = c.chat_jid AND is_from_me = 1), 0)
-			) THEN 1 ELSE 0 END) FROM messages WHERE chat_jid = c.chat_jid), 0) AS unread_cnt
-		FROM (
-			SELECT chat_jid FROM messages
-			UNION
-			SELECT chat_jid FROM saved_chats
-		) c
+			MAX(COALESCE(a.max_ts, 0), COALESCE(sc.last_timestamp, 0)) AS last_ts,
+			COALESCE(a.total_cnt, 0) AS total_cnt,
+			COALESCE(a.del_cnt, 0) AS del_cnt,
+			COALESCE(a.vo_cnt, 0) AS vo_cnt,
+			COALESCE((
+				SELECT COUNT(*) FROM messages m
+				WHERE m.chat_jid = c.chat_jid
+				  AND m.is_from_me = 0
+				  AND m.timestamp > MAX(COALESCE(rs.last_read_ts, 0), COALESCE(a.max_me_ts, 0))
+			), 0) AS unread_cnt
+		FROM all_chats c
+		LEFT JOIN agg a ON a.chat_jid = c.chat_jid
+		LEFT JOIN saved_chats sc ON sc.chat_jid = c.chat_jid
+		LEFT JOIN chat_read_state rs ON rs.chat_jid = c.chat_jid
 		ORDER BY last_ts DESC
 		LIMIT 200
 	`)
@@ -1345,20 +1541,24 @@ func (e *Engine) handleMarkRead(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 }
 
+const msgSelectCols = `id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, COALESCE(quoted_id,''), COALESCE(quoted_sender,''), COALESCE(quoted_text,''), COALESCE((SELECT GROUP_CONCAT(emoji, '|') FROM message_reactions WHERE message_id = messages.id), ''), COALESCE(audio_duration, 0), COALESCE(is_ptt, 0), COALESCE(audio_waveform, ''), COALESCE(mentions_json, '')`
+
 func scanMsgRows(rows *sql.Rows) []MsgRow {
 	out := make([]MsgRow, 0)
 	for rows.Next() {
 		var m MsgRow
-		var fromMe, isVO, isDel int
+		var fromMe, isVO, isDel, isPtt int
 		if err := rows.Scan(
 			&m.ID, &m.ChatJID, &m.ChatName, &m.SenderJID, &m.SenderName,
 			&fromMe, &m.Text, &m.MediaType, &m.MimeType, &m.MediaPath,
 			&isVO, &isDel, &m.DeletedAt, &m.Timestamp,
 			&m.QuotedID, &m.QuotedSender, &m.QuotedText, &m.Reactions,
+			&m.AudioDuration, &isPtt, &m.AudioWaveform, &m.MentionsJson,
 		); err == nil {
 			m.IsFromMe = fromMe == 1
 			m.IsViewOnce = isVO == 1
 			m.IsDeleted = isDel == 1
+			m.IsPtt = isPtt == 1
 			out = append(out, m)
 		}
 	}
@@ -1371,11 +1571,14 @@ func (e *Engine) handleMessages(w http.ResponseWriter, r *http.Request) {
 		go e.subscribePresenceAsync(chatJID)
 	}
 	rows, err := e.db.Query(`
-		SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, COALESCE(quoted_id,''), COALESCE(quoted_sender,''), COALESCE(quoted_text,''), COALESCE((SELECT GROUP_CONCAT(emoji, '|') FROM message_reactions WHERE message_id = messages.id), '')
-		FROM messages
-		WHERE chat_jid = ?
+		SELECT * FROM (
+			SELECT `+msgSelectCols+`
+			FROM messages
+			WHERE chat_jid = ?
+			ORDER BY timestamp DESC
+			LIMIT 500
+		) sub
 		ORDER BY timestamp ASC
-		LIMIT 400
 	`, chatJID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -1387,7 +1590,7 @@ func (e *Engine) handleMessages(w http.ResponseWriter, r *http.Request) {
 
 func (e *Engine) handleDeleted(w http.ResponseWriter, r *http.Request) {
 	rows, err := e.db.Query(`
-		SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, COALESCE(quoted_id,''), COALESCE(quoted_sender,''), COALESCE(quoted_text,''), COALESCE((SELECT GROUP_CONCAT(emoji, '|') FROM message_reactions WHERE message_id = messages.id), '')
+		SELECT ` + msgSelectCols + `
 		FROM messages
 		WHERE is_deleted = 1
 		ORDER BY deleted_at DESC, timestamp DESC
@@ -1403,7 +1606,7 @@ func (e *Engine) handleDeleted(w http.ResponseWriter, r *http.Request) {
 
 func (e *Engine) handleViewOnce(w http.ResponseWriter, r *http.Request) {
 	rows, err := e.db.Query(`
-		SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, COALESCE(quoted_id,''), COALESCE(quoted_sender,''), COALESCE(quoted_text,''), COALESCE((SELECT GROUP_CONCAT(emoji, '|') FROM message_reactions WHERE message_id = messages.id), '')
+		SELECT ` + msgSelectCols + `
 		FROM messages
 		WHERE is_view_once = 1 OR media_path != ''
 		ORDER BY is_view_once DESC, timestamp DESC
@@ -1419,18 +1622,31 @@ func (e *Engine) handleViewOnce(w http.ResponseWriter, r *http.Request) {
 
 func (e *Engine) handleSearch(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	chatJID := strings.TrimSpace(r.URL.Query().Get("chatJid"))
 	if q == "" {
 		_ = json.NewEncoder(w).Encode([]MsgRow{})
 		return
 	}
 	like := "%" + q + "%"
-	rows, err := e.db.Query(`
-		SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, COALESCE(quoted_id,''), COALESCE(quoted_sender,''), COALESCE(quoted_text,''), COALESCE((SELECT GROUP_CONCAT(emoji, '|') FROM message_reactions WHERE message_id = messages.id), '')
-		FROM messages
-		WHERE text LIKE ? OR sender_name LIKE ? OR chat_name LIKE ?
-		ORDER BY timestamp DESC
-		LIMIT 120
-	`, like, like, like)
+	var rows *sql.Rows
+	var err error
+	if chatJID != "" {
+		rows, err = e.db.Query(`
+			SELECT `+msgSelectCols+`
+			FROM messages
+			WHERE chat_jid = ? AND (text LIKE ? OR sender_name LIKE ?)
+			ORDER BY timestamp DESC
+			LIMIT 120
+		`, chatJID, like, like)
+	} else {
+		rows, err = e.db.Query(`
+			SELECT `+msgSelectCols+`
+			FROM messages
+			WHERE text LIKE ? OR sender_name LIKE ? OR chat_name LIKE ?
+			ORDER BY timestamp DESC
+			LIMIT 120
+		`, like, like, like)
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -1473,6 +1689,33 @@ func (e *Engine) handleClear(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 }
 
+func (e *Engine) handleClearChat(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		ChatJID string `json:"chatJid"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.ChatJID) == "" {
+		http.Error(w, "invalid payload", http.StatusBadRequest)
+		return
+	}
+	chatJID := strings.TrimSpace(body.ChatJID)
+	if rows, err := e.db.Query(`SELECT media_path FROM messages WHERE chat_jid = ? AND media_path != '' AND is_view_once = 0`, chatJID); err == nil {
+		for rows.Next() {
+			var mp string
+			if rows.Scan(&mp) == nil && mp != "" {
+				_ = os.Remove(mp)
+			}
+		}
+		rows.Close()
+	}
+	_, _ = e.db.Exec(`DELETE FROM message_reactions WHERE message_id IN (SELECT id FROM messages WHERE chat_jid = ?)`, chatJID)
+	_, _ = e.db.Exec(`DELETE FROM messages WHERE chat_jid = ?`, chatJID)
+	e.notifyUpdate()
+	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+}
 
 func (e *Engine) handleSend(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -1480,8 +1723,12 @@ func (e *Engine) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		ChatJID string `json:"chatJid"`
-		Text    string `json:"text"`
+		ChatJID         string `json:"chatJid"`
+		Text            string `json:"text"`
+		QuotedID        string `json:"quotedId"`
+		QuotedSender    string `json:"quotedSender"`
+		QuotedSenderJID string `json:"quotedSenderJid"`
+		QuotedText      string `json:"quotedText"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
@@ -1513,9 +1760,40 @@ func (e *Engine) handleSend(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	resp, err := cli.SendMessage(ctx, targetJID, &waE2E.Message{
-		Conversation: &msgText,
-	})
+	quotedID := strings.TrimSpace(body.QuotedID)
+	quotedSender := strings.TrimSpace(body.QuotedSender)
+	quotedText := strings.TrimSpace(body.QuotedText)
+	var waMsg *waE2E.Message
+	if quotedID != "" {
+		participant := strings.TrimSpace(body.QuotedSenderJID)
+		if participant == "" || participant == "me" {
+			if cli.Store != nil && cli.Store.ID != nil {
+				participant = cli.Store.ID.ToNonAD().String()
+			}
+		}
+		qPreview := quotedText
+		if qPreview == "" {
+			qPreview = "Pesan"
+		}
+		ci := &waE2E.ContextInfo{
+			StanzaID:      &quotedID,
+			QuotedMessage: &waE2E.Message{Conversation: &qPreview},
+		}
+		if participant != "" {
+			ci.Participant = &participant
+		}
+		waMsg = &waE2E.Message{
+			ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+				Text:        &msgText,
+				ContextInfo: ci,
+			},
+		}
+	} else {
+		waMsg = &waE2E.Message{
+			Conversation: &msgText,
+		}
+	}
+	resp, err := cli.SendMessage(ctx, targetJID, waMsg)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal mengirim pesan: " + err.Error()})
@@ -1542,9 +1820,10 @@ func (e *Engine) handleSend(w http.ResponseWriter, r *http.Request) {
 	}
 	_, _ = e.db.Exec(`
 		INSERT OR IGNORE INTO messages
-		(id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp)
-		VALUES (?, ?, ?, ?, 'Saya', 1, ?, '', '', '', 0, 0, 0, ?)
-	`, resp.ID, nonAD.String(), chatName, selfJID, msgText, nowMs)
+		(id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, quoted_id, quoted_sender, quoted_text)
+		VALUES (?, ?, ?, ?, 'Saya', 1, ?, '', '', '', 0, 0, 0, ?, ?, ?, ?)
+	`, resp.ID, nonAD.String(), chatName, selfJID, msgText, nowMs, quotedID, quotedSender, quotedText)
+	e.notifyUpdate()
 
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": resp.ID})
 }
@@ -1590,6 +1869,7 @@ func (e *Engine) ensureGroupNameAsync(chatJID string) {
 	if name == "" {
 		return
 	}
+	e.groupNameCache.Store(chatJID, name)
 	_, _ = e.db.Exec(`UPDATE messages SET chat_name = ? WHERE chat_jid = ? AND (chat_name = '' OR chat_name LIKE 'Grup %' OR chat_name LIKE '%@%')`, name, chatJID)
 	_, _ = e.db.Exec(`UPDATE saved_chats SET chat_name = ? WHERE chat_jid = ? AND (chat_name = '' OR chat_name LIKE 'Grup %' OR chat_name LIKE '%@%')`, name, chatJID)
 	e.notifyUpdate()

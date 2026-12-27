@@ -634,6 +634,12 @@ private fun NyxRoot(
                         shieldEnabled = shieldEnabled,
                         lockMode = lockMode,
                         hasPin = prefs.hasPin(),
+                        globalWallpaperSpec = remember(wallpaperVersion) { prefs.getGlobalWallpaperSpec() },
+                        globalWallpaperDim = remember(wallpaperVersion) { prefs.getGlobalWallpaperDim() },
+                        onSaveGlobalWallpaper = { spec, dim ->
+                            prefs.setGlobalWallpaper(spec, dim, clearPerChatOverrides = true)
+                            wallpaperVersion++
+                        },
                         onToggleShield = { enable ->
                             shieldEnabled = enable
                             prefs.shieldEnabled = enable
@@ -817,12 +823,39 @@ private fun NyxRoot(
                                 refreshAll()
                             }
                         },
+                        onClearChat = {
+                            activeChatMessages = emptyList()
+                            deletedMessages = deletedMessages.filterNot { it.chatJid == chat.chatJid }
+                            mediaMessages = mediaMessages.filterNot { it.chatJid == chat.chatJid }
+                            scope.launch {
+                                val clearedEngine = client.clearChat(chat.chatJid)
+                                if (!clearedEngine) {
+                                    NyxVaultFallback.clearChatMessages(context, chat.chatJid)
+                                }
+                                Toast.makeText(context, "Isi chat berhasil dibersihkan", Toast.LENGTH_SHORT).show()
+                                refreshAll(forceFull = true)
+                            }
+                        },
                         onSaveWallpaper = { spec, dim, applyAll ->
                             prefs.setWallpaper(chat.chatJid, spec, dim, applyAll)
                             wallpaperVersion++
                         },
-                        onSendMessage = { text ->
-                            val res = client.sendMessage(chat.chatJid, text)
+                        onSendMessage = { text, replyTarget ->
+                            val replySenderJid = replyTarget?.let {
+                                if (it.senderJid.isNotBlank() && it.senderJid != "me") it.senderJid else ""
+                            }.orEmpty()
+                            val replySenderName = replyTarget?.let {
+                                if (it.isFromMe) "Saya" else it.senderName.ifBlank { chat.chatName }
+                            }.orEmpty()
+                            val replyText = replyTarget?.text.orEmpty()
+                            val res = client.sendMessage(
+                                chatJid = chat.chatJid,
+                                text = text,
+                                quotedId = replyTarget?.id.orEmpty(),
+                                quotedSender = replySenderName,
+                                quotedSenderJid = replySenderJid,
+                                quotedText = replyText
+                            )
                             if (res.isSuccess) {
                                 activeChatMessages = NyxContactResolver.resolveMessages(client.getMessages(chat.chatJid))
                                 val updated = NyxContactResolver.resolveChats(client.getChats())
@@ -926,7 +959,7 @@ private fun NyxRoot(
                         } else null,
                         onPrevGroup = if (groupIdx > 0) {
                             {
-                                statusStartAtEnd = true
+                                statusStartAtEnd = false
                                 activeStatusGroup = statusGroups[groupIdx - 1]
                             }
                         } else null,

@@ -66,7 +66,11 @@ data class WaMessage(
     val quotedId: String = "",
     val quotedSender: String = "",
     val quotedText: String = "",
-    val reactions: String = ""
+    val reactions: String = "",
+    val audioDuration: Int = 0,
+    val isPtt: Boolean = false,
+    val audioWaveform: String = "",
+    val mentionsJson: String = ""
 )
 
 @Immutable

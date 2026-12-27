@@ -337,12 +337,25 @@ class NyxEngineClient(private val token: String) {
         }
     }
 
-    suspend fun sendMessage(chatJid: String, text: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun sendMessage(
+        chatJid: String,
+        text: String,
+        quotedId: String = "",
+        quotedSender: String = "",
+        quotedSenderJid: String = "",
+        quotedText: String = ""
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val payload = JSONObject()
+            val payloadObj = JSONObject()
                 .put("chatJid", chatJid)
                 .put("text", text)
-                .toString()
+            if (quotedId.isNotBlank()) {
+                payloadObj.put("quotedId", quotedId)
+                payloadObj.put("quotedSender", quotedSender)
+                payloadObj.put("quotedSenderJid", quotedSenderJid)
+                payloadObj.put("quotedText", quotedText)
+            }
+            val payload = payloadObj.toString()
             val req = Request.Builder()
                 .url("$baseUrl/send")
                 .header("X-Nyx-Token", token)
@@ -377,6 +390,20 @@ class NyxEngineClient(private val token: String) {
                 .url("$baseUrl/clear")
                 .header("X-Nyx-Token", token)
                 .post("{}".toRequestBody(JSON_MEDIA))
+                .build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun clearChat(chatJid: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().put("chatJid", chatJid).toString()
+            val req = Request.Builder()
+                .url("$baseUrl/clear-chat")
+                .header("X-Nyx-Token", token)
+                .post(payload.toRequestBody(JSON_MEDIA))
                 .build()
             http.newCall(req).execute().use { it.isSuccessful }
         } catch (_: Exception) {
@@ -553,11 +580,12 @@ class NyxEngineClient(private val token: String) {
         fetchMessageList("$baseUrl/viewonce")
     }
 
-    suspend fun searchMessages(query: String): List<WaMessage> = withContext(Dispatchers.IO) {
+    suspend fun searchMessages(query: String, chatJid: String = ""): List<WaMessage> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return@withContext emptyList()
         val enc = URLEncoder.encode(trimmed, "UTF-8")
-        fetchMessageList("$baseUrl/search?q=$enc")
+        val chatParam = if (chatJid.isNotBlank()) "&chatJid=${URLEncoder.encode(chatJid, "UTF-8")}" else ""
+        fetchMessageList("$baseUrl/search?q=$enc$chatParam")
     }
 
     private fun fetchMessageList(url: String): List<WaMessage> {
@@ -592,7 +620,11 @@ class NyxEngineClient(private val token: String) {
                                 quotedId = o.optString("quotedId"),
                                 quotedSender = o.optString("quotedSender"),
                                 quotedText = o.optString("quotedText"),
-                                reactions = o.optString("reactions", "")
+                                reactions = o.optString("reactions", ""),
+                                audioDuration = o.optInt("audioDuration", 0),
+                                isPtt = o.optBoolean("isPtt", false),
+                                audioWaveform = o.optString("audioWaveform", ""),
+                                mentionsJson = o.optString("mentionsJson", "")
                             )
                         )
                     }

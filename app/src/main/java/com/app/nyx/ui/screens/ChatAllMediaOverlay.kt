@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -54,14 +56,31 @@ private enum class ChatMediaFilter(val label: String) {
     ALL("Semua"),
     PHOTO("Foto"),
     VIDEO("Video"),
+    AUDIO("Audio"),
+    STICKER("Stiker"),
     VIEW_ONCE("Sekali Lihat")
+}
+
+internal fun filterChatMediaItems(messages: List<WaMessage>): List<WaMessage> {
+    return messages.filter { m ->
+        (m.mediaType == "image" || m.mediaType == "video" || m.mediaType == "sticker" || m.mediaType == "audio") &&
+            m.mediaPath.isNotBlank() &&
+            File(m.mediaPath).exists() &&
+            File(m.mediaPath).length() > 0L
+    }.reversed()
+}
+
+internal fun formatAudioDuration(sec: Int): String {
+    val safe = sec.coerceAtLeast(0)
+    val mins = safe / 60
+    val rem = safe % 60
+    return "$mins:${rem.toString().padStart(2, '0')}"
 }
 
 /**
  * Full-screen per-chat/group media gallery opened from "Semua Media" in Info Kontak:
- * - Segmented filter tabs: Semua / Foto / Video / Sekali Lihat
+ * - Synced 1:1 with Info Kontak media count & preview strip (Foto, Video, Audio/VN, Stiker, Sekali Lihat)
  * - Balanced 380ms long-press multi-select + "Pilih" button for deleting unwanted media
- * - Counting download-safety guard if selected items include undownloaded View-Once media
  */
 @Composable
 fun ChatAllMediaOverlay(
@@ -78,20 +97,15 @@ fun ChatAllMediaOverlay(
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pendingDelete by remember { mutableStateOf<List<WaMessage>?>(null) }
 
-    val allMedia = remember(messages) {
-        messages.filter { m ->
-            (m.mediaType == "image" || m.mediaType == "video") &&
-                m.mediaPath.isNotBlank() &&
-                File(m.mediaPath).exists() &&
-                File(m.mediaPath).length() > 0L
-        }.reversed()
-    }
+    val allMedia = remember(messages) { filterChatMediaItems(messages) }
 
     val filtered = remember(allMedia, activeFilter) {
         when (activeFilter) {
             ChatMediaFilter.ALL -> allMedia
             ChatMediaFilter.PHOTO -> allMedia.filter { it.mediaType == "image" }
             ChatMediaFilter.VIDEO -> allMedia.filter { it.mediaType == "video" }
+            ChatMediaFilter.AUDIO -> allMedia.filter { it.mediaType == "audio" }
+            ChatMediaFilter.STICKER -> allMedia.filter { it.mediaType == "sticker" }
             ChatMediaFilter.VIEW_ONCE -> allMedia.filter { it.isViewOnce }
         }
     }
@@ -253,10 +267,11 @@ fun ChatAllMediaOverlay(
                 }
             }
 
-            // Filter tabs: Semua / Foto / Video / Sekali Lihat
+            // Horizontally scrollable filter tabs: Semua / Foto / Video / Audio / Stiker / Sekali Lihat
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -356,27 +371,68 @@ fun ChatAllMediaOverlay(
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
-                            AsyncImage(
-                                model = File(m.mediaPath),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            if (m.mediaType == "video") {
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xAA0A0A0D))
-                                        .border(0.75.dp, Color(0x40FFFFFF), CircleShape),
-                                    contentAlignment = Alignment.Center
+                            if (m.mediaType == "audio") {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(8.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = NyxIcons.Play,
-                                        contentDescription = "Video",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(13.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(c.accentSoft)
+                                            .border(1.dp, c.accentBorder, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = NyxIcons.Mic,
+                                            contentDescription = "Audio",
+                                            tint = c.accent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = if (m.isPtt) "VN" else "Audio",
+                                        color = c.textPrimary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium
                                     )
+                                    if (m.audioDuration > 0) {
+                                        Text(
+                                            text = formatAudioDuration(m.audioDuration),
+                                            color = c.textMuted,
+                                            fontFamily = NyxMonoFontFamily,
+                                            fontSize = 10.5.sp
+                                        )
+                                    }
+                                }
+                            } else {
+                                AsyncImage(
+                                    model = File(m.mediaPath),
+                                    contentDescription = null,
+                                    contentScale = if (m.mediaType == "sticker") ContentScale.Fit else ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(if (m.mediaType == "sticker") Modifier.padding(8.dp) else Modifier)
+                                )
+                                if (m.mediaType == "video") {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xAA0A0A0D))
+                                            .border(0.75.dp, Color(0x40FFFFFF), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = NyxIcons.Play,
+                                            contentDescription = "Video",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
                                 }
                             }
                             if (m.isViewOnce) {

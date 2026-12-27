@@ -54,7 +54,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import com.app.nyx.data.WaMessage
 import com.app.nyx.data.saveStatusToGallery
+import com.app.nyx.ui.components.AudioMessageBubble
 import com.app.nyx.ui.components.NyxIcons
+import com.app.nyx.ui.components.rememberNyxAudioPlayerState
 import com.app.nyx.ui.components.bouncyClickable
 import com.app.nyx.ui.components.formatChatTime
 import com.app.nyx.ui.components.nyxHoldable
@@ -690,6 +692,18 @@ fun MediaPreviewOverlay(
                             }
                         },
                         modifier = Modifier.fillMaxSize()
+                    )
+                }
+                file != null && file.exists() && msg.mediaType == "audio" -> {
+                    val previewAudioState = rememberNyxAudioPlayerState()
+                    AudioMessageBubble(
+                        msg = msg,
+                        audioState = previewAudioState,
+                        showGroupSender = false,
+                        senderTint = Color(0xFF9D7BFF),
+                        hasActiveSelection = false,
+                        onDismissSelection = {},
+                        onLongPress = {}
                     )
                 }
                 else -> {

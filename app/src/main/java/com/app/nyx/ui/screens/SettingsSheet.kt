@@ -63,7 +63,9 @@ import com.app.nyx.data.NyxLockMode
 import com.app.nyx.ui.components.NyxGhostPeekIcon
 import com.app.nyx.ui.components.NyxIcons
 import com.app.nyx.ui.components.NyxIosSwitch
+import com.app.nyx.ui.components.WallpaperPickerDialog
 import com.app.nyx.ui.components.bouncyClickable
+import com.app.nyx.ui.components.wallpaperLabelForSpec
 import com.app.nyx.ui.theme.LocalNyxPalette
 import com.app.nyx.ui.theme.NyxMonoFontFamily
 import kotlinx.coroutines.launch
@@ -87,6 +89,9 @@ fun SettingsScreen(
     onLogoutWa: () -> Unit,
     tempCacheSizeLabel: String = "0 MB",
     onClearTempCache: () -> Unit = {},
+    globalWallpaperSpec: String = "nyx",
+    globalWallpaperDim: Float = 0.25f,
+    onSaveGlobalWallpaper: (spec: String, dim: Float) -> Unit = { _, _ -> },
     onClearHistory: () -> Unit,
     onStorageGranted: () -> Unit,
     modifier: Modifier = Modifier
@@ -96,6 +101,7 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
 
     var showLockPicker by remember { mutableStateOf(false) }
+    var showGlobalWallpaper by remember { mutableStateOf(false) }
     var pendingPinMode by remember { mutableStateOf<NyxLockMode?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
     var confirmClearVault by remember { mutableStateOf(false) }
@@ -296,6 +302,36 @@ fun SettingsScreen(
 
         Spacer(Modifier.height(20.dp))
 
+        // Section 1b: Tampilan (Global Wallpaper for All Chat Rooms)
+        BeeperSectionLabel("Tampilan")
+        BeeperGroupedCard {
+            BeeperSettingRow(
+                icon = NyxIcons.Wallpaper,
+                title = "Wallpaper Chat",
+                onClick = { showGlobalWallpaper = true },
+                trailing = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = wallpaperLabelForSpec(globalWallpaperSpec),
+                            color = c.textSecondary,
+                            fontSize = 13.5.sp
+                        )
+                        Icon(
+                            imageVector = NyxIcons.ChevronRight,
+                            contentDescription = null,
+                            tint = c.textMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
+
         // Section 2: Penyimpanan & Privasi
         BeeperSectionLabel("Penyimpanan & Privasi")
         BeeperGroupedCard {
@@ -477,6 +513,22 @@ fun SettingsScreen(
             lineHeight = 17.sp,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth()
+        )
+    }
+
+    if (showGlobalWallpaper) {
+        WallpaperPickerDialog(
+            title = "Wallpaper Semua Chat",
+            subtitle = "Langsung diterapkan ke seluruh ruang chat sekaligus",
+            initialSpec = globalWallpaperSpec,
+            initialDim = globalWallpaperDim,
+            scopeKey = "global",
+            confirmLabel = "Terapkan ke Semua",
+            onDismiss = { showGlobalWallpaper = false },
+            onSave = { spec, dim ->
+                onSaveGlobalWallpaper(spec, dim)
+                Toast.makeText(context, "Wallpaper diterapkan ke semua ruang chat", Toast.LENGTH_SHORT).show()
+            }
         )
     }
 

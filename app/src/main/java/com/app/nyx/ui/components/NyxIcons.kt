@@ -258,4 +258,35 @@ object NyxIcons {
             "M14.6 10.2V12.8"
         )
     }
+
+    val MoreVert: ImageVector by lazy {
+        hugeIcon("MoreVert", 2.2f,
+            "M12 5.5a0.75 0.75 0 1 0 0.001 0",
+            "M12 12a0.75 0.75 0 1 0 0.001 0",
+            "M12 18.5a0.75 0.75 0 1 0 0.001 0"
+        )
+    }
+
+    val Reply: ImageVector by lazy {
+        hugeIcon("Reply", 1.75f,
+            "M9 14L4 9L9 4",
+            "M20 20V13C20 10.7909 18.2091 9 16 9H4"
+        )
+    }
+
+    val Pause: ImageVector by lazy {
+        hugeIcon("Pause", 2.0f,
+            "M8.5 5.5V18.5",
+            "M15.5 5.5V18.5"
+        )
+    }
+
+    val Mic: ImageVector by lazy {
+        hugeIcon("Mic", 1.7f,
+            "M12 3C10.067 3 8.5 4.567 8.5 6.5V11.5C8.5 13.433 10.067 15 12 15C13.933 15 15.5 13.433 15.5 11.5V6.5C15.5 4.567 13.933 3 12 3Z",
+            "M5.5 11.5C5.5 15.0899 8.41015 18 12 18C15.5899 18 18.5 15.0899 18.5 11.5",
+            "M12 18V21",
+            "M9 21H15"
+        )
+    }
 }

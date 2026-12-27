@@ -2,6 +2,8 @@ package com.app.nyx.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
+import java.io.File
 import java.security.MessageDigest
 import java.security.SecureRandom
 
@@ -156,10 +158,30 @@ class NyxPreferences(context: Context) {
     }
 
     // ---- Chat Wallpapers (per-chat or global) ----
+    fun getGlobalWallpaperSpec(): String =
+        prefs.getString(KEY_WP_GLOBAL, "nyx") ?: "nyx"
+
+    fun getGlobalWallpaperDim(): Float =
+        prefs.getFloat(KEY_WP_DIM_GLOBAL, 0.45f)
+
+    fun setGlobalWallpaper(spec: String, dim: Float, clearPerChatOverrides: Boolean = true) {
+        val editor = prefs.edit()
+            .putString(KEY_WP_GLOBAL, spec)
+            .putFloat(KEY_WP_DIM_GLOBAL, dim)
+        if (clearPerChatOverrides) {
+            prefs.all.keys.forEach { k ->
+                if (k.startsWith(KEY_WP_PREFIX) || k.startsWith(KEY_WP_DIM_PREFIX)) {
+                    editor.remove(k)
+                }
+            }
+        }
+        editor.apply()
+    }
+
     fun getWallpaperSpec(chatJid: String): String {
         val perChat = prefs.getString(KEY_WP_PREFIX + chatJid, null)
         if (!perChat.isNullOrBlank()) return perChat
-        return prefs.getString(KEY_WP_GLOBAL, "none") ?: "none"
+        return prefs.getString(KEY_WP_GLOBAL, "nyx") ?: "nyx"
     }
 
     fun getWallpaperDim(chatJid: String): Float {
@@ -170,17 +192,32 @@ class NyxPreferences(context: Context) {
     }
 
     fun setWallpaper(chatJid: String, spec: String, dim: Float, applyToAll: Boolean) {
-        val editor = prefs.edit()
         if (applyToAll) {
-            editor.putString(KEY_WP_GLOBAL, spec)
-            editor.putFloat(KEY_WP_DIM_GLOBAL, dim)
-            editor.remove(KEY_WP_PREFIX + chatJid)
-            editor.remove(KEY_WP_DIM_PREFIX + chatJid)
-        } else {
-            editor.putString(KEY_WP_PREFIX + chatJid, spec)
-            editor.putFloat(KEY_WP_DIM_PREFIX + chatJid, dim)
+            setGlobalWallpaper(spec, dim, clearPerChatOverrides = true)
+            return
         }
-        editor.apply()
+        prefs.edit()
+            .putString(KEY_WP_PREFIX + chatJid, spec)
+            .putFloat(KEY_WP_DIM_PREFIX + chatJid, dim)
+            .apply()
+    }
+
+    fun copyWallpaperPhoto(context: Context, uri: Uri, scopeKey: String): String? {
+        return runCatching {
+            val dir = File(context.filesDir, "wallpapers").apply { mkdirs() }
+            val safeKey = sha256(scopeKey).take(16)
+            val dest = File(dir, "wp_${safeKey}_${System.currentTimeMillis()}.jpg")
+            // Clean up older copies for this scope so storage stays tidy
+            dir.listFiles()?.forEach { f ->
+                if (f.name.startsWith("wp_${safeKey}_") && f.absolutePath != dest.absolutePath) {
+                    runCatching { f.delete() }
+                }
+            }
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                dest.outputStream().use { output -> input.copyTo(output) }
+            } ?: return null
+            if (dest.exists() && dest.length() > 0L) "file:${dest.absolutePath}" else null
+        }.getOrNull()
     }
 
     fun clearAllAppChatData() {

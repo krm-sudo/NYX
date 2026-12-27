@@ -206,7 +206,7 @@ object NyxVaultFallback {
     suspend fun readMessages(context: Context, chatJid: String): List<WaMessage> = withContext(Dispatchers.IO) {
         queryMessages(
             context,
-            "SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, COALESCE(quoted_id,''), COALESCE(quoted_sender,''), COALESCE(quoted_text,'') FROM messages WHERE chat_jid = ? ORDER BY timestamp ASC LIMIT 500",
+            "SELECT * FROM (SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, COALESCE(quoted_id,''), COALESCE(quoted_sender,''), COALESCE(quoted_text,'') FROM messages WHERE chat_jid = ? ORDER BY timestamp DESC LIMIT 500) sub ORDER BY timestamp ASC",
             arrayOf(chatJid)
         )
     }
@@ -227,13 +227,52 @@ object NyxVaultFallback {
         )
     }
 
-    suspend fun searchMessages(context: Context, query: String): List<WaMessage> = withContext(Dispatchers.IO) {
+    suspend fun searchMessages(context: Context, query: String, chatJid: String = ""): List<WaMessage> = withContext(Dispatchers.IO) {
         val like = "%$query%"
-        queryMessages(
-            context,
-            "SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, COALESCE(quoted_id,''), COALESCE(quoted_sender,''), COALESCE(quoted_text,'') FROM messages WHERE text LIKE ? OR chat_name LIKE ? OR sender_name LIKE ? ORDER BY timestamp DESC LIMIT 200",
-            arrayOf(like, like, like)
-        )
+        if (chatJid.isNotBlank()) {
+            queryMessages(
+                context,
+                "SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, COALESCE(quoted_id,''), COALESCE(quoted_sender,''), COALESCE(quoted_text,'') FROM messages WHERE chat_jid = ? AND (text LIKE ? OR sender_name LIKE ?) ORDER BY timestamp DESC LIMIT 200",
+                arrayOf(chatJid, like, like)
+            )
+        } else {
+            queryMessages(
+                context,
+                "SELECT id, chat_jid, chat_name, sender_jid, sender_name, is_from_me, text, media_type, mime_type, media_path, is_view_once, is_deleted, deleted_at, timestamp, COALESCE(quoted_id,''), COALESCE(quoted_sender,''), COALESCE(quoted_text,'') FROM messages WHERE text LIKE ? OR chat_name LIKE ? OR sender_name LIKE ? ORDER BY timestamp DESC LIMIT 200",
+                arrayOf(like, like, like)
+            )
+        }
+    }
+
+    suspend fun clearChatMessages(context: Context, chatJid: String) = withContext(Dispatchers.IO) {
+        val dbFile = File(File(context.filesDir, "nyx_engine"), "nyx_vault.db")
+        if (!dbFile.exists() || dbFile.length() == 0L) return@withContext
+        runCatching {
+            SQLiteDatabase.openDatabase(
+                dbFile.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+            ).use { db ->
+                runCatching {
+                    db.rawQuery(
+                        "SELECT media_path FROM messages WHERE chat_jid = ? AND media_path != '' AND is_view_once = 0",
+                        arrayOf(chatJid)
+                    ).use { c ->
+                        while (c.moveToNext()) {
+                            val mp = c.getString(0)
+                            if (!mp.isNullOrBlank()) runCatching { File(mp).delete() }
+                        }
+                    }
+                }
+                runCatching {
+                    db.execSQL(
+                        "DELETE FROM message_reactions WHERE message_id IN (SELECT id FROM messages WHERE chat_jid = ?)",
+                        arrayOf(chatJid)
+                    )
+                }
+                db.delete("messages", "chat_jid = ?", arrayOf(chatJid))
+            }
+        }
     }
 
     suspend fun readCounts(context: Context): Triple<Int, Int, Int> = withContext(Dispatchers.IO) {
