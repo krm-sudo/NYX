@@ -121,6 +121,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.app.nyx.data.TypingState
 import com.app.nyx.data.WaChatSummary
 import com.app.nyx.data.WaMessage
@@ -2221,11 +2222,19 @@ private fun BeeperMessageBubble(
                             val file = remember(msg.mediaPath) {
                                 if (msg.mediaPath.isNotBlank()) File(msg.mediaPath) else null
                             }
-                            val canThumb = file != null && file.exists() &&
+                            val isThumbOnly = msg.mediaPath.endsWith("_thumb.jpg")
+                            val canThumb = file != null && file.exists() && file.length() > 0L &&
                                 (msg.mediaType == "image" || msg.mediaType == "video" || msg.mediaType == "sticker")
-                            if (canThumb) {
+                            if (canThumb && file != null) {
+                                val imgRequest = remember(msg.mediaPath) {
+                                    ImageRequest.Builder(context)
+                                        .data(file)
+                                        .memoryCacheKey(msg.mediaPath)
+                                        .diskCacheKey(msg.mediaPath)
+                                        .build()
+                                }
                                 AsyncImage(
-                                    model = file,
+                                    model = imgRequest,
                                     contentDescription = "Media",
                                     contentScale = if (msg.mediaType == "sticker") ContentScale.Fit else ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
@@ -2239,11 +2248,35 @@ private fun BeeperMessageBubble(
                                             .border(1.dp, Color(0x40FFFFFF), CircleShape),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            imageVector = NyxIcons.Play,
-                                            contentDescription = "Putar Video",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(18.dp)
+                                        if (isThumbOnly) {
+                                            CircularProgressIndicator(
+                                                color = Color.White,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = NyxIcons.Play,
+                                                contentDescription = "Putar Video",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                } else if (isThumbOnly) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(6.dp)
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xAA0A0A0D)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = Color.White,
+                                            strokeWidth = 1.8.dp,
+                                            modifier = Modifier.size(12.dp)
                                         )
                                     }
                                 }

@@ -1,10 +1,10 @@
 package com.app.nyx.ui.screens
 
 import android.net.Uri
-import android.widget.MediaController
+import android.view.LayoutInflater
 import android.widget.Toast
-import android.widget.VideoView
 import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -30,11 +30,14 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,7 +54,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.app.nyx.R
 import com.app.nyx.data.WaMessage
 import com.app.nyx.data.saveStatusToGallery
 import com.app.nyx.ui.components.AudioMessageBubble
@@ -657,6 +669,13 @@ fun MediaPreviewOverlay(
             }
         }
 
+        val mediaFile = remember(msg.mediaPath) {
+            if (msg.mediaPath.isNotBlank()) File(msg.mediaPath) else null
+        }
+        val hasRealFile = mediaFile != null && mediaFile.exists() && mediaFile.length() > 0L
+        val isThumbOnly = msg.mediaPath.endsWith("_thumb.jpg")
+        val canSaveMedia = hasRealFile && !isThumbOnly
+
         // Media stage
         Box(
             modifier = Modifier
@@ -668,31 +687,85 @@ fun MediaPreviewOverlay(
                 .border(1.dp, Color(0x14EDEDED), RoundedCornerShape(16.dp)),
             contentAlignment = Alignment.Center
         ) {
-            val file = remember(msg.mediaPath) {
-                if (msg.mediaPath.isNotBlank()) File(msg.mediaPath) else null
-            }
+            val file = mediaFile
             when {
-                file != null && file.exists() && (msg.mediaType == "image" || msg.mediaType == "sticker") -> {
-                    AsyncImage(
-                        model = file,
-                        contentDescription = "Media",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                hasRealFile && file != null && (msg.mediaType == "image" || msg.mediaType == "sticker") -> {
+                    key(msg.id, msg.mediaPath) {
+                        val imgRequest = remember(msg.mediaPath) {
+                            ImageRequest.Builder(context)
+                                .data(file)
+                                .memoryCacheKey(msg.mediaPath)
+                                .diskCacheKey(msg.mediaPath)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = imgRequest,
+                            contentDescription = "Media",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    if (isThumbOnly) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 18.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color(0xCC111114))
+                                .border(1.dp, Color(0x26EDEDED), RoundedCornerShape(20.dp))
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = Color(0xFFEDEDED),
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Memuat foto HD...",
+                                color = Color(0xFFEDEDED),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
                 }
-                file != null && file.exists() && msg.mediaType == "video" -> {
-                    AndroidView(
-                        factory = { ctx ->
-                            VideoView(ctx).apply {
-                                setVideoURI(Uri.fromFile(file))
-                                val mc = MediaController(ctx)
-                                mc.setAnchorView(this)
-                                setMediaController(mc)
-                                setOnPreparedListener { it.isLooping = true; start() }
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                msg.mediaType == "video" && hasRealFile && !isThumbOnly && file != null -> {
+                    key(msg.id, msg.mediaPath) {
+                        ChatExoVideoPlayer(videoFile = file)
+                    }
+                }
+                msg.mediaType == "video" -> {
+                    if (hasRealFile && file != null) {
+                        AsyncImage(
+                            model = file,
+                            contentDescription = "Preview Video",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xCC111114))
+                            .border(1.dp, Color(0x26EDEDED), RoundedCornerShape(20.dp))
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = Color(0xFFEDEDED),
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Mengunduh video...",
+                            color = Color(0xFFEDEDED),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
                 file != null && file.exists() && msg.mediaType == "audio" -> {
                     val previewAudioState = rememberNyxAudioPlayerState()
@@ -753,10 +826,19 @@ fun MediaPreviewOverlay(
                     .weight(1f)
                     .height(44.dp)
                     .clip(RoundedCornerShape(11.dp))
-                    .background(if (saved) Color(0xFF1F2D25) else Color(0xFFEDEDED))
+                    .background(
+                        when {
+                            saved -> Color(0xFF1F2D25)
+                            !canSaveMedia -> Color(0xFF232326)
+                            else -> Color(0xFFEDEDED)
+                        }
+                    )
                     .border(1.dp, if (saved) Color(0xFF4CC38A) else Color.Transparent, RoundedCornerShape(11.dp))
                     .bouncyClickable {
-                        if (msg.mediaPath.isBlank()) return@bouncyClickable
+                        if (!canSaveMedia) {
+                            Toast.makeText(context, "Media sedang diunduh, tunggu sebentar...", Toast.LENGTH_SHORT).show()
+                            return@bouncyClickable
+                        }
                         scope.launch {
                             val res = withContext(Dispatchers.IO) {
                                 saveStatusToGallery(context, msg.mediaPath, msg.mediaType.ifBlank { "image" })
@@ -779,17 +861,97 @@ fun MediaPreviewOverlay(
                     Icon(
                         imageVector = if (saved) NyxIcons.Check else NyxIcons.Download,
                         contentDescription = null,
-                        tint = if (saved) Color(0xFF4CC38A) else Color(0xFF0F0F10),
+                        tint = when {
+                            saved -> Color(0xFF4CC38A)
+                            !canSaveMedia -> Color(0xFF85858B)
+                            else -> Color(0xFF0F0F10)
+                        },
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = if (saved) "Unduh Lagi (Sudah Disimpan)" else "Simpan ke Galeri",
-                        color = if (saved) Color(0xFF4CC38A) else Color(0xFF0F0F10),
+                        text = when {
+                            saved -> "Unduh Lagi (Sudah Disimpan)"
+                            !canSaveMedia -> "Mengunduh..."
+                            else -> "Simpan ke Galeri"
+                        },
+                        color = when {
+                            saved -> Color(0xFF4CC38A)
+                            !canSaveMedia -> Color(0xFF85858B)
+                            else -> Color(0xFF0F0F10)
+                        },
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
             }
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun ChatExoVideoPlayer(videoFile: File) {
+    val context = LocalContext.current
+    var firstFrameReady by remember(videoFile.absolutePath) { mutableStateOf(false) }
+    var playbackError by remember(videoFile.absolutePath) { mutableStateOf(false) }
+
+    val exoPlayer = remember(videoFile.absolutePath) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(Uri.fromFile(videoFile)))
+            repeatMode = Player.REPEAT_MODE_ONE
+            playWhenReady = true
+            prepare()
+        }
+    }
+
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                firstFrameReady = true
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                playbackError = true
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose {
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        AndroidView(
+            factory = { ctx ->
+                val pv = LayoutInflater.from(ctx)
+                    .inflate(R.layout.nyx_exo_texture_player, null, false) as PlayerView
+                pv.useController = true
+                pv.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                pv.player = exoPlayer
+                pv
+            },
+            update = { pv ->
+                if (pv.player !== exoPlayer) {
+                    pv.player = exoPlayer
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+        if (!firstFrameReady && !playbackError) {
+            AsyncImage(
+                model = videoFile,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        if (playbackError) {
+            Text(
+                text = "Format video tidak didukung",
+                color = Color(0xFFA1A1A6),
+                fontSize = 13.5.sp
+            )
         }
     }
 }

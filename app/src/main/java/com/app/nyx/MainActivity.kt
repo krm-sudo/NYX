@@ -1003,7 +1003,13 @@ private fun NyxRoot(
                 enter = scaleIn(initialScale = 0.88f, animationSpec = AppleMotion.SheetOpen) + fadeIn(tween(260)),
                 exit = scaleOut(targetScale = 0.90f, animationSpec = AppleMotion.Smooth) + fadeOut(tween(280))
             ) {
-                previewMedia?.let { msg ->
+                previewMedia?.let { snap ->
+                    val msg = remember(snap, activeChatMessages, mediaMessages, deletedMessages) {
+                        activeChatMessages.firstOrNull { it.id == snap.id }
+                            ?: mediaMessages.firstOrNull { it.id == snap.id }
+                            ?: deletedMessages.firstOrNull { it.id == snap.id }
+                            ?: snap
+                    }
                     MediaPreviewOverlay(
                         msg = msg,
                         isAlreadyDownloaded = msg.id in downloadedVoIds,

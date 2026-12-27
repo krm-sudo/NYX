@@ -3,13 +3,10 @@ package com.app.nyx.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.Matrix
-import android.graphics.SurfaceTexture
-import android.media.MediaPlayer
 import android.net.Uri
-import android.view.Surface
-import android.view.TextureView
+import android.view.LayoutInflater
 import android.widget.Toast
+import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -49,10 +46,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -62,7 +58,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.app.nyx.R
 import com.app.nyx.data.WaStatusGroup
 import com.app.nyx.data.saveStatusToGallery
 import com.app.nyx.ui.components.NyxIcons
@@ -74,17 +79,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import kotlin.math.abs
 
 private const val PHOTO_STATUS_DURATION_MS = 5000L
 private const val HOLD_PAUSE_DELAY_MS = 190L
 
 /**
- * WhatsApp-Style Status Viewer (Nyx Mode, vc83):
- * - True HorizontalPager across ALL status groups (leftmost -> rightmost, never gets stuck!)
- * - 120fps WhatsApp 3D-cube hinge + depth scale transition on swipe left/right
- * - Hardware-accelerated TextureView + MediaPlayer for real video playback (clips cleanly inside pager)
- * - Graceful "Mengunduh video..." pill when a video status is still downloading (auto-upgrades to video)
+ * Clean Flat Horizontal Status Viewer (Nyx Mode, vc85):
+ * - Plain, smooth horizontal slide swipe via HorizontalPager (NO 3D cube, zero clipping/seams)
+ * - Media3 ExoPlayer with texture_view surface for universal WhatsApp video codec playback
+ * - Graceful "Mengunduh video..." / "Memuat foto HD..." overlay that auto-upgrades when ready
  * - Tap right (65%) -> next slide / next person; Tap left (35%) -> prev slide; Hold (>190ms) -> pause
  */
 @Composable
@@ -109,12 +112,16 @@ fun StatusViewerOverlay(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF0A0A0B))
+            .clipToBounds()
     ) {
         HorizontalPager(
             state = pagerState,
             key = { idx -> groups.getOrNull(idx)?.senderJid ?: "status_$idx" },
             beyondViewportPageCount = 1,
-            modifier = Modifier.fillMaxSize()
+            pageSpacing = 0.dp,
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
         ) { pageIndex ->
             val group = groups.getOrNull(pageIndex) ?: return@HorizontalPager
             val isActivePage = pagerState.currentPage == pageIndex && !pagerState.isScrollInProgress
@@ -122,20 +129,7 @@ fun StatusViewerOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        val pageOffset = (pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction
-                        val clamped = pageOffset.coerceIn(-1f, 1f)
-                        cameraDistance = 14f * density
-                        transformOrigin = TransformOrigin(
-                            pivotFractionX = if (clamped < 0f) 1f else 0f,
-                            pivotFractionY = 0.5f
-                        )
-                        rotationY = -clamped * 24f
-                        val scale = 1f - (abs(clamped) * 0.06f)
-                        scaleX = scale
-                        scaleY = scale
-                        alpha = (1f - abs(clamped) * 0.35f).coerceIn(0.4f, 1f)
-                    }
+                    .clipToBounds()
             ) {
                 StatusGroupPage(
                     group = group,
@@ -185,6 +179,7 @@ private fun StatusGroupPage(
     val isThumbOnly = item.mediaPath.endsWith("_thumb.jpg")
     val isVideoReady = item.mediaType == "video" && hasFile && !isThumbOnly
     val isVideoDownloading = item.mediaType == "video" && (!hasFile || isThumbOnly)
+    val isImageDownloading = item.mediaType == "image" && (!hasFile || isThumbOnly)
 
     val latestGoNextGroup by rememberUpdatedState(onGoNextGroup)
     val latestIsPaused by rememberUpdatedState(isPaused)
@@ -210,14 +205,13 @@ private fun StatusGroupPage(
     val latestGoNextSlide by rememberUpdatedState(::goNextSlide)
     val latestGoPrevSlide by rememberUpdatedState(::goPrevSlide)
 
-    // Reset pause state whenever page loses focus
     LaunchedEffect(isActivePage) {
         if (!isActivePage) {
             isPaused = false
         }
     }
 
-    // Progress driver for Photo / Text / Downloading-Video statuses (Video uses real MediaPlayer progress)
+    // Progress driver for Photo / Text / Downloading-Video statuses (Video uses real ExoPlayer progress)
     LaunchedEffect(group.senderJid, safeIndex, item.id, isVideoReady, isActivePage, restartNonce) {
         if (!isActivePage) return@LaunchedEffect
         currentProgress = 0f
@@ -370,7 +364,7 @@ private fun StatusGroupPage(
             }
         }
 
-        // 2. DEDICATED CENTER STAGE (clips cleanly inside HorizontalPager 3D cube!)
+        // 2. DEDICATED CENTER STAGE
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -384,7 +378,7 @@ private fun StatusGroupPage(
             when {
                 isVideoReady && mediaFile != null -> {
                     key(item.id, item.mediaPath) {
-                        StatusTextureVideoPlayer(
+                        StatusExoVideoPlayer(
                             videoFile = mediaFile,
                             isPlaying = isActivePage && !isPaused,
                             restartNonce = restartNonce,
@@ -397,13 +391,20 @@ private fun StatusGroupPage(
                     }
                 }
                 (item.mediaType == "image" || isVideoDownloading) && hasFile && mediaFile != null -> {
+                    val imgRequest = remember(item.mediaPath) {
+                        ImageRequest.Builder(context)
+                            .data(mediaFile)
+                            .memoryCacheKey(item.mediaPath)
+                            .diskCacheKey(item.mediaPath)
+                            .build()
+                    }
                     AsyncImage(
-                        model = mediaFile,
+                        model = imgRequest,
                         contentDescription = if (item.mediaType == "video") "Preview Video" else "Status Foto",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
                     )
-                    if (isVideoDownloading) {
+                    if (isVideoDownloading || isImageDownloading) {
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(20.dp))
@@ -419,7 +420,7 @@ private fun StatusGroupPage(
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
-                                text = "Mengunduh video...",
+                                text = if (isVideoDownloading) "Mengunduh video..." else "Memuat foto HD...",
                                 color = Color(0xFFEDEDED),
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Medium
@@ -495,7 +496,7 @@ private fun StatusGroupPage(
                 }
             }
 
-            // Cooperative tap & hold-pause layer that NEVER blocks HorizontalPager swipes!
+            // Cooperative tap & hold-pause layer that NEVER blocks HorizontalPager swipes
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -561,7 +562,7 @@ private fun StatusGroupPage(
                     .bouncyClickable(scaleDown = 0.96f) {
                         if (isMedia) {
                             if (!canSaveMedia) {
-                                Toast.makeText(context, "Video sedang diunduh, tunggu sebentar...", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Media sedang diunduh, tunggu sebentar...", Toast.LENGTH_SHORT).show()
                                 return@bouncyClickable
                             }
                             scope.launch {
@@ -622,13 +623,13 @@ private fun StatusGroupPage(
 }
 
 /**
- * Hardware-accelerated TextureView + MediaPlayer video renderer for StatusViewerOverlay:
- * - Clips seamlessly inside RoundedCornerShape and animates smoothly inside HorizontalPager
- * - Preserves exact aspect ratio via center-fit Matrix (never stretches portrait/landscape videos)
- * - Auto-pauses when swiped off-page or held, and reports live playback progress
+ * Media3 ExoPlayer video renderer (texture_view) for StatusViewerOverlay:
+ * - Supports all WhatsApp video codecs/profiles/rotations without MediaPlayer/VideoView errors
+ * - Clips cleanly inside RoundedCornerShape & HorizontalPager with zero black flash
  */
+@OptIn(UnstableApi::class)
 @Composable
-private fun StatusTextureVideoPlayer(
+private fun StatusExoVideoPlayer(
     videoFile: File,
     isPlaying: Boolean,
     restartNonce: Int,
@@ -636,80 +637,85 @@ private fun StatusTextureVideoPlayer(
     onCompleted: () -> Unit
 ) {
     val context = LocalContext.current
-    val latestIsPlaying by rememberUpdatedState(isPlaying)
     val latestOnProgress by rememberUpdatedState(onProgress)
     val latestOnCompleted by rememberUpdatedState(onCompleted)
 
-    var mediaPlayerRef by remember(videoFile.absolutePath) { mutableStateOf<MediaPlayer?>(null) }
-    var isPrepared by remember(videoFile.absolutePath) { mutableStateOf(false) }
+    var firstFrameReady by remember(videoFile.absolutePath) { mutableStateOf(false) }
+    var playbackError by remember(videoFile.absolutePath) { mutableStateOf(false) }
 
-    fun applyCenterFitMatrix(tv: TextureView, videoW: Int, videoH: Int) {
-        val viewW = tv.width.toFloat()
-        val viewH = tv.height.toFloat()
-        if (viewW <= 0f || viewH <= 0f || videoW <= 0 || videoH <= 0) return
-        val videoAspect = videoW.toFloat() / videoH.toFloat()
-        val viewAspect = viewW / viewH
-        val scaleX: Float
-        val scaleY: Float
-        if (videoAspect > viewAspect) {
-            scaleX = 1f
-            scaleY = viewAspect / videoAspect
-        } else {
-            scaleX = videoAspect / viewAspect
-            scaleY = 1f
+    val exoPlayer = remember(videoFile.absolutePath) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(Uri.fromFile(videoFile)))
+            repeatMode = Player.REPEAT_MODE_OFF
+            playWhenReady = isPlaying
+            prepare()
         }
-        val matrix = Matrix()
-        matrix.setScale(scaleX, scaleY, viewW / 2f, viewH / 2f)
-        tv.setTransform(matrix)
     }
 
-    LaunchedEffect(isPlaying, isPrepared, mediaPlayerRef) {
-        val mp = mediaPlayerRef ?: return@LaunchedEffect
-        if (!isPrepared) return@LaunchedEffect
-        runCatching {
-            if (isPlaying) {
-                if (!mp.isPlaying) mp.start()
-            } else {
-                if (mp.isPlaying) mp.pause()
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                firstFrameReady = true
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    latestOnCompleted()
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                playbackError = true
             }
         }
-    }
-
-    LaunchedEffect(restartNonce, isPrepared, mediaPlayerRef) {
-        if (restartNonce <= 0) return@LaunchedEffect
-        val mp = mediaPlayerRef ?: return@LaunchedEffect
-        if (!isPrepared) return@LaunchedEffect
-        runCatching {
-            mp.seekTo(0)
-            if (latestIsPlaying && !mp.isPlaying) mp.start()
+        exoPlayer.addListener(listener)
+        onDispose {
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
         }
     }
 
-    LaunchedEffect(isPlaying, isPrepared, mediaPlayerRef) {
-        if (!isPlaying || !isPrepared) return@LaunchedEffect
+    LaunchedEffect(isPlaying, exoPlayer) {
+        exoPlayer.playWhenReady = isPlaying
+    }
+
+    LaunchedEffect(restartNonce, exoPlayer) {
+        if (restartNonce > 0) {
+            exoPlayer.seekTo(0L)
+            exoPlayer.playWhenReady = isPlaying
+        }
+    }
+
+    LaunchedEffect(isPlaying, exoPlayer) {
+        if (!isPlaying) return@LaunchedEffect
         while (true) {
             delay(40L)
-            val mp = mediaPlayerRef ?: break
-            val dur = runCatching { mp.duration }.getOrDefault(0)
-            val pos = runCatching { mp.currentPosition }.getOrDefault(0)
-            if (dur > 0) {
+            val dur = exoPlayer.duration
+            val pos = exoPlayer.currentPosition
+            if (dur > 0L) {
                 latestOnProgress((pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f))
             }
         }
     }
 
-    DisposableEffect(videoFile.absolutePath) {
-        onDispose {
-            runCatching { mediaPlayerRef?.stop() }
-            runCatching { mediaPlayerRef?.release() }
-            mediaPlayerRef = null
-            isPrepared = false
-        }
-    }
-
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        // Instant first-frame preview via coil-video so zero black flash while MediaPlayer prepares
-        if (!isPrepared) {
+        AndroidView(
+            factory = { ctx ->
+                val pv = LayoutInflater.from(ctx)
+                    .inflate(R.layout.nyx_exo_texture_player, null, false) as PlayerView
+                pv.useController = false
+                pv.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                pv.player = exoPlayer
+                pv
+            },
+            update = { pv ->
+                if (pv.player !== exoPlayer) {
+                    pv.player = exoPlayer
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+        if (!firstFrameReady && !playbackError) {
             AsyncImage(
                 model = videoFile,
                 contentDescription = null,
@@ -717,65 +723,12 @@ private fun StatusTextureVideoPlayer(
                 modifier = Modifier.fillMaxSize()
             )
         }
-        AndroidView(
-            factory = { ctx ->
-                TextureView(ctx).apply {
-                    isOpaque = false
-                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                        private var surface: Surface? = null
-
-                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                            val s = Surface(st)
-                            surface = s
-                            runCatching {
-                                val mp = MediaPlayer()
-                                mp.setDataSource(context, Uri.fromFile(videoFile))
-                                mp.setSurface(s)
-                                mp.isLooping = false
-                                mp.setOnVideoSizeChangedListener { _, vw, vh ->
-                                    applyCenterFitMatrix(this@apply, vw, vh)
-                                }
-                                mp.setOnPreparedListener { preparedMp ->
-                                    applyCenterFitMatrix(this@apply, preparedMp.videoWidth, preparedMp.videoHeight)
-                                    isPrepared = true
-                                    if (latestIsPlaying) {
-                                        runCatching { preparedMp.start() }
-                                    }
-                                }
-                                mp.setOnCompletionListener {
-                                    latestOnCompleted()
-                                }
-                                mp.setOnErrorListener { _, _, _ ->
-                                    isPrepared = false
-                                    true
-                                }
-                                mediaPlayerRef = mp
-                                mp.prepareAsync()
-                            }
-                        }
-
-                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
-                            val mp = mediaPlayerRef
-                            if (mp != null && isPrepared) {
-                                applyCenterFitMatrix(this@apply, mp.videoWidth, mp.videoHeight)
-                            }
-                        }
-
-                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                            runCatching { mediaPlayerRef?.stop() }
-                            runCatching { mediaPlayerRef?.release() }
-                            mediaPlayerRef = null
-                            isPrepared = false
-                            runCatching { surface?.release() }
-                            surface = null
-                            return true
-                        }
-
-                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
-                    }
-                }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+        if (playbackError) {
+            Text(
+                text = "Video tidak dapat diputar",
+                color = Color(0xFFA1A1A6),
+                fontSize = 13.sp
+            )
+        }
     }
 }

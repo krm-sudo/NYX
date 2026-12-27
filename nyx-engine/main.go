@@ -69,7 +69,8 @@ type Engine struct {
 	groupNameCache   sync.Map
 	lidToPnCache     sync.Map
 	contactNameCache sync.Map
-	mediaQueue       chan mediaDownloadJob
+	fastMediaQueue   chan mediaDownloadJob
+	videoMediaQueue  chan mediaDownloadJob
 }
 
 type mediaDownloadJob struct {
@@ -77,6 +78,7 @@ type mediaDownloadJob struct {
 	mediaType  string
 	mimeType   string
 	isViewOnce bool
+	isStatus   bool
 	dl         whatsmeow.DownloadableMessage
 }
 
@@ -284,7 +286,8 @@ func main() {
 		typingMap:          make(map[string]TypingInfo),
 		presenceSubscribed: make(map[string]time.Time),
 		updateCh:           make(chan struct{}),
-		mediaQueue:         make(chan mediaDownloadJob, 160),
+		fastMediaQueue:     make(chan mediaDownloadJob, 512),
+		videoMediaQueue:    make(chan mediaDownloadJob, 256),
 	}
 
 	if err := eng.initVaultDB(); err != nil {
@@ -318,7 +321,7 @@ func main() {
 	mux.HandleFunc("/temp-cache-stats", eng.auth(eng.handleTempCacheStats))
 	mux.HandleFunc("/clear-temp-cache", eng.auth(eng.handleClearTempCache))
 
-	eng.startMediaWorkers(6)
+	eng.startMediaWorkers(6, 3)
 	go eng.startTempCachePruner()
 
 	addr := fmt.Sprintf("127.0.0.1:%d", *port)
@@ -768,6 +771,7 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 						timestamp = excluded.timestamp
 				`, targetID, senderJID, senderName, emoji, ts)
 			}
+			e.notifyUpdate()
 		}
 		return
 	}
@@ -914,9 +918,9 @@ func (e *Engine) handleIncomingMessage(evt *events.Message) {
 	e.notifyUpdate()
 	go e.ensureAvatarAsync(chatJID)
 
-	// Queue media decrypt/download on bounded worker pool so heavy group bursts never overload RAM/SQLite
-	if downloadable != nil && (isViewOnce || mediaType == "image" || mediaType == "video" || mediaType == "audio" || mediaType == "sticker") {
-		e.enqueueMediaDownload(msgID, mediaType, mimeType, isViewOnce, downloadable)
+	// Queue ALL media types (including documents) on dual-lane worker pools so nothing stalls or gets dropped
+	if downloadable != nil && (isViewOnce || mediaType == "image" || mediaType == "video" || mediaType == "audio" || mediaType == "sticker" || mediaType == "document") {
+		e.enqueueMediaDownload(msgID, mediaType, mimeType, isViewOnce, false, downloadable)
 	}
 }
 
@@ -1158,19 +1162,33 @@ func (e *Engine) extractMentionsJSON(rawMsg *waE2E.Message) string {
 	return string(b)
 }
 
-func (e *Engine) startMediaWorkers(count int) {
-	for i := 0; i < count; i++ {
+func (e *Engine) startMediaWorkers(fastCount, videoCount int) {
+	runJob := func(job mediaDownloadJob) {
+		if job.isStatus {
+			e.preDecryptStatusMedia(job.msgID, job.mediaType, job.mimeType, job.dl)
+		} else {
+			e.preDecryptAndSave(job.msgID, job.mediaType, job.mimeType, job.isViewOnce, job.dl)
+		}
+	}
+	for i := 0; i < fastCount; i++ {
 		go func() {
-			for job := range e.mediaQueue {
-				e.preDecryptAndSave(job.msgID, job.mediaType, job.mimeType, job.isViewOnce, job.dl)
+			for job := range e.fastMediaQueue {
+				runJob(job)
+			}
+		}()
+	}
+	for i := 0; i < videoCount; i++ {
+		go func() {
+			for job := range e.videoMediaQueue {
+				runJob(job)
 			}
 		}()
 	}
 }
 
-func (e *Engine) enqueueMediaDownload(msgID, mediaType, mimeType string, isViewOnce bool, dl whatsmeow.DownloadableMessage) {
-	// View-Once ALWAYS bypasses the shared media queue so it decrypts immediately (<1s)
-	if isViewOnce {
+func (e *Engine) enqueueMediaDownload(msgID, mediaType, mimeType string, isViewOnce, isStatus bool, dl whatsmeow.DownloadableMessage) {
+	// View-Once ALWAYS bypasses queues so it decrypts immediately (<1s)
+	if isViewOnce && !isStatus {
 		go e.preDecryptAndSave(msgID, mediaType, mimeType, true, dl)
 		return
 	}
@@ -1178,12 +1196,21 @@ func (e *Engine) enqueueMediaDownload(msgID, mediaType, mimeType string, isViewO
 		msgID:      msgID,
 		mediaType:  mediaType,
 		mimeType:   mimeType,
-		isViewOnce: false,
+		isViewOnce: isViewOnce,
+		isStatus:   isStatus,
 		dl:         dl,
 	}
+	targetQueue := e.fastMediaQueue
+	if mediaType == "video" {
+		targetQueue = e.videoMediaQueue
+	}
+	// Never silently drop media jobs when a burst fills the buffer
 	select {
-	case e.mediaQueue <- job:
+	case targetQueue <- job:
 	default:
+		go func() {
+			targetQueue <- job
+		}()
 	}
 }
 
@@ -1195,15 +1222,20 @@ func (e *Engine) preDecryptAndSave(msgID, mediaType, mimeType string, isViewOnce
 		return
 	}
 
-	const maxMediaBytes = 25 * 1024 * 1024
+	maxMediaBytes := 25 * 1024 * 1024
+	dlTimeout := 25 * time.Second
+	if mediaType == "video" {
+		maxMediaBytes = 50 * 1024 * 1024
+		dlTimeout = 35 * time.Second
+	}
 	var data []byte
 	var err error
-	backoffs := []time.Duration{0, 700 * time.Millisecond, 1800 * time.Millisecond}
+	backoffs := []time.Duration{0, 500 * time.Millisecond, 1500 * time.Millisecond, 4000 * time.Millisecond}
 	for _, wait := range backoffs {
 		if wait > 0 {
 			time.Sleep(wait)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), dlTimeout)
 		data, err = cli.Download(ctx, dl)
 		cancel()
 		if err == nil && len(data) > 0 {
@@ -1215,7 +1247,7 @@ func (e *Engine) preDecryptAndSave(msgID, mediaType, mimeType string, isViewOnce
 	}
 
 	ext := guessExt(mediaType, mimeType)
-	safeID := regexp.MustCompile(`[^a-zA-Z0-9_-]`).ReplaceAllString(msgID, "_")
+	safeID := safeMediaIDRe.ReplaceAllString(msgID, "_")
 	outPath := filepath.Join(e.mediaDir, safeID+ext)
 	if err := os.WriteFile(outPath, data, 0o600); err != nil {
 		return
@@ -1223,8 +1255,12 @@ func (e *Engine) preDecryptAndSave(msgID, mediaType, mimeType string, isViewOnce
 	if isViewOnce && e.rvoVaultDir != "" {
 		_ = os.WriteFile(filepath.Join(e.rvoVaultDir, safeID+ext), data, 0o600)
 	}
-	// Anti-Wipe Shield: only populate media_path if still empty (never overwrite an already-saved file)
+	// Anti-Wipe Shield: only populate media_path if still empty or upgrading from _thumb.jpg
 	_, _ = e.db.Exec(`UPDATE messages SET media_path = ? WHERE id = ? AND (media_path = '' OR media_path IS NULL OR media_path LIKE '%_thumb.jpg')`, outPath, msgID)
+	thumbPath := filepath.Join(e.mediaDir, safeID+"_thumb.jpg")
+	if thumbPath != outPath {
+		_ = os.Remove(thumbPath)
+	}
 	e.notifyUpdate()
 }
 
@@ -2308,6 +2344,7 @@ func (e *Engine) handleIncomingStatus(evt *events.Message) {
 			targetID := pm.GetKey().GetID()
 			if targetID != "" {
 				_, _ = e.db.Exec(`UPDATE statuses SET is_deleted = 1 WHERE id = ?`, targetID)
+				e.notifyUpdate()
 			}
 		}
 		return
@@ -2372,7 +2409,7 @@ func (e *Engine) handleIncomingStatus(evt *events.Message) {
 
 	initialMediaPath := ""
 	if len(thumbBytes) > 0 && e.statusDir != "" {
-		safeID := regexp.MustCompile(`[^a-zA-Z0-9_-]`).ReplaceAllString(msgID, "_")
+		safeID := safeMediaIDRe.ReplaceAllString(msgID, "_")
 		thumbPath := filepath.Join(e.statusDir, safeID+"_thumb.jpg")
 		if os.WriteFile(thumbPath, thumbBytes, 0o600) == nil {
 			initialMediaPath = thumbPath
@@ -2389,7 +2426,7 @@ func (e *Engine) handleIncomingStatus(evt *events.Message) {
 	go e.ensureAvatarAsync(senderJID)
 
 	if downloadable != nil {
-		go e.preDecryptStatusMedia(msgID, mediaType, mimeType, downloadable)
+		e.enqueueMediaDownload(msgID, mediaType, mimeType, false, true, downloadable)
 	}
 }
 
@@ -2427,6 +2464,10 @@ func (e *Engine) preDecryptStatusMedia(msgID, mediaType, mimeType string, dl wha
 		return
 	}
 	_, _ = e.db.Exec(`UPDATE statuses SET media_path = ? WHERE id = ? AND (media_path = '' OR media_path IS NULL OR media_path LIKE '%_thumb.jpg')`, outPath, msgID)
+	thumbPath := filepath.Join(e.statusDir, safeID+"_thumb.jpg")
+	if thumbPath != outPath {
+		_ = os.Remove(thumbPath)
+	}
 	e.notifyUpdate()
 }
 
@@ -2835,9 +2876,9 @@ func (e *Engine) handleWaitUpdate(w http.ResponseWriter, r *http.Request) {
 
 
 const (
-	tempCacheMaxBytes = int64(80 * 1024 * 1024) // 80 MB cap for temporary cache
-	tempCacheMaxAge   = 72 * time.Hour          // 3 days max age for avatars & regular chat media
-	statusMediaMaxAge = 24 * time.Hour          // 24 hours max age for contact statuses
+	tempCacheMaxBytes = int64(500 * 1024 * 1024) // 500 MB cap for temporary cache
+	tempCacheMaxAge   = 5 * 24 * time.Hour       // 5 days max age for avatars & regular chat media
+	statusMediaMaxAge = 48 * time.Hour           // 48 hours max age for contact statuses (matches /statuses window)
 )
 
 type tempCacheFile struct {
@@ -2940,6 +2981,9 @@ func (e *Engine) pruneTempCache(maxBytes int64, maxAge time.Duration, forceAll b
 			if err := os.Remove(f.path); err == nil {
 				deleted++
 				freed += f.size
+				if e.db != nil && e.mediaDir != "" && strings.HasPrefix(f.path, filepath.Clean(e.mediaDir)) {
+					_, _ = e.db.Exec(`UPDATE messages SET media_path = '' WHERE media_path = ? AND is_view_once = 0 AND is_deleted = 0`, f.path)
+				}
 			}
 		} else {
 			remaining = append(remaining, f)
@@ -2960,6 +3004,9 @@ func (e *Engine) pruneTempCache(maxBytes int64, maxAge time.Duration, forceAll b
 				deleted++
 				freed += f.size
 				remainingBytes -= f.size
+				if e.db != nil && e.mediaDir != "" && strings.HasPrefix(f.path, filepath.Clean(e.mediaDir)) {
+					_, _ = e.db.Exec(`UPDATE messages SET media_path = '' WHERE media_path = ? AND is_view_once = 0 AND is_deleted = 0`, f.path)
+				}
 			}
 		}
 	}
@@ -2986,7 +3033,7 @@ func (e *Engine) handleTempCacheStats(w http.ResponseWriter, r *http.Request) {
 		"file_count":  len(files),
 		"vault_bytes": vaultBytes,
 		"max_bytes":   tempCacheMaxBytes,
-		"max_days":    3,
+		"max_days":    5,
 	})
 }
 

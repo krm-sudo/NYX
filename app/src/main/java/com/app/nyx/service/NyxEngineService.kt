@@ -100,7 +100,7 @@ class NyxEngineService : Service() {
             delay(20_000L)
             while (isActive) {
                 runCatching {
-                    NyxAutoVault.autoSyncToExternal(applicationContext)
+                    NyxAutoVault.autoSyncToExternal(applicationContext, pruneDeletedMedia = true)
                 }
                 delay(90_000L)
             }
