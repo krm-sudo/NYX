@@ -81,14 +81,17 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 private const val PHOTO_STATUS_DURATION_MS = 5000L
+private const val VIDEO_DOWNLOAD_WAIT_MS = 8000L
+private const val VIDEO_ERROR_FALLBACK_MS = 2500L
 private const val HOLD_PAUSE_DELAY_MS = 190L
 
 /**
- * Clean Flat Horizontal Status Viewer (Nyx Mode, vc85):
- * - Plain, smooth horizontal slide swipe via HorizontalPager (NO 3D cube, zero clipping/seams)
- * - Media3 ExoPlayer with texture_view surface for universal WhatsApp video codec playback
- * - Graceful "Mengunduh video..." / "Memuat foto HD..." overlay that auto-upgrades when ready
- * - Tap right (65%) -> next slide / next person; Tap left (35%) -> prev slide; Hold (>190ms) -> pause
+ * Clean Flat Horizontal Status Viewer (Nyx Mode, vc86):
+ * - Smooth horizontal slide swipe via HorizontalPager (NO 3D cube, zero clipping/seams)
+ * - Stable slide navigation (tap right 65% -> next slide / next person; tap left 35% -> prev slide / prev person)
+ * - Hold-to-pause (>190ms) cleanly suppresses accidental tap-skip on release
+ * - Separating isCurrentPage from isPagerScrolling prevents micro-touch progress resets
+ * - Media3 ExoPlayer with texture_view, non-intercepting touch layer, and zero-hang error/end recovery
  */
 @Composable
 fun StatusViewerOverlay(
@@ -97,7 +100,7 @@ fun StatusViewerOverlay(
     onDismiss: () -> Unit
 ) {
     if (groups.isEmpty()) {
-        onDismiss()
+        LaunchedEffect(Unit) { onDismiss() }
         return
     }
 
@@ -124,7 +127,8 @@ fun StatusViewerOverlay(
                 .clipToBounds()
         ) { pageIndex ->
             val group = groups.getOrNull(pageIndex) ?: return@HorizontalPager
-            val isActivePage = pagerState.currentPage == pageIndex && !pagerState.isScrollInProgress
+            val isCurrentPage = pagerState.currentPage == pageIndex
+            val isPagerScrolling = pagerState.isScrollInProgress
 
             Box(
                 modifier = Modifier
@@ -133,7 +137,16 @@ fun StatusViewerOverlay(
             ) {
                 StatusGroupPage(
                     group = group,
-                    isActivePage = isActivePage,
+                    isCurrentPage = isCurrentPage,
+                    isPagerScrolling = isPagerScrolling,
+                    hasPrevGroup = pageIndex > 0,
+                    onGoPrevGroup = {
+                        if (pageIndex > 0) {
+                            pagerScope.launch {
+                                pagerState.animateScrollToPage(pageIndex - 1)
+                            }
+                        }
+                    },
                     onGoNextGroup = {
                         if (pageIndex < groups.lastIndex) {
                             pagerScope.launch {
@@ -153,7 +166,10 @@ fun StatusViewerOverlay(
 @Composable
 private fun StatusGroupPage(
     group: WaStatusGroup,
-    isActivePage: Boolean,
+    isCurrentPage: Boolean,
+    isPagerScrolling: Boolean,
+    hasPrevGroup: Boolean,
+    onGoPrevGroup: () -> Unit,
     onGoNextGroup: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -163,6 +179,19 @@ private fun StatusGroupPage(
     if (items.isEmpty()) return
 
     var currentIndex by remember(group.senderJid) { mutableIntStateOf(0) }
+    var anchoredItemId by remember(group.senderJid) { mutableStateOf(items.first().id) }
+
+    // Keep current slide anchored by item ID if background refresh inserts/expires items in the same group
+    LaunchedEffect(items) {
+        val foundIdx = items.indexOfFirst { it.id == anchoredItemId }
+        if (foundIdx >= 0 && foundIdx != currentIndex) {
+            currentIndex = foundIdx
+        } else if (currentIndex > items.lastIndex) {
+            currentIndex = items.lastIndex.coerceAtLeast(0)
+            anchoredItemId = items[currentIndex].id
+        }
+    }
+
     val safeIndex = currentIndex.coerceIn(0, items.lastIndex)
     val item = items[safeIndex]
     var savedIds by remember(group.senderJid) { mutableStateOf(setOf<String>()) }
@@ -181,52 +210,77 @@ private fun StatusGroupPage(
     val isVideoDownloading = item.mediaType == "video" && (!hasFile || isThumbOnly)
     val isImageDownloading = item.mediaType == "image" && (!hasFile || isThumbOnly)
 
+    val latestItems by rememberUpdatedState(items)
+    val latestSafeIndex by rememberUpdatedState(safeIndex)
+    val latestItemId by rememberUpdatedState(item.id)
+    val latestHasPrevGroup by rememberUpdatedState(hasPrevGroup)
+    val latestGoPrevGroup by rememberUpdatedState(onGoPrevGroup)
     val latestGoNextGroup by rememberUpdatedState(onGoNextGroup)
     val latestIsPaused by rememberUpdatedState(isPaused)
-    val latestIsActive by rememberUpdatedState(isActivePage)
+    val latestIsCurrentPage by rememberUpdatedState(isCurrentPage)
+    val latestIsPagerScrolling by rememberUpdatedState(isPagerScrolling)
 
     fun goNextSlide() {
-        if (safeIndex < items.lastIndex) {
-            currentIndex = safeIndex + 1
+        val list = latestItems
+        val idx = latestSafeIndex
+        isPaused = false
+        if (idx < list.lastIndex) {
+            val nextIdx = idx + 1
+            currentIndex = nextIdx
+            anchoredItemId = list[nextIdx].id
         } else {
             latestGoNextGroup()
         }
     }
 
     fun goPrevSlide() {
-        if (safeIndex > 0) {
-            currentIndex = safeIndex - 1
-        } else {
-            currentProgress = 0f
-            restartNonce++
+        val list = latestItems
+        val idx = latestSafeIndex
+        isPaused = false
+        when {
+            idx > 0 -> {
+                val prevIdx = idx - 1
+                currentIndex = prevIdx
+                anchoredItemId = list[prevIdx].id
+            }
+            latestHasPrevGroup -> {
+                latestGoPrevGroup()
+            }
+            else -> {
+                currentProgress = 0f
+                restartNonce++
+            }
         }
     }
 
     val latestGoNextSlide by rememberUpdatedState(::goNextSlide)
     val latestGoPrevSlide by rememberUpdatedState(::goPrevSlide)
 
-    LaunchedEffect(isActivePage) {
-        if (!isActivePage) {
+    LaunchedEffect(isCurrentPage) {
+        if (!isCurrentPage) {
             isPaused = false
         }
     }
 
-    // Progress driver for Photo / Text / Downloading-Video statuses (Video uses real ExoPlayer progress)
-    LaunchedEffect(group.senderJid, safeIndex, item.id, isVideoReady, isActivePage, restartNonce) {
-        if (!isActivePage) return@LaunchedEffect
+    // Progress driver for Photo / Text / Downloading-Video statuses (Video uses real ExoPlayer progress).
+    // Keyed on isCurrentPage (NOT isPagerScrolling) so micro horizontal touch jitter pauses instead of resetting to 0%.
+    LaunchedEffect(group.senderJid, safeIndex, item.id, isVideoReady, isCurrentPage, restartNonce) {
+        if (!isCurrentPage) return@LaunchedEffect
+        val slideIndex = safeIndex
+        val slideId = item.id
         currentProgress = 0f
         if (!isVideoReady) {
-            val targetDuration = if (isVideoDownloading) 8_000L else PHOTO_STATUS_DURATION_MS
+            val targetDuration = if (isVideoDownloading) VIDEO_DOWNLOAD_WAIT_MS else PHOTO_STATUS_DURATION_MS
             var elapsed = 0L
             val tickMs = 32L
             while (elapsed < targetDuration) {
                 delay(tickMs)
-                if (latestIsActive && !latestIsPaused) {
+                if (latestIsCurrentPage && !latestIsPaused && !latestIsPagerScrolling) {
                     elapsed += tickMs
                     currentProgress = (elapsed.toFloat() / targetDuration.toFloat()).coerceIn(0f, 1f)
                 }
             }
-            if (latestIsActive) {
+            if (latestIsCurrentPage && latestSafeIndex == slideIndex && latestItemId == slideId) {
                 latestGoNextSlide()
             }
         }
@@ -364,147 +418,165 @@ private fun StatusGroupPage(
             }
         }
 
-        // 2. DEDICATED CENTER STAGE
+        // 2. DEDICATED CENTER STAGE (full-width touch wrapper so edge taps never miss)
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF111113))
-                .border(1.dp, Color(0x14EDEDED), RoundedCornerShape(16.dp)),
-            contentAlignment = Alignment.Center
         ) {
-            when {
-                isVideoReady && mediaFile != null -> {
-                    key(item.id, item.mediaPath) {
-                        StatusExoVideoPlayer(
-                            videoFile = mediaFile,
-                            isPlaying = isActivePage && !isPaused,
-                            restartNonce = restartNonce,
-                            onProgress = { ratio -> currentProgress = ratio },
-                            onCompleted = {
-                                currentProgress = 1f
-                                latestGoNextSlide()
-                            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFF111113))
+                    .border(1.dp, Color(0x14EDEDED), RoundedCornerShape(16.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                val slideIndex = safeIndex
+                val slideId = item.id
+
+                when {
+                    isVideoReady && mediaFile != null -> {
+                        key(slideId, item.mediaPath, slideIndex) {
+                            StatusExoVideoPlayer(
+                                videoFile = mediaFile,
+                                isPlaying = isCurrentPage && !isPagerScrolling && !isPaused,
+                                restartNonce = restartNonce,
+                                onProgress = { ratio ->
+                                    if (latestSafeIndex == slideIndex && latestItemId == slideId) {
+                                        currentProgress = ratio
+                                    }
+                                },
+                                onCompleted = {
+                                    if (latestIsCurrentPage && latestSafeIndex == slideIndex && latestItemId == slideId) {
+                                        currentProgress = 1f
+                                        latestGoNextSlide()
+                                    }
+                                }
+                            )
+                        }
+                    }
+                    (item.mediaType == "image" || isVideoDownloading) && hasFile && mediaFile != null -> {
+                        val imgRequest = remember(item.mediaPath) {
+                            ImageRequest.Builder(context)
+                                .data(mediaFile)
+                                .memoryCacheKey(item.mediaPath)
+                                .diskCacheKey(item.mediaPath)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = imgRequest,
+                            contentDescription = if (item.mediaType == "video") "Preview Video" else "Status Foto",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
                         )
+                        if (isVideoDownloading || isImageDownloading) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(Color(0xCC111114))
+                                    .border(1.dp, Color(0x26EDEDED), RoundedCornerShape(20.dp))
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = Color(0xFFEDEDED),
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = if (isVideoDownloading) "Mengunduh video..." else "Memuat foto HD...",
+                                    color = Color(0xFFEDEDED),
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
                     }
-                }
-                (item.mediaType == "image" || isVideoDownloading) && hasFile && mediaFile != null -> {
-                    val imgRequest = remember(item.mediaPath) {
-                        ImageRequest.Builder(context)
-                            .data(mediaFile)
-                            .memoryCacheKey(item.mediaPath)
-                            .diskCacheKey(item.mediaPath)
-                            .build()
-                    }
-                    AsyncImage(
-                        model = imgRequest,
-                        contentDescription = if (item.mediaType == "video") "Preview Video" else "Status Foto",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    if (isVideoDownloading || isImageDownloading) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(Color(0xCC111114))
-                                .border(1.dp, Color(0x26EDEDED), RoundedCornerShape(20.dp))
-                                .padding(horizontal = 14.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    item.mediaType == "image" || item.mediaType == "video" -> {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             CircularProgressIndicator(
-                                color = Color(0xFFEDEDED),
+                                color = Color(0xFF9D7BFF),
                                 strokeWidth = 2.dp,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(24.dp)
                             )
                             Text(
-                                text = if (isVideoDownloading) "Mengunduh video..." else "Memuat foto HD...",
+                                text = if (item.mediaType == "video") "Mengunduh video..." else "Memuat foto...",
+                                color = Color(0xFFA1A1A6),
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                    else -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xFF1B1629))
+                                .padding(28.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = item.text.ifBlank { "Status tanpa teks" },
                                 color = Color(0xFFEDEDED),
-                                fontSize = 12.5.sp,
+                                fontSize = 20.sp,
+                                lineHeight = 29.sp,
+                                textAlign = TextAlign.Center,
                                 fontWeight = FontWeight.Medium
                             )
                         }
                     }
                 }
-                item.mediaType == "image" || item.mediaType == "video" -> {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            color = Color(0xFF9D7BFF),
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Text(
-                            text = if (item.mediaType == "video") "Mengunduh video..." else "Memuat foto...",
-                            color = Color(0xFFA1A1A6),
-                            fontSize = 13.sp
-                        )
-                    }
-                }
-                else -> {
+
+                // Bottom gradient scrim caption overlay for photo & video statuses
+                if (item.mediaType != "text" && item.text.isNotBlank()) {
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color(0xFF1B1629))
-                            .padding(28.dp),
-                        contentAlignment = Alignment.Center
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        Color(0xB8000000),
+                                        Color(0xE6000000)
+                                    )
+                                )
+                            )
+                            .padding(start = 18.dp, end = 18.dp, top = 34.dp, bottom = 16.dp)
                     ) {
                         Text(
-                            text = item.text.ifBlank { "Status tanpa teks" },
-                            color = Color(0xFFEDEDED),
-                            fontSize = 20.sp,
-                            lineHeight = 29.sp,
+                            text = item.text,
+                            color = Color(0xFFFAFAFC),
+                            fontSize = 14.5.sp,
+                            lineHeight = 21.sp,
+                            fontWeight = FontWeight.Normal,
+                            maxLines = 6,
+                            overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
-                            fontWeight = FontWeight.Medium
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
             }
 
-            // Bottom gradient scrim caption overlay for photo & video statuses
-            if (item.mediaType != "text" && item.text.isNotBlank()) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    Color(0xB8000000),
-                                    Color(0xE6000000)
-                                )
-                            )
-                        )
-                        .padding(start = 18.dp, end = 18.dp, top = 34.dp, bottom = 16.dp)
-                ) {
-                    Text(
-                        text = item.text,
-                        color = Color(0xFFFAFAFC),
-                        fontSize = 14.5.sp,
-                        lineHeight = 21.sp,
-                        fontWeight = FontWeight.Normal,
-                        maxLines = 6,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-
-            // Cooperative tap & hold-pause layer that NEVER blocks HorizontalPager swipes
+            // Cooperative edge-to-edge tap & hold-pause layer keyed ONLY on group.senderJid
+            // so rapid tap-right / tap-left never cancels mid-gesture, and hold-to-pause never triggers onTap.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(group.senderJid, safeIndex) {
+                    .pointerInput(group.senderJid) {
+                        var suppressNextTap = false
                         detectTapGestures(
                             onPress = {
+                                suppressNextTap = false
                                 val holdJob = scope.launch {
                                     delay(HOLD_PAUSE_DELAY_MS)
+                                    suppressNextTap = true
                                     isPaused = true
                                 }
                                 try {
@@ -515,6 +587,11 @@ private fun StatusGroupPage(
                                 }
                             },
                             onTap = { offset ->
+                                if (suppressNextTap) {
+                                    suppressNextTap = false
+                                    return@detectTapGestures
+                                }
+                                if (latestIsPagerScrolling) return@detectTapGestures
                                 if (offset.x < size.width * 0.35f) {
                                     latestGoPrevSlide()
                                 } else {
@@ -625,7 +702,8 @@ private fun StatusGroupPage(
 /**
  * Media3 ExoPlayer video renderer (texture_view) for StatusViewerOverlay:
  * - Supports all WhatsApp video codecs/profiles/rotations without MediaPlayer/VideoView errors
- * - Clips cleanly inside RoundedCornerShape & HorizontalPager with zero black flash
+ * - Non-clickable / non-focusable PlayerView so Compose tap-left/tap-right & hold-pause always work
+ * - Single-fire onCompleted guard, clean STATE_ENDED replay recovery, and 2.5s auto-advance on error
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -639,9 +717,11 @@ private fun StatusExoVideoPlayer(
     val context = LocalContext.current
     val latestOnProgress by rememberUpdatedState(onProgress)
     val latestOnCompleted by rememberUpdatedState(onCompleted)
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
 
     var firstFrameReady by remember(videoFile.absolutePath) { mutableStateOf(false) }
     var playbackError by remember(videoFile.absolutePath) { mutableStateOf(false) }
+    var completedFired by remember(videoFile.absolutePath) { mutableStateOf(false) }
 
     val exoPlayer = remember(videoFile.absolutePath) {
         ExoPlayer.Builder(context).build().apply {
@@ -659,7 +739,8 @@ private fun StatusExoVideoPlayer(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) {
+                if (playbackState == Player.STATE_ENDED && !completedFired && latestIsPlaying) {
+                    completedFired = true
                     latestOnCompleted()
                 }
             }
@@ -676,18 +757,52 @@ private fun StatusExoVideoPlayer(
     }
 
     LaunchedEffect(isPlaying, exoPlayer) {
+        if (isPlaying) {
+            if (exoPlayer.playbackState == Player.STATE_ENDED) {
+                completedFired = false
+                exoPlayer.seekTo(0L)
+            } else if (exoPlayer.playbackState == Player.STATE_IDLE && !playbackError) {
+                completedFired = false
+                exoPlayer.prepare()
+            }
+        }
         exoPlayer.playWhenReady = isPlaying
     }
 
     LaunchedEffect(restartNonce, exoPlayer) {
         if (restartNonce > 0) {
+            completedFired = false
+            playbackError = false
             exoPlayer.seekTo(0L)
+            if (exoPlayer.playbackState == Player.STATE_IDLE) {
+                exoPlayer.prepare()
+            }
             exoPlayer.playWhenReady = isPlaying
         }
     }
 
-    LaunchedEffect(isPlaying, exoPlayer) {
-        if (!isPlaying) return@LaunchedEffect
+    // Fallback auto-advance if video fails to decode so the viewer never gets permanently stuck
+    LaunchedEffect(playbackError, isPlaying, exoPlayer) {
+        if (playbackError && isPlaying && !completedFired) {
+            var elapsed = 0L
+            val tickMs = 50L
+            while (elapsed < VIDEO_ERROR_FALLBACK_MS) {
+                delay(tickMs)
+                if (latestIsPlaying) {
+                    elapsed += tickMs
+                    latestOnProgress((elapsed.toFloat() / VIDEO_ERROR_FALLBACK_MS.toFloat()).coerceIn(0f, 1f))
+                }
+            }
+            if (latestIsPlaying && !completedFired) {
+                completedFired = true
+                latestOnCompleted()
+            }
+        }
+    }
+
+    // Real-time progress polling from ExoPlayer
+    LaunchedEffect(isPlaying, playbackError, exoPlayer) {
+        if (!isPlaying || playbackError) return@LaunchedEffect
         while (true) {
             delay(40L)
             val dur = exoPlayer.duration
@@ -704,6 +819,10 @@ private fun StatusExoVideoPlayer(
                 val pv = LayoutInflater.from(ctx)
                     .inflate(R.layout.nyx_exo_texture_player, null, false) as PlayerView
                 pv.useController = false
+                pv.isClickable = false
+                pv.isFocusable = false
+                pv.isFocusableInTouchMode = false
+                pv.setOnTouchListener { _, _ -> false }
                 pv.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                 pv.player = exoPlayer
                 pv
