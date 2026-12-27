@@ -333,8 +333,8 @@ fun WallpaperPickerDialog(
         if (uri != null) {
             copyingPhoto = true
             scope.launch {
-                val savedSpec = withContext(Dispatchers.IO) {
-                    NyxPreferences.copyWallpaperPhoto(context, uri, scopeKey)
+                val savedSpec: String? = withContext(Dispatchers.IO) {
+                    NyxPreferences(context).copyWallpaperPhoto(context, uri, scopeKey)
                 }
                 copyingPhoto = false
                 if (savedSpec != null) {

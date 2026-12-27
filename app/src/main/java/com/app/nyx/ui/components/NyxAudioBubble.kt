@@ -91,26 +91,25 @@ class NyxAudioPlayerState {
 
         stop()
         try {
-            val mp = MediaPlayer().apply {
-                setDataSource(file.absolutePath)
-                setOnPreparedListener { ready ->
-                    durationMs = ready.duration.coerceAtLeast(1)
-                    currentPosMs = 0
-                    ready.start()
-                    isPlaying = true
-                }
-                setOnCompletionListener {
-                    isPlaying = false
-                    currentPosMs = 0
-                    runCatching { seekTo(0) }
-                }
-                setOnErrorListener { _, _, _ ->
-                    stop()
-                    onError("Format audio tidak didukung")
-                    true
-                }
-                prepareAsync()
+            val mp = MediaPlayer()
+            mp.setDataSource(file.absolutePath)
+            mp.setOnPreparedListener { ready ->
+                durationMs = ready.duration.coerceAtLeast(1)
+                currentPosMs = 0
+                ready.start()
+                this@NyxAudioPlayerState.isPlaying = true
             }
+            mp.setOnCompletionListener {
+                this@NyxAudioPlayerState.isPlaying = false
+                currentPosMs = 0
+                runCatching { mp.seekTo(0) }
+            }
+            mp.setOnErrorListener { _, _, _ ->
+                stop()
+                onError("Format audio tidak didukung")
+                true
+            }
+            mp.prepareAsync()
             mediaPlayer = mp
             activeMessageId = msgId
         } catch (_: Exception) {
