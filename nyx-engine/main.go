@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waCompanionReg"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waWa6"
 	"go.mau.fi/whatsmeow/store"
@@ -57,6 +58,9 @@ type Engine struct {
 	statusMu      sync.Mutex
 	statusWebGen    atomic.Int64
 	postPairAndroid atomic.Bool
+	postPairMu      sync.Mutex
+	postPairReadyCh chan struct{}
+	postPairReady   bool
 	statusProgMu    sync.RWMutex
 	statusStage   string
 	statusPercent int
@@ -222,21 +226,25 @@ func configureAndroidDNS(dnsList string) {
 		}
 	}
 
-	for _, part := range strings.Split(dnsList, ",") {
-		addServer(part)
-	}
-	// Rock-solid public DNS fallbacks (Android has no /etc/resolv.conf)
+	// Prioritize fast anycast public DNS first so switching Wi-Fi <-> 4.5G/5G
+	// never blackholes UDP DNS queries on a stale private LAN router IP.
 	addServer("1.1.1.1:53")
 	addServer("8.8.8.8:53")
 	addServer("8.8.4.4:53")
 	addServer("9.9.9.9:53")
+	for _, part := range strings.Split(dnsList, ",") {
+		addServer(part)
+	}
 
+	var rr atomic.Uint32
 	net.DefaultResolver = &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-			d := &net.Dialer{Timeout: 4 * time.Second}
+			d := &net.Dialer{Timeout: 2500 * time.Millisecond}
+			start := int(rr.Add(1)-1) % len(servers)
 			var lastErr error
-			for _, srv := range servers {
+			for i := 0; i < len(servers); i++ {
+				srv := servers[(start+i)%len(servers)]
 				conn, err := d.DialContext(ctx, "udp", srv)
 				if err == nil {
 					return conn, nil
@@ -450,7 +458,10 @@ func setClientPlatform(android bool) {
 
 func (e *Engine) initWhatsApp() error {
 	osName := "Nyx"
+	requireFullSync := false
 	store.DeviceProps.Os = &osName
+	store.DeviceProps.PlatformType = waCompanionReg.DeviceProps_CHROME.Enum()
+	store.DeviceProps.RequireFullSync = &requireFullSync
 	ctx := context.Background()
 	waDB := filepath.Join(e.dataDir, "nyx_wa_session.db")
 	dsn := fmt.Sprintf("file:%s?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)", waDB)
@@ -510,6 +521,36 @@ func (e *Engine) resetWhatsAppSession() error {
 	return e.initWhatsApp()
 }
 
+func (e *Engine) resetPostPairReady() {
+	e.postPairMu.Lock()
+	defer e.postPairMu.Unlock()
+	e.postPairReady = false
+	e.postPairReadyCh = make(chan struct{})
+}
+
+func (e *Engine) getPostPairReadyCh() <-chan struct{} {
+	e.postPairMu.Lock()
+	defer e.postPairMu.Unlock()
+	if e.postPairReadyCh == nil {
+		e.postPairReadyCh = make(chan struct{})
+		if e.postPairReady {
+			close(e.postPairReadyCh)
+		}
+	}
+	return e.postPairReadyCh
+}
+
+func (e *Engine) markPostPairReady() {
+	e.postPairMu.Lock()
+	defer e.postPairMu.Unlock()
+	if !e.postPairReady {
+		e.postPairReady = true
+		if e.postPairReadyCh != nil {
+			close(e.postPairReadyCh)
+		}
+	}
+}
+
 func (e *Engine) onEvent(rawEvt any) {
 	switch evt := rawEvt.(type) {
 	case *events.Connected:
@@ -527,10 +568,16 @@ func (e *Engine) onEvent(rawEvt any) {
 		e.connMu.Unlock()
 		e.notifyUpdate()
 		if e.postPairAndroid.CompareAndSwap(true, false) {
-			// Let primary WhatsApp finish its "Masuk..." & initial sync on the clean WEB session
-			// before silently switching to ANDROID payload for View-Once delivery.
+			// Wait for primary WhatsApp to finish "Masuk..." & initial bootstrap HistorySync/OfflineSync
+			// (plus a clean 8s settle grace, or 45s safety ceiling) BEFORE silently switching to ANDROID
+			// payload for View-Once delivery — prevents cutting off mobile-data pairing mid-handshake.
+			readyCh := e.getPostPairReadyCh()
 			go func() {
-				time.Sleep(12 * time.Second)
+				select {
+				case <-readyCh:
+					time.Sleep(8 * time.Second)
+				case <-time.After(45 * time.Second):
+				}
 				e.statusMu.Lock()
 				defer e.statusMu.Unlock()
 				e.mu.RLock()
@@ -553,12 +600,16 @@ func (e *Engine) onEvent(rawEvt any) {
 	case *events.PairSuccess:
 		// Keep WEB platform during the immediate 515 post-pair reconnect so WhatsApp's
 		// "Masuk..." handshake completes cleanly without stalling or timing out.
+		e.resetPostPairReady()
 		e.postPairAndroid.Store(true)
 		e.mu.Lock()
 		e.pairingCode = ""
 		e.lastError = ""
 		e.mu.Unlock()
 		e.notifyUpdate()
+
+	case *events.HistorySync, *events.OfflineSyncCompleted:
+		e.markPostPairReady()
 
 	case *events.LoggedOut:
 		e.mu.Lock()
@@ -1380,11 +1431,24 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request) {
 	}
 
 	e.postPairAndroid.Store(false)
+	e.resetPostPairReady()
 	setClientPlatform(false)
-	// Always start from a fresh WEB WebSocket so retrying after a failed/slow attempt never reuses a stale socket
-	if cli.IsConnected() {
-		cli.Disconnect()
-		time.Sleep(300 * time.Millisecond)
+
+	// If an earlier unpaired attempt left a dirty keypair/socket, start from a fresh unpaired session
+	// so WhatsApp primary phone never stalls on "Masuk..." validating stale noise/adv keys.
+	e.mu.RLock()
+	hadPrevAttempt := e.pairingCode != ""
+	e.mu.RUnlock()
+	if hadPrevAttempt || cli.IsConnected() {
+		if rerr := e.resetWhatsAppSession(); rerr == nil {
+			e.mu.RLock()
+			cli = e.client
+			e.mu.RUnlock()
+			setClientPlatform(false)
+		} else if cli.IsConnected() {
+			cli.Disconnect()
+			time.Sleep(250 * time.Millisecond)
+		}
 	}
 	if err := cli.Connect(); err != nil {
 		// Auto-recover if WhatsApp remotely logged out / deleted the previous device store
@@ -1404,7 +1468,11 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	time.Sleep(1200 * time.Millisecond)
+	// Wait cleanly for the WebSocket handshake to settle (up to 3s) before requesting 8-digit code
+	for i := 0; i < 30 && !cli.IsConnected(); i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+	time.Sleep(400 * time.Millisecond)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
