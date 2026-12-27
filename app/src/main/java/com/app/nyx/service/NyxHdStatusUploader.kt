@@ -94,7 +94,7 @@ object NyxHdStatusUploader {
         height: Int,
         seconds: Int,
         thumbBytes: ByteArray,
-        onFinishedUi: (Result<Unit>) -> Unit = {}
+        onFinishedUi: (Result<String>) -> Unit = {}
     ) {
         val appCtx = context.applicationContext
         appContextRef = appCtx
@@ -130,7 +130,7 @@ object NyxHdStatusUploader {
 
         uploadJob?.cancel()
         uploadJob = scope.launch {
-            val result: Result<Unit> = try {
+            val result: Result<String> = try {
                 client.postHdStatus(
                     context = appCtx,
                     uri = uri,
