@@ -43,6 +43,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,6 +55,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -73,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.nyx.data.EngineStatus
 import com.app.nyx.ui.components.NyxGhostPeekIcon
+import com.app.nyx.ui.components.NyxIcons
 import com.app.nyx.ui.components.bouncyClickable
 import com.app.nyx.ui.theme.LocalNyxPalette
 import com.app.nyx.ui.theme.NyxMonoFontFamily
@@ -113,8 +117,27 @@ fun PairingSheet(
 
     var phone by remember { mutableStateOf(initialPhone) }
     var loading by remember { mutableStateOf(false) }
-    var code by remember(status.pairingCode) { mutableStateOf(status.pairingCode) }
+    var code by remember { mutableStateOf(status.pairingCode) }
+    var dismissedServerCode by remember { mutableStateOf<String?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    val phoneFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(status.pairingCode) {
+        if (status.pairingCode.isNotBlank() && status.pairingCode != dismissedServerCode) {
+            code = status.pairingCode
+        }
+    }
+
+    fun resetToEditNumber() {
+        dismissedServerCode = status.pairingCode.ifBlank { code }.ifBlank { null }
+        code = ""
+        errorMsg = null
+        scope.launch {
+            delay(60L)
+            runCatching { phoneFocusRequester.requestFocus() }
+            keyboardController?.show()
+        }
+    }
 
     val connectedPhone = remember(status.jid, status.pushName) {
         val raw = status.jid.substringBefore("@").substringBefore(":").filter { it.isDigit() }
@@ -201,40 +224,74 @@ fun PairingSheet(
 
                         Spacer(Modifier.height(16.dp))
 
-                        Box(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(c.background)
                                 .border(1.dp, c.hairlineStrong, RoundedCornerShape(12.dp))
-                                .padding(horizontal = 14.dp),
-                            contentAlignment = Alignment.CenterStart
+                                .padding(start = 14.dp, end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (phone.isEmpty()) {
-                                Text(
-                                    text = "Nomor WhatsApp (cth: 6281234567890)",
-                                    color = c.textMuted,
-                                    fontSize = 14.sp
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (phone.isEmpty()) {
+                                    Text(
+                                        text = "Nomor WhatsApp (cth: 6281234567890)",
+                                        color = c.textMuted,
+                                        fontSize = 14.sp
+                                    )
+                                }
+                                BasicTextField(
+                                    value = phone,
+                                    onValueChange = { next ->
+                                        val filtered = next.filter { it.isDigit() || it == '+' }
+                                        if (filtered != phone) {
+                                            phone = filtered
+                                            errorMsg = null
+                                            if (code.isNotBlank()) {
+                                                dismissedServerCode = status.pairingCode.ifBlank { code }.ifBlank { null }
+                                                code = ""
+                                            }
+                                        }
+                                    },
+                                    enabled = !loading,
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                    textStyle = TextStyle(
+                                        color = c.textPrimary,
+                                        fontFamily = NyxMonoFontFamily,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    cursorBrush = SolidColor(c.accent),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusRequester(phoneFocusRequester)
                                 )
                             }
-                            BasicTextField(
-                                value = phone,
-                                onValueChange = { next ->
-                                    phone = next.filter { it.isDigit() || it == '+' }
-                                    errorMsg = null
-                                },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                                textStyle = TextStyle(
-                                    color = c.textPrimary,
-                                    fontFamily = NyxMonoFontFamily,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium
-                                ),
-                                cursorBrush = SolidColor(c.accent),
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            if (phone.isNotEmpty() && !loading) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .bouncyClickable {
+                                            phone = ""
+                                            resetToEditNumber()
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = NyxIcons.Close,
+                                        contentDescription = "Hapus nomor",
+                                        tint = c.textMuted,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
                         }
 
                         if (code.isNotBlank()) {
@@ -307,6 +364,7 @@ fun PairingSheet(
                                             val res = onRequestPair(digits)
                                             loading = false
                                             res.onSuccess { got ->
+                                                dismissedServerCode = null
                                                 code = got
                                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                                 cm.setPrimaryClip(ClipData.newPlainText("Nyx Pairing Code", got.replace("-", "")))
@@ -331,6 +389,29 @@ fun PairingSheet(
                                     color = c.ctaText,
                                     fontSize = 14.5.sp,
                                     fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        if (code.isNotBlank() && !loading) {
+                            Spacer(Modifier.height(10.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(c.background)
+                                    .border(1.dp, c.hairlineStrong, RoundedCornerShape(12.dp))
+                                    .bouncyClickable(scaleDown = 0.98f) {
+                                        resetToEditNumber()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Ganti Nomor",
+                                    color = c.textSecondary,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium
                                 )
                             }
                         }
