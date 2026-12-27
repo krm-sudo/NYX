@@ -1471,7 +1471,200 @@ private fun BeeperMessageBubble(
         ) {
 
             when {
-                // 1. Forensic Deleted Intercept Card (3dp crimson left bar, mono header)
+                // 1a. WhatsApp-Style Audio / Voice Note (VN) Bubble (normal & deleted — stays fully playable with Dihapus badge)
+                msg.mediaType == "audio" -> {
+                    AudioMessageBubble(
+                        msg = msg,
+                        audioState = audioState,
+                        showGroupSender = showGroupSender,
+                        senderTint = senderTint,
+                        hasActiveSelection = hasActiveSelection,
+                        onDismissSelection = onDismissSelection,
+                        onLongPress = onLongPress,
+                        quotedContent = if (hasQuoted) {
+                            {
+                                QuotedReplyCard(
+                                    sender = msg.quotedSender,
+                                    text = msg.quotedText,
+                                    modifier = Modifier.padding(bottom = 6.dp)
+                                )
+                            }
+                        } else null
+                    )
+                }
+
+                // 1b. WhatsApp-Style Document Bubble (normal & deleted — keeps file card intact with Dihapus badge)
+                msg.mediaType == "document" -> {
+                    val docFile = remember(msg.mediaPath) {
+                        if (msg.mediaPath.isNotBlank()) File(msg.mediaPath) else null
+                    }
+                    val fileExists = docFile != null && docFile.exists() && docFile.length() > 0L
+                    val rawFileName = remember(msg.mediaPath, msg.text) {
+                        val fromPath = docFile?.name?.takeIf { it.isNotBlank() && !it.startsWith("nyx_") }
+                        when {
+                            !fromPath.isNullOrBlank() -> fromPath
+                            msg.text.isNotBlank() -> msg.text.lineSequence().firstOrNull()?.take(48) ?: "Dokumen"
+                            else -> docFile?.name?.ifBlank { "Dokumen" } ?: "Dokumen"
+                        }
+                    }
+                    val extLabel = remember(rawFileName, msg.mediaPath) {
+                        val candidate = rawFileName.substringAfterLast('.', "").ifBlank {
+                            msg.mediaPath.substringAfterLast('.', "")
+                        }
+                        candidate.uppercase().take(4).ifBlank { "FILE" }
+                    }
+                    val sizeLabel = remember(msg.mediaPath, fileExists) {
+                        if (fileExists && docFile != null) {
+                            val b = docFile.length()
+                            when {
+                                b < 1024L -> "$b B"
+                                b < 1024L * 1024L -> "${b / 1024L} KB"
+                                else -> String.format(java.util.Locale.US, "%.1f MB", b / (1024.0 * 1024.0))
+                            }
+                        } else ""
+                    }
+                    val docShape = when {
+                        msg.isDeleted -> RoundedCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomEnd = 14.dp, bottomStart = 4.dp)
+                        msg.isFromMe -> RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 4.dp, bottomStart = 16.dp)
+                        else -> RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 4.dp)
+                    }
+                    val docBg = when {
+                        msg.isDeleted -> c.surface
+                        msg.isFromMe -> c.bubbleOutgoing
+                        else -> c.bubbleIncoming
+                    }
+                    val docStroke = when {
+                        msg.isDeleted -> c.divider
+                        msg.isFromMe -> c.accentBorder
+                        else -> c.divider
+                    }
+                    val crimson = c.danger
+                    Column(
+                        modifier = Modifier
+                            .width(248.dp)
+                            .clip(docShape)
+                            .background(docBg)
+                            .border(1.dp, docStroke, docShape)
+                            .then(
+                                if (msg.isDeleted) {
+                                    Modifier.drawBehind {
+                                        drawRect(
+                                            color = crimson,
+                                            topLeft = Offset.Zero,
+                                            size = Size(3.dp.toPx(), size.height)
+                                        )
+                                    }
+                                } else Modifier
+                            )
+                            .combinedClickable(
+                                onClick = {
+                                    if (hasActiveSelection) onDismissSelection()
+                                    else if (msg.mediaPath.isNotBlank()) onPreviewMedia()
+                                },
+                                onLongClick = onLongPress
+                            )
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        if (showGroupSender) {
+                            Text(
+                                text = msg.senderName,
+                                color = senderTint,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(bottom = 5.dp)
+                            )
+                        }
+                        if (hasQuoted) {
+                            QuotedReplyCard(
+                                sender = msg.quotedSender,
+                                text = msg.quotedText,
+                                modifier = Modifier.padding(bottom = 6.dp)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(c.surfaceElevated)
+                                .border(1.dp, c.divider, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(c.accentSoft)
+                                    .border(1.dp, c.accentBorder, RoundedCornerShape(9.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = extLabel,
+                                    color = c.accent,
+                                    fontFamily = NyxMonoFontFamily,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = rawFileName,
+                                    color = c.textPrimary,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (sizeLabel.isNotBlank()) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = "$extLabel · $sizeLabel",
+                                        color = c.textMuted,
+                                        fontFamily = NyxMonoFontFamily,
+                                        fontSize = 10.5.sp
+                                    )
+                                }
+                            }
+                        }
+                        if (msg.text.isNotBlank() && msg.text != rawFileName) {
+                            Text(
+                                text = msg.text,
+                                color = c.textPrimary,
+                                fontSize = 14.sp,
+                                lineHeight = 19.sp,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (msg.isDeleted) {
+                                Text(
+                                    text = "Dihapus · ",
+                                    color = c.danger,
+                                    fontFamily = NyxMonoFontFamily,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Text(
+                                text = formatChatTime(msg.timestamp),
+                                color = c.textMuted,
+                                fontFamily = NyxMonoFontFamily,
+                                fontSize = 10.5.sp
+                            )
+                        }
+                    }
+                }
+
+                // 1c. Forensic Deleted Intercept Card (3dp crimson left bar, mono header)
                 msg.isDeleted -> {
                     val shape = RoundedCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomEnd = 14.dp, bottomStart = 4.dp)
                     val crimson = c.danger
@@ -1658,7 +1851,16 @@ private fun BeeperMessageBubble(
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = msg.text.ifBlank { "Media dihapus" },
+                                text = msg.text.ifBlank {
+                                    when (msg.mediaType) {
+                                        "image" -> "Foto"
+                                        "video" -> "Video"
+                                        "sticker" -> "Stiker"
+                                        "audio" -> if (msg.isPtt) "Pesan Suara" else "Audio"
+                                        "document" -> "Dokumen"
+                                        else -> "Pesan"
+                                    }
+                                },
                                 color = c.textPrimary,
                                 fontSize = 14.5.sp,
                                 lineHeight = 20.sp
@@ -1752,28 +1954,6 @@ private fun BeeperMessageBubble(
                             )
                         }
                     }
-                }
-
-                // 1c. WhatsApp-Style Audio / Voice Note (VN) Bubble with Play/Pause + Waveform
-                msg.mediaType == "audio" && !msg.isDeleted -> {
-                    AudioMessageBubble(
-                        msg = msg,
-                        audioState = audioState,
-                        showGroupSender = showGroupSender,
-                        senderTint = senderTint,
-                        hasActiveSelection = hasActiveSelection,
-                        onDismissSelection = onDismissSelection,
-                        onLongPress = onLongPress,
-                        quotedContent = if (hasQuoted) {
-                            {
-                                QuotedReplyCard(
-                                    sender = msg.quotedSender,
-                                    text = msg.quotedText,
-                                    modifier = Modifier.padding(bottom = 6.dp)
-                                )
-                            }
-                        } else null
-                    )
                 }
 
                 // 2. Media / 1x Captured Media Card (Nested radius 16dp outer -> 12dp inner)

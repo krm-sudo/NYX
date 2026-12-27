@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -423,13 +424,22 @@ fun AudioMessageBubble(
         else -> if (msg.isPtt) "VN" else "Audio"
     }
 
-    val shape = if (msg.isFromMe) {
-        RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 4.dp, bottomStart = 16.dp)
-    } else {
-        RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 4.dp)
+    val shape = when {
+        msg.isDeleted -> RoundedCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomEnd = 14.dp, bottomStart = 4.dp)
+        msg.isFromMe -> RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 4.dp, bottomStart = 16.dp)
+        else -> RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 4.dp)
     }
-    val bg = if (msg.isFromMe) c.bubbleOutgoing else c.bubbleIncoming
-    val stroke = if (msg.isFromMe || msg.isViewOnce) c.accentBorder else c.divider
+    val bg = when {
+        msg.isDeleted -> c.surface
+        msg.isFromMe -> c.bubbleOutgoing
+        else -> c.bubbleIncoming
+    }
+    val stroke = when {
+        msg.isDeleted -> c.divider
+        msg.isFromMe || msg.isViewOnce -> c.accentBorder
+        else -> c.divider
+    }
+    val crimson = c.danger
     val activeBarColor = c.accent
     val inactiveBarColor = c.textMuted.copy(alpha = 0.34f)
 
@@ -439,6 +449,17 @@ fun AudioMessageBubble(
             .clip(shape)
             .background(bg)
             .border(1.dp, stroke, shape)
+            .then(
+                if (msg.isDeleted) {
+                    Modifier.drawBehind {
+                        drawRect(
+                            color = crimson,
+                            topLeft = Offset.Zero,
+                            size = Size(3.dp.toPx(), size.height)
+                        )
+                    }
+                } else Modifier
+            )
             .combinedClickable(
                 onClick = {
                     if (hasActiveSelection) {
@@ -577,12 +598,26 @@ fun AudioMessageBubble(
                         }
                     }
 
-                    Text(
-                        text = formatChatTime(msg.timestamp),
-                        color = c.textMuted,
-                        fontFamily = NyxMonoFontFamily,
-                        fontSize = 10.5.sp
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (msg.isDeleted) {
+                            Text(
+                                text = "Dihapus ·",
+                                color = c.danger,
+                                fontFamily = NyxMonoFontFamily,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            text = formatChatTime(msg.timestamp),
+                            color = c.textMuted,
+                            fontFamily = NyxMonoFontFamily,
+                            fontSize = 10.5.sp
+                        )
+                    }
                 }
             }
         }

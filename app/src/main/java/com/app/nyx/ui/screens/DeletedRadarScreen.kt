@@ -413,10 +413,12 @@ fun DeletedRadarScreen(
                                         Text(
                                             text = when {
                                                 msg.text.isNotBlank() -> msg.text
-                                                msg.mediaType == "image" -> "Foto dihapus"
-                                                msg.mediaType == "video" -> "Video dihapus"
-                                                msg.mediaType == "audio" -> "Pesan suara dihapus"
-                                                else -> "Media dihapus"
+                                                msg.mediaType == "image" -> "Foto"
+                                                msg.mediaType == "video" -> "Video"
+                                                msg.mediaType == "sticker" -> "Stiker"
+                                                msg.mediaType == "audio" -> if (msg.isPtt) "Pesan Suara" else "Audio"
+                                                msg.mediaType == "document" -> "Dokumen"
+                                                else -> "Pesan"
                                             },
                                             color = c.textSecondary,
                                             fontSize = 14.sp,
