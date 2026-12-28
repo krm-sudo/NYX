@@ -137,8 +137,8 @@ fun SettingsScreen(
     }
 
     val isPaired = status.loggedIn || status.jid.isNotBlank()
-    val isLive = shieldEnabled && status.loggedIn
-    val isConnecting = shieldEnabled && isPaired && !status.loggedIn
+    val isLive = shieldEnabled && status.engineReachable && status.connected && status.loggedIn
+    val isConnecting = shieldEnabled && isPaired && !isLive
 
     val connectedPhoneLabel = remember(status.jid, status.pushName, isPaired) {
         if (!isPaired) {
@@ -248,12 +248,36 @@ fun SettingsScreen(
             BeeperSettingRow(
                 icon = NyxIcons.ViewOnceEye,
                 title = "Nyx Shield",
-                onClick = { onToggleShield(!shieldEnabled) },
+                onClick = {
+                    if (!isPaired) {
+                        onToggleShield(true)
+                    } else {
+                        onToggleShield(!shieldEnabled)
+                    }
+                },
                 trailing = {
-                    NyxIosSwitch(
-                        checked = shieldEnabled,
-                        onCheckedChange = onToggleShield
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!isPaired) {
+                            Text(
+                                text = "Tautkan dulu",
+                                color = c.textMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+                        NyxIosSwitch(
+                            checked = isPaired && shieldEnabled,
+                            onCheckedChange = { want ->
+                                if (!isPaired) {
+                                    onToggleShield(true)
+                                } else {
+                                    onToggleShield(want)
+                                }
+                            }
+                        )
+                    }
                 }
             )
             BeeperRowDivider()

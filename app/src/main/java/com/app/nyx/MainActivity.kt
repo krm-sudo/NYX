@@ -239,6 +239,7 @@ private fun NyxRoot(
     onSetEngineRunning: (Boolean) -> Unit
 ) {
     var shieldEnabled by remember { mutableStateOf(prefs.shieldEnabled) }
+    var pairingEngineActive by remember { mutableStateOf(false) }
     var lockMode by remember { mutableStateOf(prefs.lockMode) }
     var isLocked by remember {
         mutableStateOf(
@@ -416,7 +417,7 @@ private fun NyxRoot(
             launch {
                 var lastSeq = 0L
                 while (isActive) {
-                    if (prefs.shieldEnabled) {
+                    if (prefs.shieldEnabled || pairingEngineActive) {
                         val nextSeq = client.waitForUpdate(lastSeq)
                         if (nextSeq != null && nextSeq != lastSeq) {
                             lastSeq = nextSeq
@@ -586,18 +587,22 @@ private fun NyxRoot(
                         pinnedJids = pinnedJids,
                         archivedJids = archivedJids,
                         onToggleShield = { enable ->
-                            shieldEnabled = enable
-                            prefs.shieldEnabled = enable
-                            onSetEngineRunning(enable)
-                            if (!enable) engineStatus = engineStatus.copy(connected = false, engineReachable = false)
+                            val isPairedNow = engineStatus.loggedIn || engineStatus.jid.isNotBlank()
+                            if (enable && !isPairedNow) {
+                                Toast.makeText(context, "Tautkan nomor WhatsApp terlebih dahulu", Toast.LENGTH_SHORT).show()
+                            } else {
+                                shieldEnabled = enable
+                                prefs.shieldEnabled = enable
+                                onSetEngineRunning(enable)
+                                if (!enable) engineStatus = engineStatus.copy(connected = false, engineReachable = false)
+                            }
                         },
                         onOpenChat = { activeChat = it },
                         onOpenStatus = { statusStartAtEnd = false; activeStatusGroup = it },
                         onOpenHdStatus = { showHdStatus = true },
                         onOpenPairing = {
-                            if (!shieldEnabled) {
-                                shieldEnabled = true
-                                prefs.shieldEnabled = true
+                            if (!shieldEnabled && !pairingEngineActive) {
+                                pairingEngineActive = true
                                 onSetEngineRunning(true)
                             }
                             showPairing = true
@@ -720,10 +725,15 @@ private fun NyxRoot(
                             wallpaperVersion++
                         },
                         onToggleShield = { enable ->
-                            shieldEnabled = enable
-                            prefs.shieldEnabled = enable
-                            onSetEngineRunning(enable)
-                            if (!enable) engineStatus = engineStatus.copy(connected = false, engineReachable = false)
+                            val isPairedNow = engineStatus.loggedIn || engineStatus.jid.isNotBlank()
+                            if (enable && !isPairedNow) {
+                                Toast.makeText(context, "Tautkan nomor WhatsApp terlebih dahulu", Toast.LENGTH_SHORT).show()
+                            } else {
+                                shieldEnabled = enable
+                                prefs.shieldEnabled = enable
+                                onSetEngineRunning(enable)
+                                if (!enable) engineStatus = engineStatus.copy(connected = false, engineReachable = false)
+                            }
                         },
                         onChangeLockMode = { mode, pin ->
                             if (!pin.isNullOrBlank()) prefs.setPin(pin)
@@ -731,9 +741,8 @@ private fun NyxRoot(
                             prefs.lockMode = mode
                         },
                         onOpenPairing = {
-                            if (!shieldEnabled) {
-                                shieldEnabled = true
-                                prefs.shieldEnabled = true
+                            if (!shieldEnabled && !pairingEngineActive) {
+                                pairingEngineActive = true
                                 onSetEngineRunning(true)
                             }
                             showPairing = true
@@ -764,6 +773,10 @@ private fun NyxRoot(
                                         runCatching { java.io.File(context.filesDir, name).delete() }
                                     }
                                 }
+                                shieldEnabled = false
+                                prefs.shieldEnabled = false
+                                pairingEngineActive = false
+                                onSetEngineRunning(false)
                                 refreshAll(forceFull = true)
                                 Toast.makeText(context, "Tautan WhatsApp diputuskan", Toast.LENGTH_SHORT).show()
                             }
@@ -1054,18 +1067,46 @@ private fun NyxRoot(
                 }
             }
 
+            // Auto-enable Nyx Shield the moment pairing succeeds
+            LaunchedEffect(engineStatus.loggedIn) {
+                if (engineStatus.loggedIn && pairingEngineActive) {
+                    pairingEngineActive = false
+                    if (!shieldEnabled) {
+                        shieldEnabled = true
+                        prefs.shieldEnabled = true
+                    }
+                }
+            }
+
             // WhatsApp 8-Digit Pairing Sheet
             if (showPairing) {
                 PairingSheet(
                     status = engineStatus,
                     initialPhone = prefs.lastPhoneInput,
                     onRequestPair = { phone ->
-                        val res = client.requestPairCode(phone)
+                        if (!shieldEnabled && !pairingEngineActive) {
+                            pairingEngineActive = true
+                            onSetEngineRunning(true)
+                        }
+                        var res = client.requestPairCode(phone)
+                        var retries = 0
+                        while (!res.ok && res.error.contains("belum siap", ignoreCase = true) && retries < 6) {
+                            delay(500L)
+                            res = client.requestPairCode(phone)
+                            retries++
+                        }
                         if (res.ok) Result.success(res.code)
                         else Result.failure(Exception(res.error.ifBlank { "Gagal membuat kode pairing" }))
                     },
                     onSavePhone = { prefs.lastPhoneInput = it },
-                    onDismiss = { showPairing = false }
+                    onDismiss = {
+                        showPairing = false
+                        val isPairedNow = engineStatus.loggedIn || engineStatus.jid.isNotBlank()
+                        if (!isPairedNow && !shieldEnabled && pairingEngineActive) {
+                            pairingEngineActive = false
+                            onSetEngineRunning(false)
+                        }
+                    }
                 )
             }
 

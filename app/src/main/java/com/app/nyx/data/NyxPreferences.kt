@@ -41,7 +41,7 @@ class NyxPreferences(context: Context) {
         }
 
     var shieldEnabled: Boolean
-        get() = prefs.getBoolean(KEY_SHIELD_ENABLED, true)
+        get() = prefs.getBoolean(KEY_SHIELD_ENABLED, false)
         set(value) {
             prefs.edit().putBoolean(KEY_SHIELD_ENABLED, value).apply()
         }

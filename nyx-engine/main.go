@@ -59,6 +59,8 @@ type Engine struct {
 	statusWebGen    atomic.Int64
 	postPairAndroid atomic.Bool
 	pairingUntil    atomic.Int64
+	syncMu          sync.Mutex
+	offlineSyncCh   chan struct{}
 	statusProgMu    sync.RWMutex
 	statusStage   string
 	statusPercent int
@@ -565,12 +567,19 @@ func (e *Engine) onEvent(rawEvt any) {
 		e.connMu.Unlock()
 		e.notifyUpdate()
 		if e.postPairAndroid.CompareAndSwap(true, false) {
-			// Keep pairingUntil locked through the entire 12s "Masuk..." window so nothing interrupts it
-			e.pairingUntil.Store(time.Now().Add(18 * time.Second).Unix())
-			// Let primary WhatsApp finish its "Masuk..." & initial sync on the clean WEB session
+			// Wait for WhatsApp's OfflineSyncCompleted ("Masuk..." done) + 3s grace (max 25s)
 			// before silently switching to ANDROID payload for View-Once delivery.
+			e.pairingUntil.Store(time.Now().Add(32 * time.Second).Unix())
+			e.syncMu.Lock()
+			syncCh := make(chan struct{})
+			e.offlineSyncCh = syncCh
+			e.syncMu.Unlock()
 			go func() {
-				time.Sleep(12 * time.Second)
+				select {
+				case <-syncCh:
+					time.Sleep(3 * time.Second)
+				case <-time.After(25 * time.Second):
+				}
 				e.statusMu.Lock()
 				defer e.statusMu.Unlock()
 				e.mu.RLock()
@@ -582,8 +591,15 @@ func (e *Engine) onEvent(rawEvt any) {
 				}
 				setClientPlatform(true)
 				cli.Disconnect()
-				_ = cli.Connect()
+				time.Sleep(400 * time.Millisecond)
+				for attempt := 0; attempt < 3; attempt++ {
+					if err := cli.Connect(); err == nil {
+						break
+					}
+					time.Sleep(1500 * time.Millisecond)
+				}
 				e.pairingUntil.Store(0)
+				e.notifyUpdate()
 				go e.flushPendingDownloads()
 			}()
 		} else if time.Now().Unix() >= e.pairingUntil.Load() {
@@ -619,6 +635,15 @@ func (e *Engine) onEvent(rawEvt any) {
 
 	case *events.Message:
 		e.handleIncomingMessage(evt)
+
+	case *events.OfflineSyncCompleted:
+		e.syncMu.Lock()
+		if e.offlineSyncCh != nil {
+			close(e.offlineSyncCh)
+			e.offlineSyncCh = nil
+		}
+		e.syncMu.Unlock()
+		e.notifyUpdate()
 
 	case *events.Disconnected, *events.StreamReplaced:
 		e.notifyUpdate()
@@ -1736,7 +1761,7 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	time.Sleep(1200 * time.Millisecond)
+	time.Sleep(600 * time.Millisecond)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
