@@ -115,7 +115,7 @@ fun SettingsScreen(
                 if (granted && !hasAutoVault) {
                     hasAutoVault = true
                     scope.launch {
-                        val restored = NyxAutoVault.autoRestoreIfNeeded(context)
+                        val restored = NyxAutoVault.autoRestoreIfNeeded(context, forceMerge = true)
                         if (restored) {
                             Toast.makeText(context, "Arsip chat & media berhasil dipulihkan", Toast.LENGTH_SHORT).show()
                         } else {

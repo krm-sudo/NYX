@@ -115,14 +115,106 @@ object NyxAutoVault {
         }.getOrDefault(0)
     }
 
+    private val MERGE_TABLES = listOf(
+        "messages",
+        "statuses",
+        "chat_read_state",
+        "saved_chats",
+        "message_reactions"
+    )
+
+    private fun getTableColumns(db: SQLiteDatabase, schema: String, table: String): List<String> {
+        return runCatching {
+            val cols = mutableListOf<String>()
+            db.rawQuery("PRAGMA $schema.table_info($table)", null).use { c ->
+                val nameIdx = c.getColumnIndex("name")
+                while (c.moveToNext()) {
+                    if (nameIdx >= 0) {
+                        val name = c.getString(nameIdx)
+                        if (!name.isNullOrBlank()) cols.add(name)
+                    }
+                }
+            }
+            cols
+        }.getOrDefault(emptyList())
+    }
+
     /**
-     * Automatically restores chats + photos + View-Once + avatars + statuses from /Documents/NYX/
-     * whenever internal DB has 0 messages while /Documents/NYX/ has saved messages.
+     * Safely merges missing rows from external /Documents/NYX/nyx_vault.db into internal DB
+     * using SQLite ATTACH + INSERT OR IGNORE on intersecting columns (migration-safe).
      */
-    suspend fun autoRestoreIfNeeded(context: Context): Boolean = withContext(Dispatchers.IO) {
+    private fun mergeExternalDbIntoInternal(intDb: File, extDb: File): Int {
+        val beforeCount = countMessagesInDb(intDb)
+        return runCatching {
+            SQLiteDatabase.openDatabase(
+                intDb.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+            ).use { db ->
+                runCatching { db.rawQuery("PRAGMA busy_timeout = 5000", null).close() }
+                val escapedPath = extDb.absolutePath.replace("'", "''")
+                db.execSQL("ATTACH DATABASE '$escapedPath' AS ext_vault")
+                try {
+                    db.beginTransaction()
+                    try {
+                        MERGE_TABLES.forEach { table ->
+                            val mainCols = getTableColumns(db, "main", table)
+                            val extCols = getTableColumns(db, "ext_vault", table).toHashSet()
+                            val commonCols = mainCols.filter { it in extCols }
+                            if (commonCols.isNotEmpty()) {
+                                val colList = commonCols.joinToString(", ") { "`$it`" }
+                                db.execSQL(
+                                    "INSERT OR IGNORE INTO main.$table ($colList) SELECT $colList FROM ext_vault.$table"
+                                )
+                            }
+                        }
+                        db.setTransactionSuccessful()
+                    } finally {
+                        db.endTransaction()
+                    }
+                } finally {
+                    runCatching { db.execSQL("DETACH DATABASE ext_vault") }
+                }
+            }
+            val afterCount = countMessagesInDb(intDb)
+            (afterCount - beforeCount).coerceAtLeast(0)
+        }.getOrDefault(0)
+    }
+
+    private fun restoreMissingMedia(extRoot: File, intRoot: File): Boolean {
+        var copiedAny = false
+        SYNC_DIRS.forEach { dirName ->
+            val srcDir = File(extRoot, dirName)
+            val dstDir = File(intRoot, dirName).apply { mkdirs() }
+            if (srcDir.exists() && srcDir.isDirectory) {
+                srcDir.listFiles()?.forEach { f ->
+                    if (f.isFile && f.name != ".nomedia") {
+                        val restoredName = f.name.removeSuffix(VAULT_SUFFIX)
+                        val target = File(dstDir, restoredName)
+                        if (!target.exists() || target.length() == 0L) {
+                            runCatching {
+                                f.copyTo(target, overwrite = true)
+                                copiedAny = true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return copiedAny
+    }
+
+    /**
+     * Automatically restores chats + photos + View-Once + avatars + statuses from /Documents/NYX/:
+     * - Full copy if internal DB has 0 messages (fresh install / reset).
+     * - Safe SQLite ATTACH + INSERT OR IGNORE merge if internal DB already has newer messages.
+     */
+    suspend fun autoRestoreIfNeeded(
+        context: Context,
+        forceMerge: Boolean = false
+    ): Boolean = withContext(Dispatchers.IO) {
         if (!hasStorageAccess(context)) return@withContext false
-        if (startupRestoreDone) return@withContext false
-        startupRestoreDone = true
+        if (!forceMerge && startupRestoreDone) return@withContext false
         syncMutex.withLock {
             runCatching {
                 lastSyncedStamp = ""
@@ -132,40 +224,33 @@ object NyxAutoVault {
                 }
                 val extDb = File(extRoot, "nyx_vault.db")
                 val extCount = countMessagesInDb(extDb)
-                if (extCount <= 0) return@withLock false
+                if (extCount <= 0) {
+                    startupRestoreDone = true
+                    return@withLock false
+                }
 
                 val intRoot = internalEngineDir(context)
                 val intDb = File(intRoot, "nyx_vault.db")
                 val intCount = countMessagesInDb(intDb)
 
-                // Only auto-restore if internal vault is empty (fresh install / reset)
-                if (intCount > 0) return@withLock false
-
-                File(intRoot, "nyx_vault.db-wal").delete()
-                File(intRoot, "nyx_vault.db-shm").delete()
-
-                DB_FILES.forEach { name ->
-                    val src = File(extRoot, name)
-                    if (src.exists() && src.isFile) {
-                        src.copyTo(File(intRoot, name), overwrite = true)
-                    }
-                }
-                SYNC_DIRS.forEach { dirName ->
-                    val srcDir = File(extRoot, dirName)
-                    val dstDir = File(intRoot, dirName).apply { mkdirs() }
-                    if (srcDir.exists() && srcDir.isDirectory) {
-                        srcDir.listFiles()?.forEach { f ->
-                            if (f.isFile && f.name != ".nomedia") {
-                                val restoredName = f.name.removeSuffix(VAULT_SUFFIX)
-                                val target = File(dstDir, restoredName)
-                                if (!target.exists() || target.length() != f.length()) {
-                                    f.copyTo(target, overwrite = true)
-                                }
-                            }
+                val restored = if (intCount == 0) {
+                    File(intRoot, "nyx_vault.db-wal").delete()
+                    File(intRoot, "nyx_vault.db-shm").delete()
+                    DB_FILES.forEach { name ->
+                        val src = File(extRoot, name)
+                        if (src.exists() && src.isFile) {
+                            src.copyTo(File(intRoot, name), overwrite = true)
                         }
                     }
+                    restoreMissingMedia(extRoot, intRoot)
+                    true
+                } else {
+                    val insertedRows = mergeExternalDbIntoInternal(intDb, extDb)
+                    val copiedMedia = restoreMissingMedia(extRoot, intRoot)
+                    insertedRows > 0 || copiedMedia
                 }
-                true
+                startupRestoreDone = true
+                restored
             }.getOrDefault(false)
         }
     }
@@ -205,7 +290,7 @@ object NyxAutoVault {
 
                 val intCount = countMessagesInDb(intDb)
                 val extCount = countMessagesInDb(extDb)
-                if (!forceAllowEmpty && intCount == 0 && extCount > 0) {
+                if (!forceAllowEmpty && intCount < extCount) {
                     return@withLock false
                 }
 
