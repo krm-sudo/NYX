@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +55,29 @@ object NyxHdStatusUploader {
 
     @Volatile
     private var lastNotifUpdateMs: Long = 0L
+
+    @Volatile
+    private var uploadWakeLock: PowerManager.WakeLock? = null
+
+    private fun acquireUploadWakeLock(context: Context) {
+        runCatching {
+            releaseUploadWakeLock()
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NYX:HdStatusUpload")
+            wl.setReferenceCounted(false)
+            wl.acquire(4L * 60L * 1000L)
+            uploadWakeLock = wl
+        }
+    }
+
+    private fun releaseUploadWakeLock() {
+        runCatching {
+            uploadWakeLock?.let { wl ->
+                if (wl.isHeld) wl.release()
+            }
+            uploadWakeLock = null
+        }
+    }
 
     var isPosting by mutableStateOf(false)
         private set
@@ -129,6 +153,7 @@ object NyxHdStatusUploader {
         }
 
         uploadJob?.cancel()
+        acquireUploadWakeLock(appCtx)
         uploadJob = scope.launch {
             val result: Result<String> = try {
                 client.postHdStatus(
@@ -151,6 +176,7 @@ object NyxHdStatusUploader {
                     }
                 )
             } catch (ce: CancellationException) {
+                releaseUploadWakeLock()
                 cleanupTmpFiles(appCtx)
                 isPosting = false
                 uploadPercent = 0
@@ -161,6 +187,7 @@ object NyxHdStatusUploader {
                 throw ce
             }
 
+            releaseUploadWakeLock()
             cleanupTmpFiles(appCtx)
             isPosting = false
             pollJob?.cancel()
@@ -200,6 +227,7 @@ object NyxHdStatusUploader {
 
     fun cancelUpload(context: Context? = null) {
         val ctx = context?.applicationContext ?: appContextRef
+        releaseUploadWakeLock()
         uploadJob?.cancel()
         uploadJob = null
         pollJob?.cancel()

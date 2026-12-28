@@ -2855,6 +2855,7 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 	widthVal, _ := strconv.ParseUint(strings.TrimSpace(r.FormValue("width")), 10, 32)
 	heightVal, _ := strconv.ParseUint(strings.TrimSpace(r.FormValue("height")), 10, 32)
 	secondsVal, _ := strconv.ParseUint(strings.TrimSpace(r.FormValue("seconds")), 10, 32)
+	expectedSizeVal, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("expectedSize")), 10, 64)
 
 	file, _, err := r.FormFile("file")
 	if err != nil {
@@ -2875,6 +2876,13 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 	if len(data) > maxStatusBytes {
 		w.WriteHeader(http.StatusRequestEntityTooLarge)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Ukuran file maksimal 64 MB"})
+		return
+	}
+	if expectedSizeVal > 0 && int64(len(data)) != expectedSizeVal {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"error": fmt.Sprintf("File media terpotong saat dikirim ke engine (%d/%d byte). Posting dibatalkan agar video tidak rusak.", len(data), expectedSizeVal),
+		})
 		return
 	}
 
@@ -3011,6 +3019,13 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if uploaded.FileLength > 0 && uploaded.FileLength != uint64(len(data)) {
+		w.WriteHeader(http.StatusBadGateway)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"error": fmt.Sprintf("Ukuran hasil unggahan tidak cocok (%d/%d byte). Posting dibatalkan agar video tidak rusak.", uploaded.FileLength, len(data)),
+		})
+		return
+	}
 	urlStr := uploaded.URL
 	directPath := uploaded.DirectPath
 	fileLen := uploaded.FileLength

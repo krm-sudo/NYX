@@ -328,25 +328,59 @@ class NyxEngineClient(private val token: String) {
                 error("Ukuran file maksimal 64 MB")
             }
 
-            // Stream raw bytes directly without loading full video into RAM or creating temp files
-            val contentMediaType = mime.toMediaType()
-            val streamingBody = object : RequestBody() {
-                override fun contentType(): MediaType = contentMediaType
-                override fun contentLength(): Long = if (fileSize > 0L) fileSize else -1L
-                override fun writeTo(sink: BufferedSink) {
-                    val input = resolver.openInputStream(uri)
-                        ?: throw IllegalStateException("Gagal membuka file media")
-                    input.use { stream ->
+            // Pre-stage selected media into app-private cache before upload so leaving NYX
+            // to background can NEVER revoke or truncate Android Photo Picker content:// streams.
+            val stageDir = File(context.cacheDir, "hd_status_tmp").apply { mkdirs() }
+            val stagedFile = File(stageDir, "stage_${System.currentTimeMillis()}.bin")
+            val maxBytes = 64L * 1024L * 1024L
+            try {
+                val input = resolver.openInputStream(uri)
+                    ?: error("Gagal membuka file media")
+                var copiedBytes = 0L
+                var lastCopyPct = 0
+                input.use { stream ->
+                    stagedFile.outputStream().use { out ->
                         val buf = ByteArray(64 * 1024)
-                        var sentBytes = 0L
-                        var lastPct = 0
                         while (true) {
                             val read = stream.read(buf)
                             if (read <= 0) break
-                            sink.write(buf, 0, read)
-                            sentBytes += read
+                            copiedBytes += read
+                            if (copiedBytes > maxBytes) {
+                                error("Ukuran file maksimal 64 MB")
+                            }
+                            out.write(buf, 0, read)
                             if (fileSize > 0L) {
-                                val pct = ((sentBytes * 20L) / fileSize).toInt().coerceIn(1, 20)
+                                val pct = ((copiedBytes * 10L) / fileSize).toInt().coerceIn(1, 10)
+                                if (pct > lastCopyPct) {
+                                    lastCopyPct = pct
+                                    onLocalProgress(pct)
+                                }
+                            }
+                        }
+                        out.flush()
+                    }
+                }
+                val exactBytes = stagedFile.length()
+                require(exactBytes > 0L) { "File media kosong" }
+                if (fileSize > 0L && exactBytes != fileSize) {
+                    error("File media terpotong saat disiapkan ($exactBytes/$fileSize byte). Coba pilih ulang medianya.")
+                }
+
+                val contentMediaType = mime.toMediaType()
+                val streamingBody = object : RequestBody() {
+                    override fun contentType(): MediaType = contentMediaType
+                    override fun contentLength(): Long = exactBytes
+                    override fun writeTo(sink: BufferedSink) {
+                        stagedFile.inputStream().use { stream ->
+                            val buf = ByteArray(64 * 1024)
+                            var sentBytes = 0L
+                            var lastPct = 10
+                            while (true) {
+                                val read = stream.read(buf)
+                                if (read <= 0) break
+                                sink.write(buf, 0, read)
+                                sentBytes += read
+                                val pct = (10 + ((sentBytes * 10L) / exactBytes).toInt()).coerceIn(10, 20)
                                 if (pct > lastPct) {
                                     lastPct = pct
                                     onLocalProgress(pct)
@@ -355,56 +389,59 @@ class NyxEngineClient(private val token: String) {
                         }
                     }
                 }
-            }
 
-            val multipartBuilder = MultipartBody.Builder()
-                .setType(MultipartBody.FORM)
-                .addFormDataPart("mediaType", mediaType)
-                .addFormDataPart("caption", caption)
-                .addFormDataPart("mimeType", mime)
-                .addFormDataPart("width", width.coerceAtLeast(0).toString())
-                .addFormDataPart("height", height.coerceAtLeast(0).toString())
-                .addFormDataPart("seconds", seconds.coerceAtLeast(0).toString())
-                .addFormDataPart("file", fileName, streamingBody)
+                val multipartBuilder = MultipartBody.Builder()
+                    .setType(MultipartBody.FORM)
+                    .addFormDataPart("mediaType", mediaType)
+                    .addFormDataPart("caption", caption)
+                    .addFormDataPart("mimeType", mime)
+                    .addFormDataPart("width", width.coerceAtLeast(0).toString())
+                    .addFormDataPart("height", height.coerceAtLeast(0).toString())
+                    .addFormDataPart("seconds", seconds.coerceAtLeast(0).toString())
+                    .addFormDataPart("expectedSize", exactBytes.toString())
+                    .addFormDataPart("file", fileName, streamingBody)
 
-            if (thumbBytes.isNotEmpty()) {
-                multipartBuilder.addFormDataPart(
-                    "thumb",
-                    "thumb.jpg",
-                    thumbBytes.toRequestBody("image/jpeg".toMediaType())
-                )
-            }
-
-            val uploadClient = http.newBuilder()
-                .writeTimeout(180, TimeUnit.SECONDS)
-                .readTimeout(180, TimeUnit.SECONDS)
-                .build()
-
-            val req = Request.Builder()
-                .url("$baseUrl/post-status")
-                .header("X-Nyx-Token", token)
-                .post(multipartBuilder.build())
-                .build()
-
-            val call = uploadClient.newCall(req)
-            val resp = suspendCancellableCoroutine<Response> { cont ->
-                cont.invokeOnCancellation { call.cancel() }
-                call.enqueue(object : Callback {
-                    override fun onFailure(call: Call, e: IOException) {
-                        if (cont.isActive) cont.resumeWithException(e)
-                    }
-                    override fun onResponse(call: Call, response: Response) {
-                        if (cont.isActive) cont.resume(response) else response.close()
-                    }
-                })
-            }
-            resp.use { r ->
-                val raw = r.body?.string().orEmpty()
-                if (!r.isSuccessful) {
-                    val err = runCatching { JSONObject(raw).optString("error") }.getOrNull()
-                    error(if (!err.isNullOrBlank()) err else "Gagal memposting status HD (HTTP ${r.code})")
+                if (thumbBytes.isNotEmpty()) {
+                    multipartBuilder.addFormDataPart(
+                        "thumb",
+                        "thumb.jpg",
+                        thumbBytes.toRequestBody("image/jpeg".toMediaType())
+                    )
                 }
-                runCatching { JSONObject(raw).optString("diag") }.getOrDefault("")
+
+                val uploadClient = http.newBuilder()
+                    .writeTimeout(180, TimeUnit.SECONDS)
+                    .readTimeout(180, TimeUnit.SECONDS)
+                    .build()
+
+                val req = Request.Builder()
+                    .url("$baseUrl/post-status")
+                    .header("X-Nyx-Token", token)
+                    .post(multipartBuilder.build())
+                    .build()
+
+                val call = uploadClient.newCall(req)
+                val resp = suspendCancellableCoroutine<Response> { cont ->
+                    cont.invokeOnCancellation { call.cancel() }
+                    call.enqueue(object : Callback {
+                        override fun onFailure(call: Call, e: IOException) {
+                            if (cont.isActive) cont.resumeWithException(e)
+                        }
+                        override fun onResponse(call: Call, response: Response) {
+                            if (cont.isActive) cont.resume(response) else response.close()
+                        }
+                    })
+                }
+                resp.use { r ->
+                    val raw = r.body?.string().orEmpty()
+                    if (!r.isSuccessful) {
+                        val err = runCatching { JSONObject(raw).optString("error") }.getOrNull()
+                        error(if (!err.isNullOrBlank()) err else "Gagal memposting status HD (HTTP ${r.code})")
+                    }
+                    runCatching { JSONObject(raw).optString("diag") }.getOrDefault("")
+                }
+            } finally {
+                runCatching { stagedFile.delete() }
             }
         }
     }
