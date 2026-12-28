@@ -30,6 +30,14 @@ import java.io.File
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
+data class StatusPrivacyInfo(
+    val ok: Boolean = false,
+    val type: String = "",
+    val count: Int = 0,
+    val label: String = "",
+    val error: String = ""
+)
+
 class NyxEngineClient(private val token: String) {
     private val apiDispatcher = okhttp3.Dispatcher().apply {
         maxRequests = 64
@@ -223,6 +231,39 @@ class NyxEngineClient(private val token: String) {
                     error(if (!err.isNullOrBlank()) err else "Gagal mengirim media (HTTP ${resp.code})")
                 }
             }
+        }
+    }
+
+    suspend fun getStatusPrivacy(): StatusPrivacyInfo = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("$baseUrl/status-privacy")
+                .header("X-Nyx-Token", token)
+                .get()
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    return@withContext StatusPrivacyInfo(
+                        ok = false,
+                        label = "Gagal membaca privasi WA",
+                        error = "HTTP ${resp.code}"
+                    )
+                }
+                val obj = JSONObject(resp.body?.string().orEmpty())
+                StatusPrivacyInfo(
+                    ok = obj.optBoolean("ok", false),
+                    type = obj.optString("type", ""),
+                    count = obj.optInt("count", 0),
+                    label = obj.optString("label", ""),
+                    error = obj.optString("error", "")
+                )
+            }
+        } catch (e: Throwable) {
+            StatusPrivacyInfo(
+                ok = false,
+                label = "Privasi WA belum terbaca",
+                error = e.message.orEmpty()
+            )
         }
     }
 

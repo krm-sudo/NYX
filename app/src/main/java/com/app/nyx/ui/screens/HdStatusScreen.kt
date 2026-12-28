@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.nyx.data.EngineStatus
 import com.app.nyx.data.NyxEngineClient
+import com.app.nyx.data.StatusPrivacyInfo
 import com.app.nyx.service.NyxHdStatusUploader
 import com.app.nyx.ui.components.NyxIcons
 import com.app.nyx.ui.components.bouncyClickable
@@ -101,6 +102,25 @@ fun HdStatusScreen(
     var selection by remember { mutableStateOf<HdStatusSelection?>(null) }
     var caption by remember { mutableStateOf("") }
     var isInspecting by remember { mutableStateOf(false) }
+    var privacyInfo by remember { mutableStateOf<StatusPrivacyInfo?>(null) }
+    var isLoadingPrivacy by remember { mutableStateOf(false) }
+
+    fun refreshPrivacy() {
+        if (!status.loggedIn || !status.connected || isPosting) return
+        scope.launch {
+            isLoadingPrivacy = true
+            privacyInfo = client.getStatusPrivacy()
+            isLoadingPrivacy = false
+        }
+    }
+
+    LaunchedEffect(status.loggedIn, status.connected) {
+        if (status.loggedIn && status.connected && !isPosting) {
+            isLoadingPrivacy = true
+            privacyInfo = client.getStatusPrivacy()
+            isLoadingPrivacy = false
+        }
+    }
     val isPosting = NyxHdStatusUploader.isPosting
     val uploadStage = NyxHdStatusUploader.uploadStage
     val uploadPercent = NyxHdStatusUploader.uploadPercent
@@ -618,12 +638,95 @@ fun HdStatusScreen(
                 }
             }
 
-            Text(
-                text = "Privasi penerima otomatis mengikuti pengaturan Status di WhatsApp kamu.",
-                color = c.textMuted,
-                fontSize = 12.sp,
-                lineHeight = 17.sp
-            )
+            // Live Status Privacy indicator so user always sees exact WA server audience before posting
+            val priv = privacyInfo
+            val isAllContacts = priv != null && priv.ok && priv.type == "contacts"
+            val isRestricted = priv != null && priv.ok && (priv.type == "whitelist" || priv.type == "blacklist")
+            val privBorder = when {
+                isAllContacts -> c.warning.copy(alpha = 0.55f)
+                isRestricted -> c.success.copy(alpha = 0.45f)
+                priv != null && !priv.ok -> c.danger.copy(alpha = 0.45f)
+                else -> c.divider
+            }
+            val privTint = when {
+                isAllContacts -> c.warning
+                isRestricted -> c.success
+                priv != null && !priv.ok -> c.danger
+                else -> c.textMuted
+            }
+            val privText = when {
+                isLoadingPrivacy -> "Memeriksa privasi Status WhatsApp..."
+                !status.connected -> "Menunggu koneksi untuk cek privasi Status..."
+                priv == null -> "Privasi Status belum dicek"
+                priv.ok -> "Privasi WA aktif: ${priv.label}"
+                else -> "Privasi WA gagal dibaca (ketuk refresh)"
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(c.surface)
+                    .border(1.dp, privBorder, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = NyxIcons.ShieldCheck,
+                    contentDescription = null,
+                    tint = privTint,
+                    modifier = Modifier.size(16.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = privText,
+                        color = if (priv != null && priv.ok) c.textPrimary else privTint,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (isAllContacts) {
+                        Text(
+                            text = "Peringatan: server WA sedang set ke Semua Kontak. Ubah di WA jika ingin privat.",
+                            color = c.warning,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
+                        )
+                    } else {
+                        Text(
+                            text = "Otomatis mengikuti pengaturan privasi Status di WhatsApp kamu.",
+                            color = c.textMuted,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
+                        )
+                    }
+                }
+                if (isLoadingPrivacy) {
+                    CircularProgressIndicator(
+                        strokeWidth = 1.8.dp,
+                        color = c.accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(c.surfaceElevated)
+                            .bouncyClickable(scaleDown = 0.9f) { refreshPrivacy() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = NyxIcons.Refresh,
+                            contentDescription = "Segarkan privasi",
+                            tint = c.textSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
         }
 
         // 3. Bottom Action Bar (with instant Batal during upload)

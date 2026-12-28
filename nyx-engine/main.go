@@ -54,8 +54,10 @@ type Engine struct {
 	client      *whatsmeow.Client
 	pairingCode string
 	lastError    string
-	statusMu      sync.Mutex
+	statusMu        sync.Mutex
 	statusWebGen    atomic.Int64
+	statusActive    atomic.Bool
+	statusBusyUntil atomic.Int64
 	postPairAndroid atomic.Bool
 	pairingUntil    atomic.Int64
 	statusProgMu    sync.RWMutex
@@ -341,6 +343,7 @@ func main() {
 	mux.HandleFunc("/mark-read", eng.auth(eng.handleMarkRead))
 	mux.HandleFunc("/post-status", eng.auth(eng.handlePostStatus))
 	mux.HandleFunc("/post-status-progress", eng.auth(eng.handlePostStatusProgress))
+	mux.HandleFunc("/status-privacy", eng.auth(eng.handleStatusPrivacy))
 	mux.HandleFunc("/wait-update", eng.auth(eng.handleWaitUpdate))
 	mux.HandleFunc("/temp-cache-stats", eng.auth(eng.handleTempCacheStats))
 	mux.HandleFunc("/clear-temp-cache", eng.auth(eng.handleClearTempCache))
@@ -1271,6 +1274,10 @@ func (e *Engine) isPairingBusy() bool {
 	return e.postPairAndroid.Load() || time.Now().Unix() < e.pairingUntil.Load()
 }
 
+func (e *Engine) isStatusBusy() bool {
+	return e.statusActive.Load() || time.Now().Unix() < e.statusBusyUntil.Load()
+}
+
 func (e *Engine) rememberFailedMediaJob(job mediaDownloadJob) {
 	e.failedMu.Lock()
 	defer e.failedMu.Unlock()
@@ -1288,7 +1295,7 @@ func (e *Engine) rememberFailedMediaJob(job mediaDownloadJob) {
 }
 
 func (e *Engine) flushFailedMediaJobs() {
-	if e.isPairingBusy() {
+	if e.isPairingBusy() || e.isStatusBusy() {
 		return
 	}
 	e.mu.RLock()
@@ -1329,7 +1336,7 @@ func (e *Engine) triggerReconnect(force bool) bool {
 	if !force && time.Since(e.lastReconnect) < 5*time.Second {
 		return false
 	}
-	if e.isPairingBusy() {
+	if e.isPairingBusy() || e.isStatusBusy() {
 		return false
 	}
 
@@ -1367,7 +1374,7 @@ func (e *Engine) startReconnectWatchdog() {
 	ticker := time.NewTicker(8 * time.Second)
 	defer ticker.Stop()
 	for range ticker.C {
-		if e.isPairingBusy() {
+		if e.isPairingBusy() || e.isStatusBusy() {
 			continue
 		}
 		e.mu.RLock()
@@ -2769,6 +2776,60 @@ func (e *Engine) handlePostStatusProgress(w http.ResponseWriter, r *http.Request
 	})
 }
 
+func formatStatusPrivacyLabel(sp types.StatusPrivacy) string {
+	switch sp.Type {
+	case types.StatusPrivacyTypeWhitelist:
+		return fmt.Sprintf("Hanya %d kontak", len(sp.List))
+	case types.StatusPrivacyTypeBlacklist:
+		return fmt.Sprintf("Kontak kecuali %d orang", len(sp.List))
+	case types.StatusPrivacyTypeContacts:
+		return "Semua kontak"
+	default:
+		return string(sp.Type)
+	}
+}
+
+func (e *Engine) handleStatusPrivacy(w http.ResponseWriter, r *http.Request) {
+	e.mu.RLock()
+	cli := e.client
+	e.mu.RUnlock()
+	if cli == nil || !cli.IsLoggedIn() || !cli.IsConnected() {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":    false,
+			"type":  "",
+			"count": 0,
+			"label": "WhatsApp belum terhubung",
+			"error": "WhatsApp belum terhubung",
+		})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	sp, err := cli.GetStatusPrivacy(ctx)
+	if err != nil || len(sp) == 0 {
+		errMsg := "Privasi Status belum terbaca dari server"
+		if err != nil {
+			errMsg = err.Error()
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":    false,
+			"type":  "",
+			"count": 0,
+			"label": "Gagal membaca privasi WA",
+			"error": errMsg,
+		})
+		return
+	}
+	active := sp[0]
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":    true,
+		"type":  string(active.Type),
+		"count": len(active.List),
+		"label": formatStatusPrivacyLabel(active),
+		"error": "",
+	})
+}
+
 func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -2860,8 +2921,11 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 
 	// Switch to WEB session FIRST and wait for genuine *events.Connected so Upload,
 	// GetStatusPrivacy, GetUserDevices, and SendMessage all execute on one clean WEB session.
+	// Block reconnect watchdog & NetworkCallback for the entire upload + 18s post-send WEB hold.
 	e.statusMu.Lock()
 	defer e.statusMu.Unlock()
+	e.statusActive.Store(true)
+	defer e.statusActive.Store(false)
 
 	gen := e.statusWebGen.Add(1)
 	postedOK := false
@@ -2876,7 +2940,8 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 	cli.Disconnect()
 	defer func() {
 		if postedOK {
-			// Keep WEB session alive for 15s so primary phone & recipients can complete Signal retry receipts
+			// Keep WEB session locked for 18s so primary phone & recipients can complete Signal retry receipts
+			e.statusBusyUntil.Store(time.Now().Add(18 * time.Second).Unix())
 			go func(myGen int64) {
 				time.Sleep(15 * time.Second)
 				if e.statusWebGen.Load() != myGen {
@@ -2890,12 +2955,15 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 				setClientPlatform(true)
 				cli.Disconnect()
 				_ = cli.Connect()
+				e.statusBusyUntil.Store(0)
 			}(gen)
 		} else {
+			e.statusBusyUntil.Store(time.Now().Add(4 * time.Second).Unix())
 			setClientPlatform(true)
 			cli.Disconnect()
 			go func() {
 				_ = cli.Connect()
+				e.statusBusyUntil.Store(0)
 			}()
 		}
 	}()
@@ -2920,8 +2988,23 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Upload raw original bytes directly (E2EE, zero re-encoding / zero compression)
+	// Retry once on transient HTTP/2 or socket close errors while staying strictly on WEB session.
 	e.setStatusProgress("Mengunggah ke server WhatsApp...", 42)
 	uploaded, err := cli.Upload(ctx, data, uploadType)
+	if err != nil && ctx.Err() == nil {
+		errLower := strings.ToLower(err.Error())
+		if strings.Contains(errLower, "http2") || strings.Contains(errLower, "clientconn") || strings.Contains(errLower, "eof") || strings.Contains(errLower, "closed") || strings.Contains(errLower, "reset") {
+			e.setStatusProgress("Mengulang unggahan media...", 48)
+			if !cli.IsConnected() {
+				setClientPlatform(false)
+				_ = cli.Connect()
+				time.Sleep(1200 * time.Millisecond)
+			} else {
+				time.Sleep(600 * time.Millisecond)
+			}
+			uploaded, err = cli.Upload(ctx, data, uploadType)
+		}
+	}
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal mengunggah status HD: " + err.Error()})
@@ -3005,19 +3088,26 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 		waMsg.ImageMessage.MediaKeyTimestamp = &mediaTS
 	}
 
-	// Pre-send diagnostic snapshot (privacy mode, LID status, primary phone device presence)
-	privTag := "unknown"
-	if sp, sperr := cli.GetStatusPrivacy(ctx); sperr == nil && len(sp) > 0 {
-		lidCnt, pnCnt := 0, 0
-		for _, j := range sp[0].List {
-			if j.Server == types.HiddenUserServer {
-				lidCnt++
-			} else if j.Server == types.DefaultUserServer {
-				pnCnt++
-			}
-		}
-		privTag = fmt.Sprintf("%s(l=%d,lid=%d,pn=%d)", sp[0].Type, len(sp[0].List), lidCnt, pnCnt)
+	// Strict pre-send privacy verification: NEVER allow silent fallback to all contacts
+	// if GetStatusPrivacy fails or returns empty.
+	e.setStatusProgress("Memverifikasi privasi Status...", 76)
+	sp, sperr := cli.GetStatusPrivacy(ctx)
+	if sperr != nil || len(sp) == 0 {
+		w.WriteHeader(http.StatusBadGateway)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"error": "Gagal membaca privasi Status WhatsApp. Posting dibatalkan demi keamanan agar tidak terkirim ke semua kontak. Coba lagi sebentar.",
+		})
+		return
 	}
+	lidCnt, pnCnt := 0, 0
+	for _, j := range sp[0].List {
+		if j.Server == types.HiddenUserServer {
+			lidCnt++
+		} else if j.Server == types.DefaultUserServer {
+			pnCnt++
+		}
+	}
+	privTag := fmt.Sprintf("%s(l=%d,lid=%d,pn=%d)", sp[0].Type, len(sp[0].List), lidCnt, pnCnt)
 	ownLID := cli.Store.LID.ToNonAD()
 	lidFlag := "no"
 	own0Flag := "no"
