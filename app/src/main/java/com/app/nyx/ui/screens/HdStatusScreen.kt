@@ -102,6 +102,7 @@ fun HdStatusScreen(
     var selection by remember { mutableStateOf<HdStatusSelection?>(null) }
     var caption by remember { mutableStateOf("") }
     var isInspecting by remember { mutableStateOf(false) }
+    val isPosting = NyxHdStatusUploader.isPosting
     var privacyInfo by remember { mutableStateOf<StatusPrivacyInfo?>(null) }
     var isLoadingPrivacy by remember { mutableStateOf(false) }
 
@@ -121,7 +122,6 @@ fun HdStatusScreen(
             isLoadingPrivacy = false
         }
     }
-    val isPosting = NyxHdStatusUploader.isPosting
     val uploadStage = NyxHdStatusUploader.uploadStage
     val uploadPercent = NyxHdStatusUploader.uploadPercent
     val errorMessage = NyxHdStatusUploader.lastError

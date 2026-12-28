@@ -12,7 +12,7 @@ android {
         applicationId = "com.app.nyx"
         minSdk = 26
         targetSdk = 35
-        versionCode = 96
+        versionCode = 97
         versionName = "1.0.0"
 
         vectorDrawables {
