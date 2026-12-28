@@ -31,15 +31,27 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 class NyxEngineClient(private val token: String) {
+    private val apiDispatcher = okhttp3.Dispatcher().apply {
+        maxRequests = 64
+        maxRequestsPerHost = 32
+    }
+
+    private val longPollDispatcher = okhttp3.Dispatcher().apply {
+        maxRequests = 8
+        maxRequestsPerHost = 8
+    }
+
     private val http = OkHttpClient.Builder()
+        .dispatcher(apiDispatcher)
         .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(10, TimeUnit.SECONDS)
         .build()
 
     private val baseUrl = "http://127.0.0.1:$ENGINE_PORT"
 
     private val longPollHttp = http.newBuilder()
+        .dispatcher(longPollDispatcher)
         .readTimeout(35, TimeUnit.SECONDS)
         .build()
 

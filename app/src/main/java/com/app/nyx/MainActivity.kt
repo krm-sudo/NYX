@@ -282,13 +282,22 @@ private fun NyxRoot(
 
     var refreshCycle by remember { mutableIntStateOf(0) }
     val refreshMutex = remember { Mutex() }
+    val pendingRealtimeRefresh = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
 
-    suspend fun refreshAll(forceFull: Boolean = false) {
-        if (!forceFull && refreshMutex.isLocked) return
+    suspend fun refreshAll(forceFull: Boolean = false, fromRealtime: Boolean = false) {
+        if (refreshMutex.isLocked) {
+            if (fromRealtime) pendingRealtimeRefresh.set(true)
+            if (!forceFull) return
+        }
         refreshMutex.withLock {
+        var pass = 0
+        do {
+            pendingRealtimeRefresh.set(false)
+            val passForceFull = forceFull && pass == 0
+            pass++
         val cycle = refreshCycle
         refreshCycle = cycle + 1
-        val fullSync = forceFull || cycle == 0 || (cycle % 4 == 0)
+        val fullSync = passForceFull || cycle == 0 || (cycle % 4 == 0)
 
         // Auto-sync device Contacts if permission was just granted mid-session
         if (NyxContactResolver.isEmpty() && NyxContactResolver.hasPermission(context)) {
@@ -393,6 +402,7 @@ private fun NyxRoot(
                 if (freshMsgs != activeChatMessages) activeChatMessages = freshMsgs
             }
         }
+        } while (pendingRealtimeRefresh.compareAndSet(true, false) && pass < 3)
         }
     }
 
@@ -421,8 +431,8 @@ private fun NyxRoot(
                         val nextSeq = client.waitForUpdate(lastSeq)
                         if (nextSeq != null && nextSeq != lastSeq) {
                             lastSeq = nextSeq
-                            delay(80L)
-                            refreshAll()
+                            delay(30L)
+                            refreshAll(fromRealtime = true)
                         } else if (nextSeq == null) {
                             delay(1_200L)
                         }

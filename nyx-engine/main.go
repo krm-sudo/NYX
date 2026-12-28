@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"go.mau.fi/whatsmeow"
-	"google.golang.org/protobuf/proto"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waWa6"
 	"go.mau.fi/whatsmeow/store"
@@ -76,6 +75,8 @@ type Engine struct {
 	reconnectMu       sync.Mutex
 	lastReconnect     time.Time
 	inflightDownloads sync.Map
+	failedMu          sync.Mutex
+	failedMediaJobs   map[string]mediaDownloadJob
 }
 
 type mediaDownloadJob struct {
@@ -255,18 +256,15 @@ func configureAndroidDNS(dnsList string) {
 				copy(current, dnsServerList)
 				dnsMu.RUnlock()
 
-				udpDialer := &net.Dialer{Timeout: 1500 * time.Millisecond}
+				d := &net.Dialer{Timeout: 4 * time.Second}
 				var lastErr error
 				for _, srv := range current {
-					conn, err := udpDialer.DialContext(ctx, "udp", srv)
+					conn, err := d.DialContext(ctx, "udp", srv)
 					if err == nil {
 						return conn, nil
 					}
 					lastErr = err
-				}
-				tcpDialer := &net.Dialer{Timeout: 2500 * time.Millisecond}
-				for _, srv := range current {
-					conn, err := tcpDialer.DialContext(ctx, "tcp", srv)
+					conn, err = d.DialContext(ctx, "tcp", srv)
 					if err == nil {
 						return conn, nil
 					}
@@ -311,8 +309,9 @@ func main() {
 		typingMap:          make(map[string]TypingInfo),
 		presenceSubscribed: make(map[string]time.Time),
 		updateCh:           make(chan struct{}),
-		fastMediaQueue:     make(chan mediaDownloadJob, 1024),
-		videoMediaQueue:    make(chan mediaDownloadJob, 512),
+		fastMediaQueue:     make(chan mediaDownloadJob, 512),
+		videoMediaQueue:    make(chan mediaDownloadJob, 256),
+		failedMediaJobs:    make(map[string]mediaDownloadJob),
 	}
 
 	if err := eng.initVaultDB(); err != nil {
@@ -347,10 +346,10 @@ func main() {
 	mux.HandleFunc("/clear-temp-cache", eng.auth(eng.handleClearTempCache))
 	mux.HandleFunc("/reconnect", eng.auth(eng.handleReconnect))
 
-	eng.startMediaWorkers(16, 10)
+	eng.startMediaWorkers(6, 3)
 	go eng.startTempCachePruner()
 	go eng.startReconnectWatchdog()
-	go eng.startPendingMediaRetryLoop()
+	go eng.startFailedMediaRetryLoop()
 
 	addr := fmt.Sprintf("127.0.0.1:%d", *port)
 	srv := &http.Server{
@@ -442,18 +441,6 @@ func (e *Engine) initVaultDB() error {
 		PRIMARY KEY (message_id, sender_jid)
 	);
 	CREATE INDEX IF NOT EXISTS idx_reactions_msg ON message_reactions(message_id);
-	CREATE TABLE IF NOT EXISTS pending_downloads (
-		msg_id TEXT PRIMARY KEY,
-		is_status INTEGER NOT NULL DEFAULT 0,
-		is_view_once INTEGER NOT NULL DEFAULT 0,
-		media_type TEXT NOT NULL,
-		mime_type TEXT NOT NULL DEFAULT '',
-		proto_kind TEXT NOT NULL,
-		proto_bytes BLOB NOT NULL,
-		attempts INTEGER NOT NULL DEFAULT 0,
-		created_at INTEGER NOT NULL
-	);
-	CREATE INDEX IF NOT EXISTS idx_pending_dl_priority ON pending_downloads(is_view_once DESC, is_status DESC, created_at DESC);
 	`
 	if _, err := db.Exec(schema); err != nil {
 		return err
@@ -568,9 +555,9 @@ func (e *Engine) onEvent(rawEvt any) {
 		e.connMu.Unlock()
 		e.notifyUpdate()
 		if e.postPairAndroid.CompareAndSwap(true, false) {
-			// Exact vc86 12s grace window so WhatsApp finishes "Masuk..." cleanly on WEB
-			// before silently switching to ANDROID payload for View-Once delivery.
 			e.pairingUntil.Store(time.Now().Add(18 * time.Second).Unix())
+			// Let primary WhatsApp finish its "Masuk..." & initial sync on the clean WEB session
+			// before silently switching to ANDROID payload for View-Once delivery.
 			go func() {
 				time.Sleep(12 * time.Second)
 				e.statusMu.Lock()
@@ -593,10 +580,10 @@ func (e *Engine) onEvent(rawEvt any) {
 				}
 				e.pairingUntil.Store(0)
 				e.notifyUpdate()
-				go e.flushPendingDownloads()
+				go e.flushFailedMediaJobs()
 			}()
-		} else if time.Now().Unix() >= e.pairingUntil.Load() {
-			go e.flushPendingDownloads()
+		} else if !e.isPairingBusy() {
+			go e.flushFailedMediaJobs()
 		}
 
 	case *events.Receipt:
@@ -1252,114 +1239,25 @@ func (e *Engine) startMediaWorkers(fastCount, videoCount int) {
 	}
 }
 
-func marshalDownloadable(dl whatsmeow.DownloadableMessage) (string, []byte) {
-	switch m := dl.(type) {
-	case *waE2E.ImageMessage:
-		if b, err := proto.Marshal(m); err == nil {
-			return "image", b
-		}
-	case *waE2E.VideoMessage:
-		if b, err := proto.Marshal(m); err == nil {
-			return "video", b
-		}
-	case *waE2E.AudioMessage:
-		if b, err := proto.Marshal(m); err == nil {
-			return "audio", b
-		}
-	case *waE2E.DocumentMessage:
-		if b, err := proto.Marshal(m); err == nil {
-			return "document", b
-		}
-	case *waE2E.StickerMessage:
-		if b, err := proto.Marshal(m); err == nil {
-			return "sticker", b
-		}
-	}
-	return "", nil
-}
-
-func unmarshalDownloadable(kind string, data []byte) whatsmeow.DownloadableMessage {
-	if len(data) == 0 {
-		return nil
-	}
-	switch kind {
-	case "image":
-		m := &waE2E.ImageMessage{}
-		if proto.Unmarshal(data, m) == nil {
-			return m
-		}
-	case "video":
-		m := &waE2E.VideoMessage{}
-		if proto.Unmarshal(data, m) == nil {
-			return m
-		}
-	case "audio":
-		m := &waE2E.AudioMessage{}
-		if proto.Unmarshal(data, m) == nil {
-			return m
-		}
-	case "document":
-		m := &waE2E.DocumentMessage{}
-		if proto.Unmarshal(data, m) == nil {
-			return m
-		}
-	case "sticker":
-		m := &waE2E.StickerMessage{}
-		if proto.Unmarshal(data, m) == nil {
-			return m
-		}
-	}
-	return nil
-}
-
-func (e *Engine) persistPendingDownload(msgID, mediaType, mimeType string, isViewOnce, isStatus bool, dl whatsmeow.DownloadableMessage) {
-	if e.db == nil || dl == nil || msgID == "" {
-		return
-	}
-	kind, raw := marshalDownloadable(dl)
-	if kind == "" || len(raw) == 0 {
-		return
-	}
-	_, _ = e.db.Exec(`
-		INSERT OR IGNORE INTO pending_downloads
-		(msg_id, is_status, is_view_once, media_type, mime_type, proto_kind, proto_bytes, attempts, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
-	`, msgID, boolToInt(isStatus), boolToInt(isViewOnce), mediaType, mimeType, kind, raw, time.Now().UnixMilli())
-}
-
-func (e *Engine) clearPendingDownload(msgID string) {
-	if e.db == nil || msgID == "" {
-		return
-	}
-	_, _ = e.db.Exec(`DELETE FROM pending_downloads WHERE msg_id = ?`, msgID)
-}
-
-func (e *Engine) markPendingDownloadFailed(msgID string, dlErr error) {
-	if e.db == nil || msgID == "" {
-		return
-	}
-	if dlErr != nil {
-		low := strings.ToLower(dlErr.Error())
-		if strings.Contains(low, "404") || strings.Contains(low, "410") || strings.Contains(low, "gone") || strings.Contains(low, "not found") {
-			e.clearPendingDownload(msgID)
-			return
-		}
-	}
-	_, _ = e.db.Exec(`UPDATE pending_downloads SET attempts = attempts + 1 WHERE msg_id = ?`, msgID)
-	cutoff := time.Now().Add(-48 * time.Hour).UnixMilli()
-	_, _ = e.db.Exec(`DELETE FROM pending_downloads WHERE attempts >= 12 OR created_at < ?`, cutoff)
-}
-
-func (e *Engine) dispatchMediaJob(job mediaDownloadJob) {
+func (e *Engine) enqueueMediaDownload(msgID, mediaType, mimeType string, isViewOnce, isStatus bool, dl whatsmeow.DownloadableMessage) {
 	// View-Once ALWAYS bypasses queues so it decrypts immediately (<1s)
-	if job.isViewOnce && !job.isStatus {
-		go e.preDecryptAndSave(job.msgID, job.mediaType, job.mimeType, true, job.dl)
+	if isViewOnce && !isStatus {
+		go e.preDecryptAndSave(msgID, mediaType, mimeType, true, dl)
 		return
+	}
+	job := mediaDownloadJob{
+		msgID:      msgID,
+		mediaType:  mediaType,
+		mimeType:   mimeType,
+		isViewOnce: isViewOnce,
+		isStatus:   isStatus,
+		dl:         dl,
 	}
 	targetQueue := e.fastMediaQueue
-	if job.mediaType == "video" {
+	if mediaType == "video" {
 		targetQueue = e.videoMediaQueue
 	}
+	// Never silently drop media jobs when a burst fills the buffer
 	select {
 	case targetQueue <- job:
 	default:
@@ -1369,24 +1267,28 @@ func (e *Engine) dispatchMediaJob(job mediaDownloadJob) {
 	}
 }
 
-func (e *Engine) enqueueMediaDownload(msgID, mediaType, mimeType string, isViewOnce, isStatus bool, dl whatsmeow.DownloadableMessage) {
-	e.persistPendingDownload(msgID, mediaType, mimeType, isViewOnce, isStatus, dl)
-	e.dispatchMediaJob(mediaDownloadJob{
-		msgID:      msgID,
-		mediaType:  mediaType,
-		mimeType:   mimeType,
-		isViewOnce: isViewOnce,
-		isStatus:   isStatus,
-		dl:         dl,
-	})
-}
-
 func (e *Engine) isPairingBusy() bool {
 	return e.postPairAndroid.Load() || time.Now().Unix() < e.pairingUntil.Load()
 }
 
-func (e *Engine) flushPendingDownloads() {
-	if e.db == nil || e.isPairingBusy() {
+func (e *Engine) rememberFailedMediaJob(job mediaDownloadJob) {
+	e.failedMu.Lock()
+	defer e.failedMu.Unlock()
+	if len(e.failedMediaJobs) >= 64 {
+		for k := range e.failedMediaJobs {
+			delete(e.failedMediaJobs, k)
+			break
+		}
+	}
+	key := job.msgID
+	if job.isStatus {
+		key = "status:" + job.msgID
+	}
+	e.failedMediaJobs[key] = job
+}
+
+func (e *Engine) flushFailedMediaJobs() {
+	if e.isPairingBusy() {
 		return
 	}
 	e.mu.RLock()
@@ -1395,63 +1297,28 @@ func (e *Engine) flushPendingDownloads() {
 	if cli == nil || !cli.IsConnected() {
 		return
 	}
-	rows, err := e.db.Query(`
-		SELECT msg_id, is_status, is_view_once, media_type, mime_type, proto_kind, proto_bytes
-		FROM pending_downloads
-		WHERE attempts < 12
-		ORDER BY is_view_once DESC, is_status DESC, created_at DESC
-		LIMIT 128
-	`)
-	if err != nil {
+	e.failedMu.Lock()
+	if len(e.failedMediaJobs) == 0 {
+		e.failedMu.Unlock()
 		return
 	}
-	defer rows.Close()
+	jobs := make([]mediaDownloadJob, 0, len(e.failedMediaJobs))
+	for k, j := range e.failedMediaJobs {
+		jobs = append(jobs, j)
+		delete(e.failedMediaJobs, k)
+	}
+	e.failedMu.Unlock()
 
-	var jobs []mediaDownloadJob
-	var staleIDs []string
-	for rows.Next() {
-		var msgID, mediaType, mimeType, kind string
-		var isStatusInt, isVOInt int
-		var raw []byte
-		if err := rows.Scan(&msgID, &isStatusInt, &isVOInt, &mediaType, &mimeType, &kind, &raw); err != nil {
-			continue
-		}
-		dl := unmarshalDownloadable(kind, raw)
-		if dl == nil {
-			staleIDs = append(staleIDs, msgID)
-			continue
-		}
-		jobs = append(jobs, mediaDownloadJob{
-			msgID:      msgID,
-			mediaType:  mediaType,
-			mimeType:   mimeType,
-			isViewOnce: isVOInt == 1,
-			isStatus:   isStatusInt == 1,
-			dl:         dl,
-		})
-	}
-	for _, id := range staleIDs {
-		e.clearPendingDownload(id)
-	}
 	for _, job := range jobs {
-		key := job.msgID
-		if job.isStatus {
-			key = "status:" + job.msgID
-		}
-		if _, busy := e.inflightDownloads.Load(key); busy {
-			continue
-		}
-		e.dispatchMediaJob(job)
+		e.enqueueMediaDownload(job.msgID, job.mediaType, job.mimeType, job.isViewOnce, job.isStatus, job.dl)
 	}
 }
 
-func (e *Engine) startPendingMediaRetryLoop() {
-	time.Sleep(4 * time.Second)
-	e.flushPendingDownloads()
-	ticker := time.NewTicker(15 * time.Second)
+func (e *Engine) startFailedMediaRetryLoop() {
+	ticker := time.NewTicker(25 * time.Second)
 	defer ticker.Stop()
 	for range ticker.C {
-		e.flushPendingDownloads()
+		e.flushFailedMediaJobs()
 	}
 }
 
@@ -1459,7 +1326,7 @@ func (e *Engine) triggerReconnect(force bool) bool {
 	e.reconnectMu.Lock()
 	defer e.reconnectMu.Unlock()
 
-	if !force && time.Since(e.lastReconnect) < 4*time.Second {
+	if !force && time.Since(e.lastReconnect) < 5*time.Second {
 		return false
 	}
 	if e.isPairingBusy() {
@@ -1472,7 +1339,6 @@ func (e *Engine) triggerReconnect(force bool) bool {
 	if cli == nil || cli.Store.ID == nil {
 		return false
 	}
-
 	if !force && cli.IsConnected() {
 		return true
 	}
@@ -1492,13 +1358,13 @@ func (e *Engine) triggerReconnect(force bool) bool {
 	e.lastError = ""
 	e.mu.Unlock()
 	e.notifyUpdate()
-	go e.flushPendingDownloads()
+	go e.flushFailedMediaJobs()
 	return true
 }
 
 func (e *Engine) startReconnectWatchdog() {
-	time.Sleep(5 * time.Second)
-	ticker := time.NewTicker(6 * time.Second)
+	time.Sleep(6 * time.Second)
+	ticker := time.NewTicker(8 * time.Second)
 	defer ticker.Stop()
 	for range ticker.C {
 		if e.isPairingBusy() {
@@ -1530,9 +1396,7 @@ func (e *Engine) handleReconnect(w http.ResponseWriter, r *http.Request) {
 		configureAndroidDNS(body.DNS)
 	}
 	ok := e.triggerReconnect(body.Force)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"ok": ok,
-	})
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": ok})
 }
 
 func (e *Engine) preDecryptAndSave(msgID, mediaType, mimeType string, isViewOnce bool, dl whatsmeow.DownloadableMessage) {
@@ -1552,12 +1416,11 @@ func (e *Engine) preDecryptAndSave(msgID, mediaType, mimeType string, isViewOnce
 	dlTimeout := 25 * time.Second
 	if mediaType == "video" {
 		maxMediaBytes = 100 * 1024 * 1024
-		dlTimeout = 40 * time.Second
+		dlTimeout = 35 * time.Second
 	}
 	var data []byte
 	var err error
-	// Fast 2-attempt initial pass so workers never clog; persistent pending_downloads handles further retries
-	backoffs := []time.Duration{0, 800 * time.Millisecond}
+	backoffs := []time.Duration{0, 1000 * time.Millisecond}
 	for _, wait := range backoffs {
 		if wait > 0 {
 			time.Sleep(wait)
@@ -1570,11 +1433,13 @@ func (e *Engine) preDecryptAndSave(msgID, mediaType, mimeType string, isViewOnce
 		}
 	}
 	if err != nil || len(data) == 0 {
-		e.markPendingDownloadFailed(msgID, err)
+		e.rememberFailedMediaJob(mediaDownloadJob{
+			msgID: msgID, mediaType: mediaType, mimeType: mimeType,
+			isViewOnce: isViewOnce, isStatus: false, dl: dl,
+		})
 		return
 	}
 	if len(data) > maxMediaBytes {
-		e.clearPendingDownload(msgID)
 		return
 	}
 
@@ -1584,13 +1449,11 @@ func (e *Engine) preDecryptAndSave(msgID, mediaType, mimeType string, isViewOnce
 	if isViewOnce && e.rvoVaultDir != "" {
 		rvoPath := filepath.Join(e.rvoVaultDir, safeID+ext)
 		if err := os.WriteFile(rvoPath, data, 0o600); err != nil {
-			e.markPendingDownloadFailed(msgID, err)
 			return
 		}
 		outPath = rvoPath
 	} else {
 		if err := os.WriteFile(outPath, data, 0o600); err != nil {
-			e.markPendingDownloadFailed(msgID, err)
 			return
 		}
 	}
@@ -1600,7 +1463,6 @@ func (e *Engine) preDecryptAndSave(msgID, mediaType, mimeType string, isViewOnce
 	if thumbPath != outPath {
 		_ = os.Remove(thumbPath)
 	}
-	e.clearPendingDownload(msgID)
 	e.notifyUpdate()
 }
 
@@ -1745,7 +1607,7 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	time.Sleep(600 * time.Millisecond)
+	time.Sleep(1200 * time.Millisecond)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
@@ -2143,9 +2005,20 @@ func (e *Engine) handleSend(w http.ResponseWriter, r *http.Request) {
 	e.mu.RLock()
 	cli := e.client
 	e.mu.RUnlock()
-	if cli == nil || !cli.IsLoggedIn() {
+	if cli == nil || cli.Store == nil || cli.Store.ID == nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "WhatsApp belum terhubung"})
+		return
+	}
+	if !cli.IsConnected() {
+		e.triggerReconnect(false)
+		for i := 0; i < 10 && !cli.IsConnected(); i++ {
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
+	if !cli.IsLoggedIn() {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Koneksi WhatsApp sedang menyambung ulang, coba sebentar lagi"})
 		return
 	}
 
@@ -2156,7 +2029,7 @@ func (e *Engine) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	quotedID := strings.TrimSpace(body.QuotedID)
 	quotedSender := strings.TrimSpace(body.QuotedSender)
@@ -2797,12 +2670,11 @@ func (e *Engine) preDecryptStatusMedia(msgID, mediaType, mimeType string, dl wha
 	const maxStatusBytes = 100 * 1024 * 1024
 	dlTimeout := 25 * time.Second
 	if mediaType == "video" {
-		dlTimeout = 40 * time.Second
+		dlTimeout = 35 * time.Second
 	}
 	var data []byte
 	var err error
-	// Fast 2-attempt initial pass so 10 video workers never stall on one slow item
-	backoffs := []time.Duration{0, 800 * time.Millisecond}
+	backoffs := []time.Duration{0, 1000 * time.Millisecond}
 	for _, wait := range backoffs {
 		if wait > 0 {
 			time.Sleep(wait)
@@ -2815,11 +2687,13 @@ func (e *Engine) preDecryptStatusMedia(msgID, mediaType, mimeType string, dl wha
 		}
 	}
 	if err != nil || len(data) == 0 {
-		e.markPendingDownloadFailed(msgID, err)
+		e.rememberFailedMediaJob(mediaDownloadJob{
+			msgID: msgID, mediaType: mediaType, mimeType: mimeType,
+			isViewOnce: false, isStatus: true, dl: dl,
+		})
 		return
 	}
 	if len(data) > maxStatusBytes {
-		e.clearPendingDownload(msgID)
 		return
 	}
 
@@ -2827,7 +2701,6 @@ func (e *Engine) preDecryptStatusMedia(msgID, mediaType, mimeType string, dl wha
 	safeID := safeMediaIDRe.ReplaceAllString(msgID, "_")
 	outPath := filepath.Join(e.statusDir, safeID+ext)
 	if err := os.WriteFile(outPath, data, 0o600); err != nil {
-		e.markPendingDownloadFailed(msgID, err)
 		return
 	}
 	_, _ = e.db.Exec(`UPDATE statuses SET media_path = ? WHERE id = ? AND (media_path = '' OR media_path IS NULL OR media_path LIKE '%_thumb.jpg')`, outPath, msgID)
@@ -2835,7 +2708,6 @@ func (e *Engine) preDecryptStatusMedia(msgID, mediaType, mimeType string, dl wha
 	if thumbPath != outPath {
 		_ = os.Remove(thumbPath)
 	}
-	e.clearPendingDownload(msgID)
 	e.notifyUpdate()
 }
 

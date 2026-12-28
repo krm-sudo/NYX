@@ -43,6 +43,7 @@ class NyxEngineService : Service() {
     private var engineProcess: Process? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var reconnectDebounceJob: Job? = null
+    private var reconnectClient: NyxEngineClient? = null
     private var serviceStartedAtMs: Long = 0L
     @Volatile
     private var hadNetworkLoss: Boolean = false
@@ -161,9 +162,10 @@ class NyxEngineService : Service() {
         reconnectDebounceJob = serviceScope.launch {
             delay(1_200L)
             val token = NyxPreferences(applicationContext).getOrCreateEngineToken()
+            val client = reconnectClient ?: NyxEngineClient(token).also { reconnectClient = it }
             val dnsArg = resolveActiveDnsServers()
             runCatching {
-                NyxEngineClient(token).reconnect(dnsArg, force = force)
+                client.reconnect(dnsArg, force = force)
             }
         }
     }
