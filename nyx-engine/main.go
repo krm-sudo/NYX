@@ -24,6 +24,7 @@ import (
 
 	"go.mau.fi/whatsmeow"
 	"google.golang.org/protobuf/proto"
+	"go.mau.fi/whatsmeow/proto/waCompanionReg"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waWa6"
 	"go.mau.fi/whatsmeow/store"
@@ -257,15 +258,18 @@ func configureAndroidDNS(dnsList string) {
 				copy(current, dnsServerList)
 				dnsMu.RUnlock()
 
-				d := &net.Dialer{Timeout: 4 * time.Second}
+				udpDialer := &net.Dialer{Timeout: 1500 * time.Millisecond}
 				var lastErr error
 				for _, srv := range current {
-					conn, err := d.DialContext(ctx, "udp", srv)
+					conn, err := udpDialer.DialContext(ctx, "udp", srv)
 					if err == nil {
 						return conn, nil
 					}
 					lastErr = err
-					conn, err = d.DialContext(ctx, "tcp", srv)
+				}
+				tcpDialer := &net.Dialer{Timeout: 2500 * time.Millisecond}
+				for _, srv := range current {
+					conn, err := tcpDialer.DialContext(ctx, "tcp", srv)
 					if err == nil {
 						return conn, nil
 					}
@@ -490,6 +494,20 @@ func setClientPlatform(android bool) {
 func (e *Engine) initWhatsApp() error {
 	osName := "Nyx"
 	store.DeviceProps.Os = &osName
+	reqFull := false
+	store.DeviceProps.RequireFullSync = &reqFull
+	syncDays := uint32(1)
+	syncSizeMb := uint32(1)
+	syncQuotaMb := uint32(1)
+	inlineInit := true
+	if store.DeviceProps.HistorySyncConfig == nil {
+		store.DeviceProps.HistorySyncConfig = &waCompanionReg.DeviceProps_HistorySyncConfig{}
+	}
+	store.DeviceProps.HistorySyncConfig.FullSyncDaysLimit = &syncDays
+	store.DeviceProps.HistorySyncConfig.FullSyncSizeMbLimit = &syncSizeMb
+	store.DeviceProps.HistorySyncConfig.StorageQuotaMb = &syncQuotaMb
+	store.DeviceProps.HistorySyncConfig.RecentSyncDaysLimit = &syncDays
+	store.DeviceProps.HistorySyncConfig.InlineInitialPayloadInE2EeMsg = &inlineInit
 	ctx := context.Background()
 	waDB := filepath.Join(e.dataDir, "nyx_wa_session.db")
 	dsn := fmt.Sprintf("file:%s?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)", waDB)
