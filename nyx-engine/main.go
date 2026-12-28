@@ -24,7 +24,6 @@ import (
 
 	"go.mau.fi/whatsmeow"
 	"google.golang.org/protobuf/proto"
-	"go.mau.fi/whatsmeow/proto/waCompanionReg"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waWa6"
 	"go.mau.fi/whatsmeow/store"
@@ -60,8 +59,6 @@ type Engine struct {
 	statusWebGen    atomic.Int64
 	postPairAndroid atomic.Bool
 	pairingUntil    atomic.Int64
-	syncMu          sync.Mutex
-	offlineSyncCh   chan struct{}
 	statusProgMu    sync.RWMutex
 	statusStage   string
 	statusPercent int
@@ -494,20 +491,6 @@ func setClientPlatform(android bool) {
 func (e *Engine) initWhatsApp() error {
 	osName := "Nyx"
 	store.DeviceProps.Os = &osName
-	reqFull := false
-	store.DeviceProps.RequireFullSync = &reqFull
-	syncDays := uint32(1)
-	syncSizeMb := uint32(1)
-	syncQuotaMb := uint32(1)
-	inlineInit := true
-	if store.DeviceProps.HistorySyncConfig == nil {
-		store.DeviceProps.HistorySyncConfig = &waCompanionReg.DeviceProps_HistorySyncConfig{}
-	}
-	store.DeviceProps.HistorySyncConfig.FullSyncDaysLimit = &syncDays
-	store.DeviceProps.HistorySyncConfig.FullSyncSizeMbLimit = &syncSizeMb
-	store.DeviceProps.HistorySyncConfig.StorageQuotaMb = &syncQuotaMb
-	store.DeviceProps.HistorySyncConfig.RecentSyncDaysLimit = &syncDays
-	store.DeviceProps.HistorySyncConfig.InlineInitialPayloadInE2EeMsg = &inlineInit
 	ctx := context.Background()
 	waDB := filepath.Join(e.dataDir, "nyx_wa_session.db")
 	dsn := fmt.Sprintf("file:%s?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)", waDB)
@@ -585,19 +568,11 @@ func (e *Engine) onEvent(rawEvt any) {
 		e.connMu.Unlock()
 		e.notifyUpdate()
 		if e.postPairAndroid.CompareAndSwap(true, false) {
-			// Wait for WhatsApp's OfflineSyncCompleted ("Masuk..." done) + 3s grace (max 25s)
+			// Exact vc86 12s grace window so WhatsApp finishes "Masuk..." cleanly on WEB
 			// before silently switching to ANDROID payload for View-Once delivery.
-			e.pairingUntil.Store(time.Now().Add(32 * time.Second).Unix())
-			e.syncMu.Lock()
-			syncCh := make(chan struct{})
-			e.offlineSyncCh = syncCh
-			e.syncMu.Unlock()
+			e.pairingUntil.Store(time.Now().Add(18 * time.Second).Unix())
 			go func() {
-				select {
-				case <-syncCh:
-					time.Sleep(3 * time.Second)
-				case <-time.After(25 * time.Second):
-				}
+				time.Sleep(12 * time.Second)
 				e.statusMu.Lock()
 				defer e.statusMu.Unlock()
 				e.mu.RLock()
@@ -653,15 +628,6 @@ func (e *Engine) onEvent(rawEvt any) {
 
 	case *events.Message:
 		e.handleIncomingMessage(evt)
-
-	case *events.OfflineSyncCompleted:
-		e.syncMu.Lock()
-		if e.offlineSyncCh != nil {
-			close(e.offlineSyncCh)
-			e.offlineSyncCh = nil
-		}
-		e.syncMu.Unlock()
-		e.notifyUpdate()
 
 	case *events.Disconnected, *events.StreamReplaced:
 		e.notifyUpdate()
