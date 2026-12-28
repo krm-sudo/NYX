@@ -9,6 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -19,6 +22,7 @@ import com.app.nyx.data.NyxEngineClient
 import com.app.nyx.data.NyxPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -37,9 +41,13 @@ class NyxEngineService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile
     private var engineProcess: Process? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var reconnectDebounceJob: Job? = null
+    private var serviceStartedAtMs: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
+        serviceStartedAtMs = System.currentTimeMillis()
         createNotificationChannel()
         val notif = buildNotification("Nyx Shield aktif di latar belakang")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -47,6 +55,7 @@ class NyxEngineService : Service() {
         } else {
             startForeground(NOTIF_ID, notif)
         }
+        registerNetworkWatcher()
         startSupervisorLoop()
         startAutoBackupLoop()
     }
@@ -76,9 +85,55 @@ class NyxEngineService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterNetworkWatcher()
         stopEngineProcess()
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    private fun registerNetworkWatcher() {
+        runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    val caps = cm.getNetworkCapabilities(network)
+                    if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                        scheduleEngineReconnect()
+                    }
+                }
+
+                override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                    val caps = cm.getNetworkCapabilities(network)
+                    if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                        scheduleEngineReconnect()
+                    }
+                }
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        }
+    }
+
+    private fun unregisterNetworkWatcher() {
+        runCatching {
+            val cb = networkCallback ?: return
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.unregisterNetworkCallback(cb)
+            networkCallback = null
+        }
+    }
+
+    private fun scheduleEngineReconnect() {
+        if (System.currentTimeMillis() - serviceStartedAtMs < 2_500L) return
+        reconnectDebounceJob?.cancel()
+        reconnectDebounceJob = serviceScope.launch {
+            delay(1_200L)
+            val token = NyxPreferences(applicationContext).getOrCreateEngineToken()
+            val dnsArg = resolveActiveDnsServers()
+            runCatching {
+                NyxEngineClient(token).reconnect(dnsArg, force = true)
+            }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

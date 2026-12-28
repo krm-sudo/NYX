@@ -265,8 +265,8 @@ fun ChatListScreen(
         selectedJids = emptySet()
     }
     val isPaired = status.loggedIn || status.jid.isNotBlank()
-    val isLive = shieldEnabled && status.loggedIn
-    val isConnecting = shieldEnabled && isPaired && !status.loggedIn
+    val isLive = shieldEnabled && status.engineReachable && status.connected && status.loggedIn
+    val isConnecting = shieldEnabled && isPaired && !isLive
 
     LaunchedEffect(isPaired) {
         if (!isPaired) {

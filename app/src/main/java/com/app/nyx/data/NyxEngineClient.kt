@@ -102,6 +102,25 @@ class NyxEngineClient(private val token: String) {
         }
     }
 
+    suspend fun reconnect(dns: String, force: Boolean = true): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject()
+                .put("dns", dns)
+                .put("force", force)
+                .toString()
+            val req = Request.Builder()
+                .url("$baseUrl/reconnect")
+                .header("X-Nyx-Token", token)
+                .post(payload.toRequestBody(JSON_MEDIA))
+                .build()
+            http.newCall(req).execute().use { resp ->
+                resp.isSuccessful
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     suspend fun requestPairCode(phone: String): PairResult = withContext(Dispatchers.IO) {
         try {
             val payload = JSONObject().put("phone", phone).toString()
