@@ -44,6 +44,12 @@ class NyxEngineService : Service() {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var reconnectDebounceJob: Job? = null
     private var serviceStartedAtMs: Long = 0L
+    @Volatile
+    private var hadNetworkLoss: Boolean = false
+    @Volatile
+    private var lastNetworkHandle: Long = -1L
+    @Volatile
+    private var lastDnsSignature: String = ""
 
     override fun onCreate() {
         super.onCreate()
@@ -94,18 +100,44 @@ class NyxEngineService : Service() {
     private fun registerNetworkWatcher() {
         runCatching {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val initialNet = cm.activeNetwork
+            if (initialNet == null) {
+                hadNetworkLoss = true
+            } else {
+                lastNetworkHandle = initialNet.networkHandle
+                lastDnsSignature = resolveActiveDnsServers()
+            }
             val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onLost(network: Network) {
+                    hadNetworkLoss = true
+                }
+
                 override fun onAvailable(network: Network) {
                     val caps = cm.getNetworkCapabilities(network)
                     if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
-                        scheduleEngineReconnect()
+                        val handle = network.networkHandle
+                        val switched = lastNetworkHandle != -1L && lastNetworkHandle != handle
+                        val recoveredFromOffline = hadNetworkLoss
+                        lastNetworkHandle = handle
+                        hadNetworkLoss = false
+                        if (recoveredFromOffline || switched) {
+                            scheduleEngineReconnect(force = true)
+                        }
                     }
                 }
 
                 override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
                     val caps = cm.getNetworkCapabilities(network)
                     if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
-                        scheduleEngineReconnect()
+                        val freshDns = linkProperties.dnsServers
+                            .mapNotNull { it.hostAddress }
+                            .filter { it.isNotBlank() && !it.startsWith("127.") && it != "::1" }
+                            .joinToString(",")
+                        if (freshDns.isNotBlank() && freshDns != lastDnsSignature) {
+                            lastDnsSignature = freshDns
+                            // Never kill a healthy live socket on routine IPv6/DHCP link updates
+                            scheduleEngineReconnect(force = false)
+                        }
                     }
                 }
             }
@@ -123,15 +155,15 @@ class NyxEngineService : Service() {
         }
     }
 
-    private fun scheduleEngineReconnect() {
-        if (System.currentTimeMillis() - serviceStartedAtMs < 2_500L) return
+    private fun scheduleEngineReconnect(force: Boolean) {
+        if (!force && System.currentTimeMillis() - serviceStartedAtMs < 2_500L) return
         reconnectDebounceJob?.cancel()
         reconnectDebounceJob = serviceScope.launch {
             delay(1_200L)
             val token = NyxPreferences(applicationContext).getOrCreateEngineToken()
             val dnsArg = resolveActiveDnsServers()
             runCatching {
-                NyxEngineClient(token).reconnect(dnsArg, force = true)
+                NyxEngineClient(token).reconnect(dnsArg, force = force)
             }
         }
     }

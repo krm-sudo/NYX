@@ -58,6 +58,7 @@ type Engine struct {
 	statusMu      sync.Mutex
 	statusWebGen    atomic.Int64
 	postPairAndroid atomic.Bool
+	pairingUntil    atomic.Int64
 	statusProgMu    sync.RWMutex
 	statusStage   string
 	statusPercent int
@@ -531,6 +532,7 @@ func (e *Engine) resetWhatsAppSession() error {
 	e.container = nil
 	e.pairingCode = ""
 	e.postPairAndroid.Store(false)
+	e.pairingUntil.Store(0)
 	e.mu.Unlock()
 
 	if oldCli != nil {
@@ -562,8 +564,9 @@ func (e *Engine) onEvent(rawEvt any) {
 		}
 		e.connMu.Unlock()
 		e.notifyUpdate()
-		go e.flushPendingDownloads()
 		if e.postPairAndroid.CompareAndSwap(true, false) {
+			// Keep pairingUntil locked through the entire 12s "Masuk..." window so nothing interrupts it
+			e.pairingUntil.Store(time.Now().Add(18 * time.Second).Unix())
 			// Let primary WhatsApp finish its "Masuk..." & initial sync on the clean WEB session
 			// before silently switching to ANDROID payload for View-Once delivery.
 			go func() {
@@ -574,12 +577,17 @@ func (e *Engine) onEvent(rawEvt any) {
 				cli := e.client
 				e.mu.RUnlock()
 				if cli == nil || cli.Store.ID == nil {
+					e.pairingUntil.Store(0)
 					return
 				}
 				setClientPlatform(true)
 				cli.Disconnect()
 				_ = cli.Connect()
+				e.pairingUntil.Store(0)
+				go e.flushPendingDownloads()
 			}()
+		} else if time.Now().Unix() >= e.pairingUntil.Load() {
+			go e.flushPendingDownloads()
 		}
 
 	case *events.Receipt:
@@ -591,6 +599,7 @@ func (e *Engine) onEvent(rawEvt any) {
 		// Keep WEB platform during the immediate 515 post-pair reconnect so WhatsApp's
 		// "Masuk..." handshake completes cleanly without stalling or timing out.
 		e.postPairAndroid.Store(true)
+		e.pairingUntil.Store(time.Now().Add(25 * time.Second).Unix())
 		e.mu.Lock()
 		e.pairingCode = ""
 		e.lastError = ""
@@ -1363,8 +1372,12 @@ func (e *Engine) enqueueMediaDownload(msgID, mediaType, mimeType string, isViewO
 	})
 }
 
+func (e *Engine) isPairingBusy() bool {
+	return e.postPairAndroid.Load() || time.Now().Unix() < e.pairingUntil.Load()
+}
+
 func (e *Engine) flushPendingDownloads() {
-	if e.db == nil {
+	if e.db == nil || e.isPairingBusy() {
 		return
 	}
 	e.mu.RLock()
@@ -1440,7 +1453,7 @@ func (e *Engine) triggerReconnect(force bool) bool {
 	if !force && time.Since(e.lastReconnect) < 4*time.Second {
 		return false
 	}
-	if e.postPairAndroid.Load() {
+	if e.isPairingBusy() {
 		return false
 	}
 
@@ -1479,7 +1492,7 @@ func (e *Engine) startReconnectWatchdog() {
 	ticker := time.NewTicker(6 * time.Second)
 	defer ticker.Stop()
 	for range ticker.C {
-		if e.postPairAndroid.Load() {
+		if e.isPairingBusy() {
 			continue
 		}
 		e.mu.RLock()
@@ -1698,6 +1711,7 @@ func (e *Engine) handlePair(w http.ResponseWriter, r *http.Request) {
 	}
 
 	e.postPairAndroid.Store(false)
+	e.pairingUntil.Store(time.Now().Add(90 * time.Second).Unix())
 	setClientPlatform(false)
 	// Always start from a fresh WEB WebSocket so retrying after a failed/slow attempt never reuses a stale socket
 	if cli.IsConnected() {
@@ -1755,6 +1769,7 @@ func (e *Engine) handleLogout(w http.ResponseWriter, r *http.Request) {
 	e.pairingCode = ""
 	e.lastError = ""
 	e.postPairAndroid.Store(false)
+	e.pairingUntil.Store(0)
 	e.mu.Unlock()
 
 	if cli != nil {
