@@ -2,6 +2,10 @@ package com.app.nyx.data
 
 import okhttp3.MultipartBody
 import android.provider.OpenableColumns
+import androidx.core.content.FileProvider
+import android.widget.Toast
+import android.webkit.MimeTypeMap
+import android.content.Intent
 import android.net.Uri
 import android.content.ContentValues
 import android.content.Context
@@ -961,26 +965,70 @@ class NyxEngineClient(private val token: String) {
 suspend fun saveStatusToGallery(
     context: Context,
     mediaPath: String,
-    mediaType: String
+    mediaType: String,
+    mimeTypeHint: String = "",
+    preferredName: String = ""
 ): Result<String> = withContext(Dispatchers.IO) {
     runCatching {
         val src = File(mediaPath)
         require(src.exists() && src.length() > 0L) {
-            "File media belum tersedia di cache."
+            "File belum tersedia di penyimpanan lokal."
         }
         val ext = src.extension.ifBlank {
             when (mediaType) {
                 "video" -> "mp4"
                 "audio" -> "ogg"
+                "document" -> "bin"
                 else -> "jpg"
             }
         }
-        val displayName = "NYX_${System.currentTimeMillis()}.$ext"
-        val mime = when (mediaType) {
-            "video" -> "video/mp4"
-            "audio" -> "audio/ogg"
+        val cleanPref = preferredName.trim().replace(Regex("[^A-Za-z0-9._ ()-]"), "_")
+        val displayName = if (mediaType == "document" && cleanPref.isNotBlank()) {
+            if (cleanPref.contains('.')) cleanPref else "$cleanPref.$ext"
+        } else {
+            "NYX_${System.currentTimeMillis()}.$ext"
+        }
+        val mime = when {
+            mimeTypeHint.isNotBlank() && mimeTypeHint != "application/octet-stream" -> mimeTypeHint
+            mediaType == "video" -> "video/mp4"
+            mediaType == "audio" -> "audio/ogg"
+            mediaType == "document" -> MimeTypeMap.getSingleton()
+                .getMimeTypeFromExtension(ext.lowercase()) ?: "application/octet-stream"
             else -> "image/jpeg"
         }
+
+        if (mediaType == "document") {
+            val relDir = "${Environment.DIRECTORY_DOWNLOADS}/NYX"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, relDir)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: error("Gagal membuat file di Download/NYX.")
+                resolver.openOutputStream(uri)?.use { out ->
+                    src.inputStream().use { input -> input.copyTo(out) }
+                } ?: error("Gagal menulis file ke Download/NYX.")
+                val done = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                resolver.update(uri, done, null, null)
+                return@runCatching "$relDir/$displayName"
+            } else {
+                @Suppress("DEPRECATION")
+                val dlDir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    "NYX"
+                ).apply { mkdirs() }
+                val dest = File(dlDir, displayName)
+                src.inputStream().use { input -> dest.outputStream().use { out -> input.copyTo(out) } }
+                return@runCatching "$relDir/$displayName"
+            }
+        }
+
         val resolver = context.contentResolver
         val (collectionUri, relDir) = when (mediaType) {
             "video" -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "${Environment.DIRECTORY_MOVIES}/NYX"
@@ -1007,5 +1055,30 @@ suspend fun saveStatusToGallery(
             resolver.update(uri, done, null, null)
         }
         "$relDir/$displayName"
+    }
+}
+
+fun openDocumentExternally(context: Context, mediaPath: String, mimeTypeHint: String = "") {
+    val file = File(mediaPath)
+    if (!file.exists() || file.length() == 0L) {
+        Toast.makeText(context, "File belum tersedia di penyimpanan lokal", Toast.LENGTH_SHORT).show()
+        return
+    }
+    runCatching {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val ext = file.extension.lowercase()
+        val mime = when {
+            mimeTypeHint.isNotBlank() && mimeTypeHint != "application/octet-stream" -> mimeTypeHint
+            ext.isNotBlank() -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+            else -> "*/*"
+        }
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(Intent.createChooser(viewIntent, "Buka file dengan"))
+    }.onFailure {
+        Toast.makeText(context, "Tidak ada aplikasi untuk membuka file ini. Ketuk ikon unduh untuk simpan ke Download/NYX.", Toast.LENGTH_LONG).show()
     }
 }

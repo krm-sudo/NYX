@@ -125,6 +125,7 @@ import coil.request.ImageRequest
 import com.app.nyx.data.TypingState
 import com.app.nyx.data.WaChatSummary
 import com.app.nyx.data.WaMessage
+import com.app.nyx.data.openDocumentExternally
 import com.app.nyx.data.saveStatusToGallery
 import com.app.nyx.ui.components.AppleMotion
 import com.app.nyx.ui.components.IosTypingDots
@@ -974,11 +975,27 @@ fun ChatDetailScreen(
                                             val target = msg
                                             selectedMessage = null
                                             scope.launch {
+                                                val mType = target.mediaType.ifBlank { "image" }
+                                                val prefName = if (mType == "document") {
+                                                    File(target.mediaPath).name.takeIf { it.isNotBlank() && !it.startsWith("nyx_") }
+                                                        ?: target.text.lineSequence().firstOrNull()?.take(60).orEmpty()
+                                                } else ""
                                                 val res = withContext(Dispatchers.IO) {
-                                                    saveStatusToGallery(context, target.mediaPath, target.mediaType.ifBlank { "image" })
+                                                    saveStatusToGallery(
+                                                        context = context,
+                                                        mediaPath = target.mediaPath,
+                                                        mediaType = mType,
+                                                        mimeTypeHint = target.mimeType,
+                                                        preferredName = prefName
+                                                    )
                                                 }
                                                 res.onSuccess {
-                                                    Toast.makeText(context, "Tersimpan di Galeri (NYX)", Toast.LENGTH_SHORT).show()
+                                                    val dest = when (mType) {
+                                                        "document" -> "Download/NYX"
+                                                        "audio" -> "Music/NYX"
+                                                        else -> "Galeri (NYX)"
+                                                    }
+                                                    Toast.makeText(context, "Tersimpan di $dest", Toast.LENGTH_SHORT).show()
                                                 }.onFailure { err ->
                                                     Toast.makeText(context, err.message ?: "Gagal menyimpan", Toast.LENGTH_SHORT).show()
                                                 }
@@ -1772,7 +1789,9 @@ private fun BeeperMessageBubble(
                             .combinedClickable(
                                 onClick = {
                                     if (hasActiveSelection) onDismissSelection()
-                                    else if (msg.mediaPath.isNotBlank()) onPreviewMedia()
+                                    else if (msg.mediaPath.isNotBlank()) {
+                                        openDocumentExternally(context, msg.mediaPath, msg.mimeType)
+                                    }
                                 },
                                 onLongClick = onLongPress
                             )
@@ -1839,6 +1858,40 @@ private fun BeeperMessageBubble(
                                         color = c.textMuted,
                                         fontFamily = NyxMonoFontFamily,
                                         fontSize = 10.5.sp
+                                    )
+                                }
+                            }
+                            if (fileExists) {
+                                val docScope = rememberCoroutineScope()
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(c.surface)
+                                        .border(1.dp, c.divider, CircleShape)
+                                        .bouncyClickable(scaleDown = 0.9f) {
+                                            docScope.launch {
+                                                val res = saveStatusToGallery(
+                                                    context = context,
+                                                    mediaPath = msg.mediaPath,
+                                                    mediaType = "document",
+                                                    mimeTypeHint = msg.mimeType,
+                                                    preferredName = rawFileName
+                                                )
+                                                res.onSuccess {
+                                                    Toast.makeText(context, "File tersimpan di Download/NYX", Toast.LENGTH_SHORT).show()
+                                                }.onFailure { err ->
+                                                    Toast.makeText(context, err.message ?: "Gagal mengunduh file", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = NyxIcons.Download,
+                                        contentDescription = "Unduh file",
+                                        tint = c.accent,
+                                        modifier = Modifier.size(15.dp)
                                     )
                                 }
                             }

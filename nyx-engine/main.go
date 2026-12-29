@@ -3345,8 +3345,8 @@ func (e *Engine) handleWaitUpdate(w http.ResponseWriter, r *http.Request) {
 
 
 const (
-	tempCacheMaxBytes = int64(500 * 1024 * 1024) // 500 MB cap for temporary cache
-	tempCacheMaxAge   = 5 * 24 * time.Hour       // 5 days max age for avatars & regular chat media
+	tempCacheMaxBytes = int64(1024 * 1024 * 1024) // 1 GB cap for temporary cache so media/docs have plenty of breathing room
+	tempCacheMaxAge   = 14 * 24 * time.Hour       // 14 days max age for avatars & regular chat media
 	statusMediaMaxAge = 48 * time.Hour           // 48 hours max age for contact statuses (matches /statuses window)
 )
 
