@@ -472,7 +472,7 @@ class NyxEngineClient(private val token: String) {
                     val parsed = runCatching { JSONObject(raw) }.getOrNull()
                     val statusId = parsed?.optString("id", "").orEmpty()
                     if (statusId.isNotBlank()) {
-                        NyxPostedStatusStore.add(context, statusId, caption, mediaType)
+                        NyxPostedStatusStore.add(context, statusId, caption, mediaType, thumbBytes)
                     }
                     parsed?.optString("diag", "").orEmpty()
                 }
@@ -495,12 +495,16 @@ class NyxEngineClient(private val token: String) {
                 .header("X-Nyx-Token", token)
                 .post(payload.toRequestBody("application/json".toMediaType()))
                 .build()
-            revokeClient.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    val err = runCatching { JSONObject(raw).optString("error") }.getOrNull()
-                    error(if (!err.isNullOrBlank()) err else "Gagal menghapus status HD (HTTP ${resp.code})")
+            try {
+                revokeClient.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        val err = runCatching { JSONObject(raw).optString("error") }.getOrNull()
+                        error(if (!err.isNullOrBlank()) err else "Gagal menghapus status HD (HTTP ${resp.code})")
+                    }
                 }
+            } catch (ioe: IOException) {
+                error("NYX Shield sedang mati atau koneksi terputus. Nyalakan Shield lalu coba hapus lagi.")
             }
         }
     }

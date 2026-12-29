@@ -182,15 +182,22 @@ object NyxVaultFallback {
                 ).use { c ->
                     while (c.moveToNext()) {
                         val senderJid = c.getString(1) ?: continue
+                        val mediaType = c.getString(4) ?: ""
+                        val mediaPath = c.getString(6) ?: ""
+                        if (mediaType == "image" || mediaType == "video") {
+                            if (mediaPath.isBlank()) continue
+                            val mf = File(mediaPath)
+                            if (!mf.exists() || mf.length() == 0L) continue
+                        }
                         out.add(
                             WaStatusItem(
                                 id = c.getString(0) ?: "",
                                 senderJid = senderJid,
                                 senderName = c.getString(2) ?: senderJid,
                                 text = c.getString(3) ?: "",
-                                mediaType = c.getString(4) ?: "",
+                                mediaType = mediaType,
                                 mimeType = c.getString(5) ?: "",
-                                mediaPath = c.getString(6) ?: "",
+                                mediaPath = mediaPath,
                                 isDeleted = c.getInt(7) == 1,
                                 timestamp = c.getLong(8),
                                 avatarPath = findAvatar(avatarDir, senderJid)

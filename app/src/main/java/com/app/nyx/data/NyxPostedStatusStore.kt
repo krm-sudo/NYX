@@ -3,31 +3,55 @@ package com.app.nyx.data
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 data class PostedHdStatus(
     val id: String,
     val caption: String,
     val mediaType: String,
-    val timestampMs: Long
+    val timestampMs: Long,
+    val thumbPath: String = ""
 )
 
 /**
  * Lightweight 24-hour local history of HD Statuses posted via NYX.
- * Stores the exact message ID returned by /post-status so the user can revoke
- * a NYX-posted status cleanly from the same linked-device @lid identity.
+ * Stores the exact message ID and a small local JPEG thumbnail returned/captured
+ * during /post-status so the user can identify and cleanly revoke a NYX-posted
+ * status from the same linked-device @lid identity.
  */
 object NyxPostedStatusStore {
 
     private const val PREF_NAME = "nyx_posted_hd_statuses"
     private const val KEY_ITEMS = "items_json"
+    private const val THUMB_DIR_NAME = "nyx_posted_thumbs"
     private const val TTL_MS = 24L * 60L * 60L * 1000L
     private const val MAX_ITEMS = 30
 
+    private fun thumbDir(context: Context): File =
+        File(context.applicationContext.filesDir, THUMB_DIR_NAME).apply { mkdirs() }
+
     @Synchronized
-    fun add(context: Context, id: String, caption: String, mediaType: String) {
+    fun add(
+        context: Context,
+        id: String,
+        caption: String,
+        mediaType: String,
+        thumbBytes: ByteArray = ByteArray(0)
+    ) {
         val cleanId = id.trim()
         if (cleanId.isEmpty()) return
         val now = System.currentTimeMillis()
+        var savedThumbPath = ""
+        if (thumbBytes.isNotEmpty()) {
+            runCatching {
+                val safeName = cleanId.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val outFile = File(thumbDir(context), "$safeName.jpg")
+                outFile.writeBytes(thumbBytes)
+                if (outFile.exists() && outFile.length() > 0L) {
+                    savedThumbPath = outFile.absolutePath
+                }
+            }
+        }
         val current = loadPruned(context, now).filterNot { it.id == cleanId }.toMutableList()
         current.add(
             0,
@@ -35,10 +59,15 @@ object NyxPostedStatusStore {
                 id = cleanId,
                 caption = caption.trim(),
                 mediaType = mediaType,
-                timestampMs = now
+                timestampMs = now,
+                thumbPath = savedThumbPath
             )
         )
-        save(context, current.take(MAX_ITEMS))
+        val trimmed = current.take(MAX_ITEMS)
+        if (current.size > MAX_ITEMS) {
+            current.drop(MAX_ITEMS).forEach { deleteThumb(it.thumbPath) }
+        }
+        save(context, trimmed)
     }
 
     @Synchronized
@@ -52,8 +81,16 @@ object NyxPostedStatusStore {
     @Synchronized
     fun remove(context: Context, id: String) {
         val now = System.currentTimeMillis()
-        val updated = loadPruned(context, now).filterNot { it.id == id }
+        val current = loadPruned(context, now)
+        current.filter { it.id == id }.forEach { deleteThumb(it.thumbPath) }
+        val updated = current.filterNot { it.id == id }
         save(context, updated)
+    }
+
+    private fun deleteThumb(path: String) {
+        if (path.isNotBlank()) {
+            runCatching { File(path).delete() }
+        }
     }
 
     private fun loadPruned(context: Context, nowMs: Long): List<PostedHdStatus> {
@@ -66,15 +103,19 @@ object NyxPostedStatusStore {
                 val obj = arr.optJSONObject(i) ?: continue
                 val id = obj.optString("id", "").trim()
                 val ts = obj.optLong("timestampMs", 0L)
+                val thumbPath = obj.optString("thumbPath", "")
                 if (id.isNotEmpty() && nowMs - ts in 0L..TTL_MS) {
                     list.add(
                         PostedHdStatus(
                             id = id,
                             caption = obj.optString("caption", ""),
                             mediaType = obj.optString("mediaType", "image"),
-                            timestampMs = ts
+                            timestampMs = ts,
+                            thumbPath = thumbPath
                         )
                     )
+                } else {
+                    deleteThumb(thumbPath)
                 }
             }
             list.sortedByDescending { it.timestampMs }
@@ -90,6 +131,7 @@ object NyxPostedStatusStore {
                     .put("caption", item.caption)
                     .put("mediaType", item.mediaType)
                     .put("timestampMs", item.timestampMs)
+                    .put("thumbPath", item.thumbPath)
             )
         }
         context.applicationContext

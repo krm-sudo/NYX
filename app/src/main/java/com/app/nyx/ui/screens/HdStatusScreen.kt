@@ -77,6 +77,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 private data class HdStatusSelection(
@@ -774,20 +776,56 @@ fun HdStatusScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            val thumbBmp = remember(item.thumbPath) {
+                                if (item.thumbPath.isNotBlank()) {
+                                    runCatching {
+                                        val f = File(item.thumbPath)
+                                        if (f.exists() && f.length() > 0L) BitmapFactory.decodeFile(f.absolutePath) else null
+                                    }.getOrNull()
+                                } else null
+                            }
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(8.dp))
                                     .background(c.surfaceElevated)
-                                    .border(1.dp, c.divider, RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                                    .border(1.dp, c.divider, RoundedCornerShape(8.dp)),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = if (isVideoItem) "VIDEO" else "FOTO",
-                                    color = c.accent,
-                                    fontFamily = NyxMonoFontFamily,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                if (thumbBmp != null) {
+                                    Image(
+                                        bitmap = thumbBmp.asImageBitmap(),
+                                        contentDescription = if (isVideoItem) "Thumbnail video" else "Thumbnail foto",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    if (isVideoItem) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(3.dp)
+                                                .size(16.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.68f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = NyxIcons.Play,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(9.dp)
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        text = if (isVideoItem) "VIDEO" else "FOTO",
+                                        color = c.accent,
+                                        fontFamily = NyxMonoFontFamily,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -820,7 +858,9 @@ fun HdStatusScreen(
                                         .border(1.dp, c.danger.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
                                         .bouncyClickable(scaleDown = 0.94f) {
                                             if (!isPosting && revokingId == null) {
-                                                if (!status.loggedIn || !status.connected) {
+                                                if (!status.engineReachable) {
+                                                    Toast.makeText(context, "Nyalakan NYX Shield dulu untuk menghapus status", Toast.LENGTH_SHORT).show()
+                                                } else if (!status.loggedIn || !status.connected) {
                                                     Toast.makeText(context, "WhatsApp belum terhubung", Toast.LENGTH_SHORT).show()
                                                 } else {
                                                     pendingRevoke = item
@@ -869,6 +909,11 @@ fun HdStatusScreen(
                 confirmButton = {
                     TextButton(
                         onClick = {
+                            if (!status.engineReachable || !status.connected) {
+                                pendingRevoke = null
+                                Toast.makeText(context, "Nyalakan NYX Shield dulu untuk menghapus status", Toast.LENGTH_SHORT).show()
+                                return@TextButton
+                            }
                             val idToRevoke = target.id
                             pendingRevoke = null
                             scope.launch {
@@ -1150,10 +1195,14 @@ private fun cleanupHdStatusTmp(context: Context) {
 }
 
 private fun formatStatusAge(timestampMs: Long): String {
+    val clock = runCatching {
+        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestampMs))
+    }.getOrDefault("")
     val diffSec = ((System.currentTimeMillis() - timestampMs) / 1000L).coerceAtLeast(0L)
-    return when {
+    val rel = when {
         diffSec < 60L -> "Baru saja"
         diffSec < 3600L -> "${diffSec / 60L} menit lalu"
         else -> "${diffSec / 3600L} jam lalu"
     }
+    return if (clock.isNotEmpty()) "$clock · $rel" else rel
 }

@@ -71,6 +71,9 @@ class NyxEngineService : Service() {
         when (intent?.action) {
             ACTION_DISABLE_SHIELD -> {
                 NyxPreferences(applicationContext).shieldEnabled = false
+                if (NyxHdStatusUploader.isPosting) {
+                    NyxHdStatusUploader.cancelUpload(applicationContext)
+                }
                 serviceScope.launch {
                     runCatching { NyxAutoVault.autoSyncToExternal(applicationContext) }
                     stopEngineProcess()
@@ -83,6 +86,9 @@ class NyxEngineService : Service() {
                 return START_STICKY
             }
             ACTION_STOP -> {
+                if (NyxHdStatusUploader.isPosting) {
+                    NyxHdStatusUploader.cancelUpload(applicationContext)
+                }
                 stopEngineProcess()
                 stopSelf()
                 return START_NOT_STICKY
