@@ -168,7 +168,14 @@ object NyxHdStatusUploader {
                     onLocalProgress = { pct ->
                         if (pct > uploadPercent) {
                             uploadPercent = pct
-                            uploadStage = "Mengirim media ke engine..."
+                            if (!isAppInForeground && isPosting) {
+                                showProgressNotification(appCtx, force = false)
+                            }
+                        }
+                    },
+                    onStageChange = { stg ->
+                        if (stg.isNotBlank()) {
+                            uploadStage = stg
                             if (!isAppInForeground && isPosting) {
                                 showProgressNotification(appCtx, force = false)
                             }

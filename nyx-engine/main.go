@@ -343,6 +343,7 @@ func main() {
 	mux.HandleFunc("/mark-read", eng.auth(eng.handleMarkRead))
 	mux.HandleFunc("/post-status", eng.auth(eng.handlePostStatus))
 	mux.HandleFunc("/post-status-progress", eng.auth(eng.handlePostStatusProgress))
+	mux.HandleFunc("/revoke-status", eng.auth(eng.handleRevokeStatus))
 	mux.HandleFunc("/status-privacy", eng.auth(eng.handleStatusPrivacy))
 	mux.HandleFunc("/wait-update", eng.auth(eng.handleWaitUpdate))
 	mux.HandleFunc("/temp-cache-stats", eng.auth(eng.handleTempCacheStats))
@@ -2924,6 +2925,15 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	fastStartApplied := false
+	if mediaType == "video" {
+		e.setStatusProgress("Mengoptimalkan struktur video...", 25)
+		if relocated, ok := relocateMP4Moov(data); ok {
+			data = relocated
+			fastStartApplied = true
+		}
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), 180*time.Second)
 	defer cancel()
 
@@ -3163,7 +3173,7 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 	e.setStatusProgress("Memverifikasi pengiriman...", 94)
 	time.Sleep(1200 * time.Millisecond)
 	warns := e.waLogger.recentSince(sendStart)
-	diag := fmt.Sprintf("priv=%s sender=%s lid=%s ownDev=%d(own0=%s) sc=%d", privTag, resp.Sender.Server, lidFlag, devCount, own0Flag, len(uploaded.StreamingSidecar))
+	diag := fmt.Sprintf("priv=%s sender=%s lid=%s ownDev=%d(own0=%s) sc=%d fs=%t", privTag, resp.Sender.Server, lidFlag, devCount, own0Flag, len(uploaded.StreamingSidecar), fastStartApplied)
 	if len(warns) > 0 {
 		limit := len(warns)
 		if limit > 3 {
@@ -3181,6 +3191,120 @@ func (e *Engine) handlePostStatus(w http.ResponseWriter, r *http.Request) {
 		"hasWarn": len(warns) > 0,
 	})
 }
+
+func (e *Engine) handleRevokeStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&body); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Format permintaan tidak valid"})
+		return
+	}
+	msgID := strings.TrimSpace(body.ID)
+	if msgID == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "ID status tidak boleh kosong"})
+		return
+	}
+
+	e.mu.RLock()
+	cli := e.client
+	e.mu.RUnlock()
+	if cli == nil || !cli.IsLoggedIn() || !cli.IsConnected() {
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "WhatsApp belum terhubung"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+
+	e.statusMu.Lock()
+	defer e.statusMu.Unlock()
+	e.statusActive.Store(true)
+	defer e.statusActive.Store(false)
+
+	gen := e.statusWebGen.Add(1)
+	revokedOK := false
+
+	e.connMu.Lock()
+	waitConn := make(chan struct{})
+	e.connCh = waitConn
+	e.connMu.Unlock()
+
+	setClientPlatform(false)
+	cli.Disconnect()
+	defer func() {
+		if revokedOK {
+			e.statusBusyUntil.Store(time.Now().Add(8 * time.Second).Unix())
+			go func(myGen int64) {
+				time.Sleep(6 * time.Second)
+				if e.statusWebGen.Load() != myGen {
+					return
+				}
+				e.statusMu.Lock()
+				defer e.statusMu.Unlock()
+				if e.statusWebGen.Load() != myGen {
+					return
+				}
+				setClientPlatform(true)
+				cli.Disconnect()
+				_ = cli.Connect()
+				e.statusBusyUntil.Store(0)
+			}(gen)
+		} else {
+			e.statusBusyUntil.Store(time.Now().Add(4 * time.Second).Unix())
+			setClientPlatform(true)
+			cli.Disconnect()
+			go func() {
+				_ = cli.Connect()
+				e.statusBusyUntil.Store(0)
+			}()
+		}
+	}()
+
+	if cerr := cli.Connect(); cerr != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal beralih ke jalur Status: " + cerr.Error()})
+		return
+	}
+	select {
+	case <-waitConn:
+	case <-ctx.Done():
+		w.WriteHeader(http.StatusRequestTimeout)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Penghapusan status dibatalkan"})
+		return
+	case <-time.After(14 * time.Second):
+		if !cli.IsConnected() || !cli.IsLoggedIn() {
+			w.WriteHeader(http.StatusGatewayTimeout)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Timeout menghubungkan jalur Status"})
+			return
+		}
+	}
+
+	revokeMsg := cli.BuildRevoke(types.StatusBroadcastJID, types.EmptyJID, types.MessageID(msgID))
+	if _, err := cli.SendMessage(ctx, types.StatusBroadcastJID, revokeMsg); err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "Gagal menghapus status: " + err.Error()})
+		return
+	}
+
+	revokedOK = true
+	if e.db != nil {
+		_, _ = e.db.Exec(`UPDATE statuses SET is_deleted = 1 WHERE id = ?`, msgID)
+		e.notifyUpdate()
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok": true,
+		"id": msgID,
+	})
+}
+
 func (e *Engine) notifyUpdate() {
 	e.updateSeq.Add(1)
 	e.updateMu.Lock()

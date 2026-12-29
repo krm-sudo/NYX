@@ -11,6 +11,7 @@ import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import com.app.nyx.util.NyxVideoCompat
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import okhttp3.Call
@@ -295,7 +296,8 @@ class NyxEngineClient(private val token: String) {
         height: Int,
         seconds: Int,
         thumbBytes: ByteArray,
-        onLocalProgress: (Int) -> Unit = {}
+        onLocalProgress: (Int) -> Unit = {},
+        onStageChange: (String) -> Unit = {}
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val resolver = context.contentResolver
@@ -332,6 +334,7 @@ class NyxEngineClient(private val token: String) {
             // to background can NEVER revoke or truncate Android Photo Picker content:// streams.
             val stageDir = File(context.cacheDir, "hd_status_tmp").apply { mkdirs() }
             val stagedFile = File(stageDir, "stage_${System.currentTimeMillis()}.bin")
+            var compatFile: File? = null
             val maxBytes = 64L * 1024L * 1024L
             try {
                 val input = resolver.openInputStream(uri)
@@ -366,21 +369,49 @@ class NyxEngineClient(private val token: String) {
                     error("File media terpotong saat disiapkan ($exactBytes/$fileSize byte). Coba pilih ulang medianya.")
                 }
 
-                val contentMediaType = mime.toMediaType()
+                var uploadFile = stagedFile
+                var uploadMime = mime
+                var uploadFileName = fileName
+                if (mediaType == "video") {
+                    val compat = NyxVideoCompat.ensureWhatsAppCompatible(
+                        context = context,
+                        stagedFile = stagedFile,
+                        mimeHint = mime,
+                        onTranscodeProgress = { pct ->
+                            onStageChange("Menyesuaikan format video HD...")
+                            onLocalProgress((10 + (pct * 6) / 100).coerceIn(10, 16))
+                        }
+                    )
+                    if (compat.converted) {
+                        compatFile = compat.file
+                        uploadFile = compat.file
+                        uploadMime = "video/mp4"
+                        uploadFileName = "status_hd.mp4"
+                    }
+                }
+
+                val uploadBytes = uploadFile.length()
+                require(uploadBytes > 0L) { "File media kosong" }
+                if (uploadBytes > maxBytes) {
+                    error("Ukuran file maksimal 64 MB")
+                }
+
+                onStageChange("Mengirim media ke engine...")
+                val contentMediaType = uploadMime.toMediaType()
                 val streamingBody = object : RequestBody() {
                     override fun contentType(): MediaType = contentMediaType
-                    override fun contentLength(): Long = exactBytes
+                    override fun contentLength(): Long = uploadBytes
                     override fun writeTo(sink: BufferedSink) {
-                        stagedFile.inputStream().use { stream ->
+                        uploadFile.inputStream().use { stream ->
                             val buf = ByteArray(64 * 1024)
                             var sentBytes = 0L
-                            var lastPct = 10
+                            var lastPct = 16
                             while (true) {
                                 val read = stream.read(buf)
                                 if (read <= 0) break
                                 sink.write(buf, 0, read)
                                 sentBytes += read
-                                val pct = (10 + ((sentBytes * 10L) / exactBytes).toInt()).coerceIn(10, 20)
+                                val pct = (16 + ((sentBytes * 5L) / uploadBytes).toInt()).coerceIn(16, 21)
                                 if (pct > lastPct) {
                                     lastPct = pct
                                     onLocalProgress(pct)
@@ -394,12 +425,12 @@ class NyxEngineClient(private val token: String) {
                     .setType(MultipartBody.FORM)
                     .addFormDataPart("mediaType", mediaType)
                     .addFormDataPart("caption", caption)
-                    .addFormDataPart("mimeType", mime)
+                    .addFormDataPart("mimeType", uploadMime)
                     .addFormDataPart("width", width.coerceAtLeast(0).toString())
                     .addFormDataPart("height", height.coerceAtLeast(0).toString())
                     .addFormDataPart("seconds", seconds.coerceAtLeast(0).toString())
-                    .addFormDataPart("expectedSize", exactBytes.toString())
-                    .addFormDataPart("file", fileName, streamingBody)
+                    .addFormDataPart("expectedSize", uploadBytes.toString())
+                    .addFormDataPart("file", uploadFileName, streamingBody)
 
                 if (thumbBytes.isNotEmpty()) {
                     multipartBuilder.addFormDataPart(
@@ -438,10 +469,38 @@ class NyxEngineClient(private val token: String) {
                         val err = runCatching { JSONObject(raw).optString("error") }.getOrNull()
                         error(if (!err.isNullOrBlank()) err else "Gagal memposting status HD (HTTP ${r.code})")
                     }
-                    runCatching { JSONObject(raw).optString("diag") }.getOrDefault("")
+                    val parsed = runCatching { JSONObject(raw) }.getOrNull()
+                    val statusId = parsed?.optString("id", "").orEmpty()
+                    if (statusId.isNotBlank()) {
+                        NyxPostedStatusStore.add(context, statusId, caption, mediaType)
+                    }
+                    parsed?.optString("diag", "").orEmpty()
                 }
             } finally {
                 runCatching { stagedFile.delete() }
+                runCatching { compatFile?.delete() }
+            }
+        }
+    }
+
+    suspend fun revokeHdStatus(messageId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = JSONObject().put("id", messageId.trim()).toString()
+            val revokeClient = http.newBuilder()
+                .writeTimeout(45, TimeUnit.SECONDS)
+                .readTimeout(45, TimeUnit.SECONDS)
+                .build()
+            val req = Request.Builder()
+                .url("$baseUrl/revoke-status")
+                .header("X-Nyx-Token", token)
+                .post(payload.toRequestBody("application/json".toMediaType()))
+                .build()
+            revokeClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val err = runCatching { JSONObject(raw).optString("error") }.getOrNull()
+                    error(if (!err.isNullOrBlank()) err else "Gagal menghapus status HD (HTTP ${resp.code})")
+                }
             }
         }
     }

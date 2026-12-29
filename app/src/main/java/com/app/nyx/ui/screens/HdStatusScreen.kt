@@ -35,7 +35,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -62,6 +64,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.app.nyx.data.EngineStatus
 import com.app.nyx.data.NyxEngineClient
+import com.app.nyx.data.NyxPostedStatusStore
+import com.app.nyx.data.PostedHdStatus
 import com.app.nyx.data.StatusPrivacyInfo
 import com.app.nyx.service.NyxHdStatusUploader
 import com.app.nyx.ui.components.NyxIcons
@@ -105,6 +109,9 @@ fun HdStatusScreen(
     val isPosting = NyxHdStatusUploader.isPosting
     var privacyInfo by remember { mutableStateOf<StatusPrivacyInfo?>(null) }
     var isLoadingPrivacy by remember { mutableStateOf(false) }
+    var recentPosted by remember { mutableStateOf(NyxPostedStatusStore.listActive(context)) }
+    var pendingRevoke by remember { mutableStateOf<PostedHdStatus?>(null) }
+    var revokingId by remember { mutableStateOf<String?>(null) }
 
     fun refreshPrivacy() {
         if (!status.loggedIn || !status.connected || isPosting) return
@@ -129,6 +136,7 @@ fun HdStatusScreen(
     var initialCompletedId by remember { mutableStateOf(NyxHdStatusUploader.completedEventId) }
 
     LaunchedEffect(completedId) {
+        recentPosted = NyxPostedStatusStore.listActive(context)
         if (completedId > initialCompletedId) {
             initialCompletedId = completedId
             Toast.makeText(context, "Status HD berhasil diposting!", Toast.LENGTH_SHORT).show()
@@ -727,6 +735,169 @@ fun HdStatusScreen(
                     }
                 }
             }
+
+            if (recentPosted.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(c.surface)
+                        .border(1.dp, c.divider, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Status HD Terkirim (24 Jam)",
+                            color = c.textPrimary,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Hapus bersih di semua HP",
+                            color = c.textMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+                    recentPosted.forEachIndexed { idx, item ->
+                        if (idx > 0) {
+                            HorizontalDivider(color = c.divider.copy(alpha = 0.6f), thickness = 0.7.dp)
+                        }
+                        val isVideoItem = item.mediaType == "video"
+                        val isDeletingThis = revokingId == item.id
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(c.surfaceElevated)
+                                    .border(1.dp, c.divider, RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = if (isVideoItem) "VIDEO" else "FOTO",
+                                    color = c.accent,
+                                    fontFamily = NyxMonoFontFamily,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.caption.ifBlank {
+                                        if (isVideoItem) "Video Status HD" else "Foto Status HD"
+                                    },
+                                    color = c.textPrimary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = formatStatusAge(item.timestampMs),
+                                    color = c.textMuted,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            if (isDeletingThis) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 1.8.dp,
+                                    color = c.danger,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(c.surfaceElevated)
+                                        .border(1.dp, c.danger.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                        .bouncyClickable(scaleDown = 0.94f) {
+                                            if (!isPosting && revokingId == null) {
+                                                if (!status.loggedIn || !status.connected) {
+                                                    Toast.makeText(context, "WhatsApp belum terhubung", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    pendingRevoke = item
+                                                }
+                                            }
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Hapus",
+                                        color = c.danger,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        pendingRevoke?.let { target ->
+            AlertDialog(
+                onDismissRequest = { if (revokingId == null) pendingRevoke = null },
+                containerColor = c.surface,
+                titleContentColor = c.textPrimary,
+                textContentColor = c.textSecondary,
+                title = {
+                    Text(
+                        text = "Hapus Status HD?",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = c.textPrimary
+                    )
+                },
+                text = {
+                    Text(
+                        text = "Status ini akan ditarik langsung melalui NYX agar terhapus bersih di HP kamu dan di semua kontak penerima.",
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp,
+                        color = c.textSecondary
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val idToRevoke = target.id
+                            pendingRevoke = null
+                            scope.launch {
+                                revokingId = idToRevoke
+                                val res = client.revokeHdStatus(idToRevoke)
+                                revokingId = null
+                                res.onSuccess {
+                                    NyxPostedStatusStore.remove(context, idToRevoke)
+                                    recentPosted = NyxPostedStatusStore.listActive(context)
+                                    Toast.makeText(context, "Status HD berhasil dihapus untuk semua kontak", Toast.LENGTH_SHORT).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(
+                                        context,
+                                        err.message ?: "Gagal menghapus status HD",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                        }
+                    ) {
+                        Text("Hapus", color = c.danger, fontWeight = FontWeight.SemiBold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingRevoke = null }) {
+                        Text("Batal", color = c.textSecondary)
+                    }
+                }
+            )
         }
 
         // 3. Bottom Action Bar (with instant Batal during upload)
@@ -975,5 +1146,14 @@ private fun cleanupHdStatusTmp(context: Context) {
     runCatching {
         val dir = File(context.cacheDir, "nyx_hd_tmp")
         if (dir.exists()) dir.deleteRecursively()
+    }
+}
+
+private fun formatStatusAge(timestampMs: Long): String {
+    val diffSec = ((System.currentTimeMillis() - timestampMs) / 1000L).coerceAtLeast(0L)
+    return when {
+        diffSec < 60L -> "Baru saja"
+        diffSec < 3600L -> "${diffSec / 60L} menit lalu"
+        else -> "${diffSec / 3600L} jam lalu"
     }
 }
